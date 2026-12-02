@@ -1,7 +1,9 @@
 //! Nexus rigid-body simulation and GPU instance drawing for Bevy 0.20.1.
 
 mod control;
+mod fixed_input;
 mod graphics;
+mod physics;
 mod timing;
 mod world;
 
@@ -25,6 +27,10 @@ use web_time::Instant;
 
 pub use control::{
     GpuInfo, Metrics, NexusController, Observation, ObservedBody, PassClock, Phase, Status,
+};
+pub use fixed_input::{NexusCollider, NexusColliderShape, NexusFixedInput, NexusRigidBody};
+pub use physics::{
+    NexusPhysicsPlugin, NexusPhysicsProgress, NexusPhysicsSettings, NexusPhysicsStatus,
 };
 pub use world::{BodyId, MAX_BODIES, NexusBox, NexusHinge, NexusScene, Topology};
 

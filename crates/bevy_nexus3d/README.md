@@ -2,11 +2,17 @@
 
 `bevy_nexus3d` connects Nexus 3D rigid bodies to Bevy's WebGPU device and queue. Add `NexusPlugin` after Bevy's render plugins, configure the device with `nexus_wgpu_settings()`, and use `NexusScene` and `NexusBox` to describe a world. `NexusController` accepts playback commands and bounded observations. See [the design](DESIGN.md) for the scene, scheduling, GPU ownership, and lifecycle contracts.
 
-For an app outside the Nexus workspace, add `bevy_nexus3d` as a path dependency
-from a checkout of this fork at the desired commit. A consuming workspace uses
-its own Cargo patches and lockfile. To reproduce the qualified Khal and Vortx
-sources, copy the six active `[patch.crates-io]` entries into the consumer's root
-manifest and verify the resolved sources in its `Cargo.lock`. [Nexus workspace manifest](../../Cargo.toml)
+For an app outside the Nexus workspace, check out this fork and add the adapter
+to your app's `Cargo.toml`. Adjust the path for your checkout.
+
+```toml
+[dependencies]
+bevy = "=0.20.1"
+bevy_nexus3d = { path = "../nexus/crates/bevy_nexus3d" }
+```
+
+The consuming app resolves its own lockfile. Its WebGPU dependencies are
+available from crates.io. Install the shader toolchain below before building.
 
 ## Native reference
 

@@ -241,6 +241,13 @@ remain GPU-owned. Existing bodies use explicit supported edits. Mutating a
 transform component directly does not teleport a body. The original reference
 application retains its own 60 Hz play, pause, step and reset behavior.
 
+The first fixed-tick runtime accepts centered primitive colliders. Their physical
+dimensions are explicit and independent of visual scale. Fixed walls and floors
+can be placed by their body transforms. Body mode and collider components are
+immutable ECS components. Replacing either component with different physical
+properties on a live entity is rejected before its tick applies. A complete
+despawn and a new entity are separate operations.
+
 Before expanding the gallery, run each example from the public crate API on
 Bevy `=0.20.1`. Compare authored settings and named measurements against an
 upstream reference run, recording numerical tolerances and native and Chrome
