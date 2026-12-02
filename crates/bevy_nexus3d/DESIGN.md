@@ -193,3 +193,57 @@ interoperability, not throughput, physical accuracy for a new domain or capacity
 
 Qualification evidence and status live in Veoveo's dated records and plan/checklist.
 This design does not claim a hosted Veoveo service, deployment, or accepted result.
+
+## Next milestone for the Bevy API
+
+The first gallery milestone uses six examples from the fork's upstream base
+(`c94e14b`). These are targets for the next adapter design and implementation.
+The two examples in each gallery category exercise different application code.
+
+| Category | Upstream example | What a Bevy application must be able to express | Check against upstream |
+|---|---|---|---|
+| Rigid bodies | [3D Dynamic insertion](../examples3d/rbd_dynamic3.rs) | Spawn balls and cuboids in a fixed-update system. The plugin batches additions and preserves the running world. | Add 100 bodies every two simulated steps up to 50,000 additions. Compare tick-tagged counts, including frames with multiple fixed updates. |
+| Rigid bodies | [3D Joints (multibody)](../examples3d/rbd_joints3.rs) | Connect entities using local anchors, joint axes, limits and motor settings. Model multibody links explicitly. | Match the fixed, prismatic, revolute and spherical assemblies. Sample actuator motion, joint limits and anchor errors against upstream. |
+| Material point method | [2D Dam break](../examples2d/mpm_dam_break2.rs) | Author a water column, particle material, rigid boundaries and an obstacle in a 2D app. | Preserve the initial distribution and 25 solver substeps. Compare particle count and surge-front position at matched ticks. |
+| Material point method | [3D Sand emitter](../examples3d/mpm_emitter3.rs) | Drive an orbiting emitter from fixed simulation time and submit particle batches to a GPU-resident population. | Match the 1,800-particle batch every ten simulated steps and the first skipped emission. The upstream loop checks the 250,000 threshold before adding a whole batch, reaching 250,200. |
+| Stress | [3D Box pile (4k)](../examples3d/stress_scenes/box_pile.rs) | Spawn 4,000 seeded, individually rotated boxes with the same body, collider and visual components used for ordinary scenes. | Preserve seed 12345, sizes and initial poses. Compare pile bounds and sampled poses. Measure frame time and pose-readback bytes. |
+| Stress | [2D Joint lattice 64x64 (4k)](../examples2d/stress_scenes/joint_lattice.rs) | Connect 2D bodies with fixed impulse joints and apply the upstream collision-group filters. | Match 4,096 bodies, two pinned corners and 8,064 joints. Compare pin positions and sampled joint-anchor error under load. |
+
+Start with Dynamic insertion and reuse that public API for Box pile. Write each
+as a standalone consumer of the plugin. The app owns its camera, mesh and
+material handles, input, and fixed clock. Bodies and colliders compose with
+ordinary Bevy entities and an initial `Transform`. Rendering consumes simulated
+poses on the GPU. Gameplay systems can opt into tick-tagged pose observations for
+selected entities. A body can also exist without a visual.
+
+The plugin exposes system ordering for fixed-step inputs. It captures deferred
+spawns, despawns and property changes supported by the scene for the intended
+physics tick, including when several fixed updates precede one render. A separate
+lifecycle check removes a body and verifies that the survivor entities still
+resolve correctly. Application code addresses joint endpoints by Bevy entity.
+The plugin owns solver handles, device access, buffer allocation and render-world
+synchronization. One emitter entity can control a population of GPU particles.
+
+The new fixed-tick input path uses the app's `Time<Fixed>` and seals a packet in
+`FixedPostUpdate` after `FixedUpdate` deferred commands apply. Each packet carries
+the fixed tick number and duration, even when it has no body changes. The runtime
+consumes the packets in sequence and applies each packet's body changes before
+its solver step. Insertion and removal observers mark entity incarnations that
+need capture. An initial capture finds entities authored before observer
+registration. Later insertions do not walk all surviving bodies. If the consumer
+falls behind the declared packet capacity, the producer enters an explicit error
+state, preserving the already-sealed packets and rejecting further physics
+authoring through the plugin's input set. The app still owns its clock.
+
+Initially a fixed or dynamic body has one ball or cuboid collider and an optional
+visual. Its initial pose comes from its authored `Transform`, while solver poses
+remain GPU-owned. Existing bodies use explicit supported edits. Mutating a
+transform component directly does not teleport a body. The original reference
+application retains its own 60 Hz play, pause, step and reset behavior.
+
+Before expanding the gallery, run each example from the public crate API on
+Bevy `=0.20.1`. Compare authored settings and named measurements against an
+upstream reference run, recording numerical tolerances and native and Chrome
+results separately. Exercise the installation from a clean consuming project.
+If an example needs private solver access or a gallery-only workaround, fix the
+public API and rerun the examples that share it.
