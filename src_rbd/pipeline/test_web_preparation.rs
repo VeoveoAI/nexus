@@ -9,6 +9,47 @@ use khal::BufferUsages;
 use khal::backend::{Backend, Encoder, GpuBackend};
 use vortx::tensor::Tensor;
 
+/// Run wgpu's SPIR-V to WGSL translation before checking the result in Dawn.
+pub(super) fn shader_to_wgsl(file: &str) -> String {
+    use khal::re_exports::wgpu::naga;
+
+    let spirv = crate::SPIRV_DIR.get_file(file).unwrap().contents();
+    let module = naga::front::spv::parse_u8_slice(
+        spirv,
+        &naga::front::spv::Options {
+            adjust_coordinate_space: false,
+            strict_capabilities: true,
+            block_ctx_dump_prefix: None,
+        },
+    )
+    .unwrap_or_else(|error| panic!("{file}: {error}"));
+    let info = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .unwrap_or_else(|error| panic!("{file}: {error}"));
+    naga::back::wgsl::write_string(&module, &info, naga::back::wgsl::WriterFlags::empty())
+        .unwrap_or_else(|error| panic!("{file}: {error}"))
+}
+
+#[cfg(feature = "dim3")]
+#[test]
+fn packed_multibody_dynamics_shaders_translate_for_web() {
+    let out = std::env::var_os("NEXUS_WEB_TEST_DIR").map(std::path::PathBuf::from);
+    for kernel in ["pre", "parallel"] {
+        let stem =
+            format!("dynamics-multibody-compute_dynamics_pre-gpu_mb_compute_dynamics_{kernel}");
+        let wgsl = shader_to_wgsl(&format!("{stem}.spv"));
+        assert!(wgsl.contains(&format!("gpu_mb_compute_dynamics_{kernel}(")));
+        assert!(wgsl.contains("workgroupBarrier();"));
+        if let Some(out) = &out {
+            std::fs::create_dir_all(out).unwrap();
+            std::fs::write(out.join(format!("3d-{stem}.wgsl")), wgsl).unwrap();
+        }
+    }
+}
+
 fn tree_fixture(n: usize, capacity: usize, batch: usize) -> Vec<LbvhNode> {
     fn build(
         nodes: &mut [LbvhNode],

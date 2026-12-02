@@ -13,6 +13,7 @@
 use glamx::Vec2;
 use glamx::{Mat3, Vec3};
 use khal_std::index::MaybeIndexUnchecked;
+use khal_std::iter::StepRng;
 
 /// Maximum number of DOFs per multibody that operations stack-allocating scratch
 /// space assume. If a multibody exceeds this, callers must split or extend the
@@ -210,7 +211,7 @@ pub fn gemm_mat3_lhs(buf: &mut [f32], c: MatSlice, alpha: f32, a: Mat3, b: MatSl
 }
 
 /// Lane-parallel `dst += alpha * src` over two disjoint views of the same
-/// buffer: each lane owns the columns `lane, lane + lanes, …`.
+/// buffer: each lane owns the columns `lane, lane + lanes, …`. `lanes` is positive.
 #[inline]
 pub fn axpy_mat_par(
     buf: &mut [f32],
@@ -220,17 +221,13 @@ pub fn axpy_mat_par(
     lane: u32,
     lanes: u32,
 ) {
-    let mut c = lane;
-    // NOTE: `for`-style loop (rust-gpu miscompiles `while`).
-    for _ in 0..dst.cols.div_ceil(lanes) {
-        if c < dst.cols {
-            for r in 0..dst.rows {
-                let cur = buf.read(dst.idx(r, c));
-                let s = buf.read(src.idx(r, c));
-                buf.write(dst.idx(r, c), cur + alpha * s);
-            }
+    // Keep division-by-zero checks out of lanes that later meet a barrier.
+    for c in StepRng::new(lane..dst.cols, lanes) {
+        for r in 0..dst.rows {
+            let cur = buf.read(dst.idx(r, c));
+            let s = buf.read(src.idx(r, c));
+            buf.write(dst.idx(r, c), cur + alpha * s);
         }
-        c += lanes;
     }
 }
 
@@ -1337,3 +1334,34 @@ pub fn gemv_tr_spatial_split_par(
 // Note: parallel `lu_decompose_par` / `lu_solve_in_place_par` variants were
 // explored but did not pay off at typical multibody sizes. The kernels in
 // `super::dynamics::multibody::lu` use the sequential primitives instead.
+
+#[cfg(test)]
+mod tests {
+    use super::{MatSlice, axpy_mat_par};
+
+    #[test]
+    fn axpy_mat_par_updates_each_lanes_columns_once() {
+        let dst = MatSlice::dense(0, 3, 5);
+        let src = MatSlice::dense(15, 3, 5);
+        let initial: [f32; 30] = core::array::from_fn(|i| i as f32);
+
+        for lanes in [1, 2, 4, 8] {
+            let mut matrix = initial;
+            for lane in 0..lanes {
+                axpy_mat_par(&mut matrix, dst, 0.5, src, lane, lanes);
+                for col in 0..dst.cols {
+                    for row in 0..dst.rows {
+                        let entry = dst.idx(row, col);
+                        let expected = if col % lanes <= lane {
+                            initial[entry] + 0.5 * initial[src.idx(row, col)]
+                        } else {
+                            initial[entry]
+                        };
+                        assert_eq!(matrix[entry], expected);
+                    }
+                }
+                assert_eq!(matrix[15..], initial[15..]);
+            }
+        }
+    }
+}

@@ -37,7 +37,7 @@ async fn test_tree_dynamics_equivalence() {
     let gpu_dt = Tensor::scalar(&backend, dt, BufferUsages::UNIFORM).unwrap();
     let gpu_g = Tensor::scalar(&backend, gravity, BufferUsages::UNIFORM).unwrap();
     let mut cases = 0;
-    for links in [1u32, 2, 7, 13, 45] {
+    for links in [1u32, 2, 7, 13, 47] {
         for fixed_root in [false, true] {
             for branched in [false, true] {
                 let mut topology: Vec<MultibodyLinkStatic> = vec![];
@@ -52,6 +52,9 @@ async fn test_tree_dynamics_equivalence() {
                     };
                     let locked = if k == 0 {
                         if fixed_root { 63u32 } else { 0 }
+                    } else if k == 46 {
+                        // Exercise ancestry bit 63 for the 47-link floating base.
+                        63 ^ ((1 << 1) | (1 << 3))
                     } else {
                         match k % 4 {
                             0 => 63,
@@ -99,6 +102,9 @@ async fn test_tree_dynamics_equivalence() {
                     n += ndofs;
                 }
                 assert!(n <= 64);
+                if links == 47 && !fixed_root {
+                    assert_eq!(n, 64);
+                }
                 let cap = n.max(1);
                 let params = BatchIndices {
                     num_batches: batches,

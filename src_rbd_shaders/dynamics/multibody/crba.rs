@@ -131,7 +131,9 @@ fn accumulate_subtree(
     moment: &mut Vec3,
     inertia: &mut Mat3,
 ) {
-    if link.ancestor_dofs[(lane / 32) as usize] & (1 << (lane % 32)) == 0 {
+    // The caller checks lane < ndofs, and the multibody limit is 64 DOFs.
+    // Avoid a GPU bounds-check exit inside divergent work before a barrier.
+    if link.ancestor_dofs.read((lane / 32) as usize) & (1 << (lane % 32)) == 0 {
         return;
     }
     let im = link.local_mprops.inv_mass.x;

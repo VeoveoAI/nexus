@@ -11,6 +11,8 @@
 use glamx::Vec4;
 use khal_std::glamx::UVec3;
 use khal_std::index::MaybeIndexUnchecked;
+#[cfg(feature = "dim3")]
+use khal_std::iter::StepRng;
 use khal_std::macros::{spirv, spirv_bindgen};
 use khal_std::sync::workgroup_memory_barrier_with_group_sync;
 
@@ -794,7 +796,8 @@ fn update_body_jacobians_direct(
     wa: WsAddr,
     jac: &mut [f32],
 ) {
-    for dof in (lane..ndofs).step_by(lanes as usize) {
+    // Standard StepBy introduces implicit exits before the caller's barriers.
+    for dof in StepRng::new(lane..ndofs, lanes) {
         let owner = dof_owner(stat, num_links, dof);
         let link = stat.get(owner as usize);
         let parent_rot = if owner == 0 {

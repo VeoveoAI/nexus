@@ -165,7 +165,7 @@ async fn color_bucket_histograms_preserve_membership_and_bounds() {
 /// Native shader validation does not catch Dawn's stricter uniformity errors.
 #[test]
 fn color_bucket_shaders_translate_for_web() {
-    use khal::re_exports::wgpu::naga;
+    use super::test_web_preparation::shader_to_wgsl;
     use std::mem::{offset_of, size_of};
 
     let out = std::env::var_os("NEXUS_WEB_TEST_DIR").map(std::path::PathBuf::from);
@@ -182,28 +182,7 @@ fn color_bucket_shaders_translate_for_web() {
     for model in ["links"] {
         for phase in ["count", "scatter"] {
             let file = format!("dynamics-color_buckets-gpu_color_buckets_{phase}.spv");
-            let spirv = crate::SPIRV_DIR.get_file(&file).unwrap().contents();
-            let module = naga::front::spv::parse_u8_slice(
-                spirv,
-                &naga::front::spv::Options {
-                    adjust_coordinate_space: false,
-                    strict_capabilities: true,
-                    block_ctx_dump_prefix: None,
-                },
-            )
-            .unwrap();
-            let info = naga::valid::Validator::new(
-                naga::valid::ValidationFlags::all(),
-                naga::valid::Capabilities::all(),
-            )
-            .validate(&module)
-            .unwrap();
-            let wgsl = naga::back::wgsl::write_string(
-                &module,
-                &info,
-                naga::back::wgsl::WriterFlags::empty(),
-            )
-            .unwrap();
+            let wgsl = shader_to_wgsl(&file);
             if let Some(out) = &out {
                 std::fs::write(out.join(format!("{dim}-{model}-{phase}.wgsl")), wgsl).unwrap();
             }
