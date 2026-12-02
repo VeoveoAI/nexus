@@ -38,14 +38,14 @@ struct Descriptor {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct Health {
-    pair_capacity: u32,
-    coloring_inert: u32,
-    ticks: u32,
-    last_pairs: u32,
-    max_pairs: u32,
-    first_invalid_tick: u32,
-    invalid_code: u32,
+pub(crate) struct Health {
+    pub pair_capacity: u32,
+    pub coloring_inert: u32,
+    pub ticks: u32,
+    pub last_pairs: u32,
+    pub max_pairs: u32,
+    pub first_invalid_tick: u32,
+    pub invalid_code: u32,
 }
 
 #[repr(C)]
@@ -214,7 +214,7 @@ impl SceneGraphics {
     }
 }
 
-fn submit_compute(
+pub(crate) fn submit_compute(
     device: &gpu::Device,
     queue: &gpu::Queue,
     pipeline: &gpu::ComputePipeline,
@@ -240,7 +240,7 @@ fn submit_compute(
     queue.submit([encoder.finish()]);
 }
 
-fn storage_group(
+pub(crate) fn storage_group(
     device: &gpu::Device,
     pipeline: &gpu::ComputePipeline,
     resources: &[&gpu::Buffer],
@@ -257,6 +257,26 @@ fn storage_group(
         label: Some("Nexus storage buffers"),
         layout: &pipeline.get_bind_group_layout(0),
         entries: &entries,
+    })
+}
+
+pub(crate) fn compute(
+    device: &gpu::Device,
+    label: &str,
+    source: &'static str,
+    entry: &str,
+) -> gpu::ComputePipeline {
+    let shader = device.create_shader_module(gpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: gpu::ShaderSource::Wgsl(source.into()),
+    });
+    device.create_compute_pipeline(&gpu::ComputePipelineDescriptor {
+        label: Some(label),
+        layout: None,
+        module: &shader,
+        entry_point: Some(entry),
+        compilation_options: Default::default(),
+        cache: None,
     })
 }
 
@@ -281,20 +301,6 @@ pub(crate) struct DrawView<'a> {
 
 impl Graphics {
     pub fn new(device: &gpu::Device) -> Self {
-        let compute = |label, source: &'static str, entry| {
-            let shader = device.create_shader_module(gpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: gpu::ShaderSource::Wgsl(source.into()),
-            });
-            device.create_compute_pipeline(&gpu::ComputePipelineDescriptor {
-                label: Some(label),
-                layout: None,
-                module: &shader,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
         let view_layout = device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
             label: Some("Nexus Bevy view uniform"),
             entries: &[gpu::BindGroupLayoutEntry {
@@ -315,11 +321,13 @@ impl Graphics {
         });
         Self {
             convert: compute(
+                device,
                 "Nexus pose conversion",
                 include_str!("convert.wgsl"),
                 "convert",
             ),
             health: compute(
+                device,
                 "Nexus tick health",
                 include_str!("health.wgsl"),
                 "audit_tick",

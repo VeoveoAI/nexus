@@ -8,6 +8,18 @@ publish = false
 
 [features]
 reference = ["bevy/bevy_winit", "bevy/x11", "dep:image", "dep:serde_json", "dep:wasm-bindgen"]
+mesh = ["bevy/bevy_pbr"]
+gallery = ["reference", "mesh", "dep:web-sys"]
+
+[[example]]
+name = "dynamic-insertion"
+path = "examples/dynamic_insertion.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "box-pile"
+path = "examples/box_pile.rs"
+required-features = ["gallery"]
 
 [[bin]]
 name = "nexus-bevy-reference"
@@ -31,6 +43,7 @@ wgpu = { version = "30", default-features = false, features = ["wgsl"] }
 # bvh's rand 0.8 uses getrandom 0.2. Opt it into browser entropy.
 getrandom.workspace = true
 wasm-bindgen = { version = "=0.2.129", optional = true }
+web-sys = { version = "=0.3.106", features = ["Window", "Location", "UrlSearchParams"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 image = { version = "=0.25.10", default-features = false, features = ["png"], optional = true }

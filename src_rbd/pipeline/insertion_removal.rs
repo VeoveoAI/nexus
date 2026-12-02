@@ -374,26 +374,72 @@ impl RbdState {
             crate::rapier::geometry::Collider,
         )],
     ) -> Result<Range<u32>, GpuBackendError> {
+        self.append_body_records(
+            backend,
+            bodies.iter().map(|(body, collider)| {
+                (
+                    body,
+                    collider,
+                    collider
+                        .position_wrt_parent()
+                        .copied()
+                        .unwrap_or(Pose::IDENTITY),
+                )
+            }),
+        )
+    }
+
+    /// Appends primitive collider pairs using an explicit body-local pose for
+    /// each collider, including unattached collider records.
+    /// The batch and capacity requirements are those of [`Self::append_bodies`].
+    pub fn append_bodies_with_local_poses(
+        &mut self,
+        backend: &GpuBackend,
+        bodies: &[(
+            crate::rapier::dynamics::RigidBody,
+            crate::rapier::geometry::Collider,
+            Pose,
+        )],
+    ) -> Result<Range<u32>, GpuBackendError> {
+        self.append_body_records(
+            backend,
+            bodies
+                .iter()
+                .map(|(body, collider, pose)| (body, collider, *pose)),
+        )
+    }
+
+    fn append_body_records<'a>(
+        &mut self,
+        backend: &GpuBackend,
+        bodies: impl ExactSizeIterator<
+            Item = (
+                &'a crate::rapier::dynamics::RigidBody,
+                &'a crate::rapier::geometry::Collider,
+                Pose,
+            ),
+        >,
+    ) -> Result<Range<u32>, GpuBackendError> {
         let cap = self.num_colliders_per_batch as usize;
         let active = self.num_active_colliders as usize;
+        let additions = bodies.len();
         assert!(
-            active + bodies.len() <= cap,
+            active + additions <= cap,
             "rbd batch capacity ({}) exceeded",
             cap
         );
 
-        let mut poses = Vec::with_capacity(bodies.len());
-        let mut collider_local_poses = Vec::with_capacity(bodies.len());
-        let mut local_mprops = Vec::with_capacity(bodies.len());
-        let mut mprops = Vec::with_capacity(bodies.len());
-        let mut shapes = Vec::with_capacity(bodies.len());
-        let mut collision_groups = Vec::with_capacity(bodies.len());
-        let mut materials = Vec::with_capacity(bodies.len());
-        let mut vels = Vec::with_capacity(bodies.len());
+        let mut poses = Vec::with_capacity(additions);
+        let mut collider_local_poses = Vec::with_capacity(additions);
+        let mut local_mprops = Vec::with_capacity(additions);
+        let mut mprops = Vec::with_capacity(additions);
+        let mut shapes = Vec::with_capacity(additions);
+        let mut collision_groups = Vec::with_capacity(additions);
+        let mut materials = Vec::with_capacity(additions);
+        let mut vels = Vec::with_capacity(additions);
 
-        for (rb, co) in bodies {
+        for (rb, co, collider_local_pose) in bodies {
             let body_pose = *rb.position();
-            let collider_local_pose = co.position_wrt_parent().copied().unwrap_or(Pose::IDENTITY);
             let is_dynamic = rb.is_dynamic();
             if is_dynamic {
                 // A free dynamic body: its contacts need the rigid-body
@@ -466,10 +512,10 @@ impl RbdState {
         // identity (each interleaved slot's own flat index).
         let nb = self.num_batches as usize;
         let parents: Vec<u32> =
-            ((active * nb) as u32..((active + bodies.len()) * nb) as u32).collect();
+            ((active * nb) as u32..((active + additions) * nb) as u32).collect();
         // NOTE: appended bodies are free bodies (never multibody links). The
         // pair-filter key stays env-local.
-        let pair_filters: Vec<[u32; 2]> = (0..bodies.len() * nb)
+        let pair_filters: Vec<[u32; 2]> = (0..additions * nb)
             .map(|i| [(active + i / nb) as u32, 0u32])
             .collect();
 
@@ -524,7 +570,7 @@ impl RbdState {
         )?;
         backend.write_buffer(self.vels.buffer_mut(), base, &replicate(&vels, nb))?;
 
-        let new_active = (active + bodies.len()) as u32;
+        let new_active = (active + additions) as u32;
         self.num_active_colliders = new_active;
         // One collider per body on this path → body count tracks collider count.
         self.num_active_bodies = new_active;

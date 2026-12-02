@@ -1,0 +1,332 @@
+use std::time::Duration;
+
+use bevy::{
+    prelude::*,
+    render::{
+        RenderPlugin,
+        settings::RenderCreation,
+        view::{
+            DebandDither, Msaa, Tonemapping,
+            screenshot::{Screenshot, ScreenshotCaptured},
+        },
+    },
+    time::TimeUpdateStrategy,
+};
+use bevy_nexus3d::{
+    NexusPhysicsPlugin, NexusPhysicsSettings, NexusPhysicsStatus, nexus_wgpu_settings,
+};
+
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::prelude::*;
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static STATUS: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn status_json() -> String {
+    STATUS.with_borrow(Clone::clone)
+}
+
+#[derive(Resource)]
+struct Example {
+    name: &'static str,
+    checkpoints: Vec<u64>,
+    receipts: Vec<serde_json::Value>,
+    authored_tick: u64,
+    wait: Option<(u64, web_time::Instant)>,
+    started: web_time::Instant,
+    capture: Option<Result<serde_json::Value, String>>,
+    capture_requested: bool,
+    finished: bool,
+}
+
+#[derive(Default, Resource)]
+pub struct Inspect(pub Vec<Entity>);
+
+pub fn app(name: &'static str, settings: NexusPhysicsSettings) -> App {
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: format!("Nexus · {name}"),
+                    resolution: (1200, 780).into(),
+                    #[cfg(target_arch = "wasm32")]
+                    canvas: Some("#nexus-canvas".into()),
+                    #[cfg(target_arch = "wasm32")]
+                    fit_canvas_to_parent: true,
+                    ..default()
+                }),
+                ..default()
+            })
+            .set(RenderPlugin {
+                render_creation: RenderCreation::Automatic(Box::new(nexus_wgpu_settings())),
+                ..default()
+            }),
+    )
+    .insert_resource(Time::<Fixed>::from_hz(60.0))
+    .insert_resource(settings)
+    .init_resource::<Inspect>()
+    .add_plugins(NexusPhysicsPlugin)
+    .add_systems(FixedLast, checkpoint)
+    .add_systems(Update, (toggle_pause, report));
+
+    let checkpoints = option("probe-ticks").map_or_else(Vec::new, |input| {
+        let ticks: Vec<_> = input.split(',').map(positive).collect();
+        assert!(
+            ticks.is_sorted_by(|a, b| a < b),
+            "checkpoint ticks must increase"
+        );
+        ticks
+    });
+    if let Some(count) = option("fixed-per-frame").map(|value| positive(&value)) {
+        assert!(count <= 16, "use at most 16 fixed steps per frame");
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            count as f64 * Time::<Fixed>::from_hz(60.0).timestep().as_secs_f64(),
+        )));
+    }
+    app.insert_resource(Example {
+        name,
+        checkpoints,
+        receipts: Vec::new(),
+        authored_tick: 0,
+        wait: None,
+        started: web_time::Instant::now(),
+        capture: None,
+        capture_requested: false,
+        finished: false,
+    });
+    app
+}
+
+fn option(name: &str) -> Option<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return std::env::args()
+        .skip_while(|argument| argument.strip_prefix("--") != Some(name))
+        .nth(1);
+    #[cfg(target_arch = "wasm32")]
+    web_sys::UrlSearchParams::new_with_str(&web_sys::window()?.location().search().ok()?)
+        .ok()?
+        .get(name)
+}
+
+fn positive(value: &str) -> u64 {
+    value
+        .parse()
+        .ok()
+        .filter(|&number| number != 0)
+        .expect("expected a positive integer")
+}
+
+pub fn camera(commands: &mut Commands, position: Vec3, target: Vec3, up: Vec3) {
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_translation(position).looking_at(target, up),
+        Tonemapping::None,
+        DebandDither::Disabled,
+        Msaa::Off,
+    ));
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 5_500.0,
+            ..default()
+        },
+        Transform::from_translation(position).looking_at(Vec3::ZERO, up),
+    ));
+}
+
+fn toggle_pause(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut time: ResMut<Time<Virtual>>,
+    example: Res<Example>,
+) {
+    if example.checkpoints.is_empty() && keys.just_pressed(KeyCode::Space) {
+        if time.is_paused() {
+            time.unpause();
+        } else {
+            time.pause();
+        }
+    }
+}
+
+fn checkpoint(
+    status: Res<NexusPhysicsStatus>,
+    inspect: Res<Inspect>,
+    mut example: ResMut<Example>,
+    mut fixed: ResMut<Time<Fixed>>,
+    mut time: ResMut<Time<Virtual>>,
+) {
+    example.authored_tick += 1;
+    if example.checkpoints.get(example.receipts.len()) == Some(&example.authored_tick) {
+        time.pause();
+        let overstep = fixed.overstep();
+        fixed.discard_overstep(overstep);
+        status
+            .observe(&inspect.0)
+            .expect("example selection has up to four bodies");
+        example.wait = Some((example.authored_tick, web_time::Instant::now()));
+    }
+}
+
+fn report(
+    mut commands: Commands,
+    status: Res<NexusPhysicsStatus>,
+    mut example: ResMut<Example>,
+    mut time: ResMut<Time<Virtual>>,
+    mut exit: MessageWriter<AppExit>,
+    mut window: Query<&mut Window>,
+    mut last_error: Local<Option<String>>,
+    frame_time: Res<Time<Real>>,
+) {
+    let progress = status.progress();
+    if let Ok(mut window) = window.single_mut() {
+        let title = format!(
+            "Nexus · {} · tick {} · {} bodies · Space pauses",
+            example.name, progress.submitted_tick, progress.active_bodies
+        );
+        if window.title != title {
+            window.title = title;
+        }
+    }
+    if let Some(error) = progress
+        .error
+        .as_ref()
+        .filter(|error| Some(*error) != last_error.as_ref())
+    {
+        error!("{error}");
+        *last_error = Some(error.clone());
+    }
+    if example.finished {
+        return;
+    }
+    let observation = progress.latest_observation.as_ref().map(|sample| serde_json::json!({
+        "tick": sample.tick,
+        "poses": sample.poses.iter().map(|p| serde_json::json!({
+            "entity": p.entity.to_bits().to_string(),
+            "translation": p.translation.to_array(), "rotation": p.rotation.to_array(),
+        })).collect::<Vec<_>>(),
+        "missing": sample.missing.iter().map(|e| e.to_bits().to_string()).collect::<Vec<_>>(),
+        "discarded": sample.discarded.iter().map(|e| e.to_bits().to_string()).collect::<Vec<_>>(),
+        "readback_bytes": sample.readback_bytes,
+        "collision_pairs": sample.last_collision_pairs,
+        "peak_collision_pairs": sample.peak_collision_pairs,
+        "collision_pair_capacity": sample.collision_pair_capacity,
+        "first_invalid_tick": sample.first_invalid_tick,
+        "invalid_reason": sample.invalid_reason,
+        "body_origin_bounds": sample.body_bounds.map(|(min, max)| [min.to_array(), max.to_array()]),
+    }));
+    let mut failure = progress.error;
+    if let Some((tick, started)) = example.wait {
+        if progress.submitted_tick > tick {
+            failure.get_or_insert_with(|| format!("passed exact checkpoint tick {tick}"));
+        } else if progress
+            .latest_observation
+            .as_ref()
+            .is_some_and(|sample| sample.tick == tick && sample.invalid_reason.is_none())
+            && example.receipts.len() < example.checkpoints.len()
+        {
+            example.receipts.push(serde_json::json!({
+                "tick": tick, "active_bodies": progress.active_bodies,
+                "additions": progress.additions, "removals": progress.removals,
+                "observation": observation,
+            }));
+            example.wait = None;
+            if example.receipts.len() < example.checkpoints.len() {
+                time.unpause();
+            }
+        } else if started.elapsed() > Duration::from_secs(30) {
+            failure.get_or_insert_with(|| format!("checkpoint tick {tick} observation timed out"));
+        }
+    }
+    let probing = !example.checkpoints.is_empty();
+    if probing && example.started.elapsed() > Duration::from_secs(600) {
+        failure.get_or_insert_with(|| "gallery run timed out".into());
+    }
+    let terminal = probing && example.receipts.len() == example.checkpoints.len();
+    if terminal && failure.is_none() && !example.capture_requested {
+        example.capture_requested = true;
+        example.wait = Some((progress.submitted_tick, web_time::Instant::now()));
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(screenshot_captured);
+    }
+    if let Some(Err(error)) = &example.capture {
+        failure.get_or_insert_with(|| error.clone());
+    }
+    let complete = terminal && matches!(example.capture, Some(Ok(_)));
+    let failed = failure.is_some();
+    if !cfg!(target_arch = "wasm32") && !(probing && (complete || failed)) {
+        return;
+    }
+    let report = serde_json::json!({
+        "example": example.name, "target_tick": example.checkpoints.last(), "submitted_tick": progress.submitted_tick,
+        "complete": complete, "authored_tick": example.authored_tick,
+        "checkpoints": example.receipts, "capture": example.capture.as_ref().and_then(|c| c.as_ref().ok()),
+        "active_bodies": progress.active_bodies, "additions": progress.additions,
+        "removals": progress.removals, "moved_slots": progress.moved_slots,
+        "shared_device": progress.shared_device, "ready": progress.ready, "error": failure,
+        "mapped_readback_bytes": progress.mapped_readback_bytes,
+        "encode_submit_cpu_ms": progress.encode_submit_cpu_ms,
+        "gpu_step_tick_and_ms": progress.gpu_step,
+        "frame_delta_ms": frame_time.delta_secs_f64() * 1_000.0,
+        "observation": observation,
+    });
+    #[cfg(target_arch = "wasm32")]
+    STATUS.with_borrow_mut(|status| *status = report.to_string());
+    if probing && (complete || failed) {
+        example.finished = true;
+        #[cfg(not(target_arch = "wasm32"))]
+        println!("NEXUS_GALLERY_REPORT {report}");
+        #[cfg(not(target_arch = "wasm32"))]
+        exit.write(if failed {
+            AppExit::error()
+        } else {
+            AppExit::Success
+        });
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = &mut exit;
+}
+
+fn screenshot_captured(event: On<ScreenshotCaptured>, mut example: ResMut<Example>) {
+    example.capture = Some((|| {
+        let image = &event.image;
+        let bytes = image
+            .data
+            .as_ref()
+            .filter(|bytes| bytes.len() >= 8)
+            .ok_or("empty Bevy framebuffer capture")?;
+        let multiple_colors = bytes
+            .chunks_exact(4)
+            .skip(1)
+            .any(|pixel| pixel != &bytes[..4]);
+        if !multiple_colors {
+            return Err("Bevy framebuffer capture has only one color".into());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let png_bytes = option("screenshot")
+            .map(|path| -> Result<u64, String> {
+                image
+                    .clone()
+                    .try_into_dynamic()
+                    .map_err(|err| err.to_string())?
+                    .to_rgb8()
+                    .save_with_format(&path, image::ImageFormat::Png)
+                    .map_err(|err| err.to_string())?;
+                std::fs::metadata(path)
+                    .map(|info| info.len())
+                    .map_err(|err| err.to_string())
+            })
+            .transpose()?;
+        #[cfg(target_arch = "wasm32")]
+        let png_bytes: Option<u64> = None;
+        Ok(serde_json::json!({
+            "tick": example.checkpoints.last(),
+            "width": image.width(), "height": image.height(), "rgba_bytes": bytes.len(),
+            "png_bytes": png_bytes,
+        }))
+    })());
+}

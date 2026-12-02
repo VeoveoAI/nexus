@@ -1,0 +1,345 @@
+use std::{
+    mem::size_of,
+    sync::{Arc, Mutex},
+};
+
+use bevy::prelude::{Entity, Quat, Vec3};
+use bytemuck::Zeroable;
+use nexus_rbd3d::{math::Pose, pipeline::RbdState};
+use wgpu::util::DeviceExt;
+
+use super::{BodySlots, NexusObservedPose, NexusPhysicsObservation};
+use crate::graphics::{Health, compute, raw, storage_group, submit_compute};
+
+const HEALTH_BYTES: u64 = size_of::<Health>() as u64;
+const POSE_BYTES: u64 = size_of::<Pose>() as u64;
+const BOUNDS_BYTES: u64 = size_of::<[u32; 8]>() as u64;
+
+type Mapping = Arc<Mutex<Option<Result<(), wgpu::BufferAsyncError>>>>;
+
+pub(super) struct Audit {
+    state: wgpu::Buffer,
+    step: (wgpu::ComputePipeline, wgpu::BindGroup),
+    pairs_only: (wgpu::ComputePipeline, wgpu::BindGroup),
+    empty: (wgpu::ComputePipeline, wgpu::BindGroup),
+    pending: Option<Pending>,
+    bounds: Option<Bounds>,
+}
+
+struct Bounds {
+    buffer: wgpu::Buffer,
+    pipeline: wgpu::ComputePipeline,
+    binding: wgpu::BindGroup,
+}
+
+struct Pending {
+    tick: u64,
+    entities: Vec<Entity>,
+    missing: Vec<Entity>,
+    staging: wgpu::Buffer,
+    mapped: Mapping,
+    bounds_offset: Option<u64>,
+}
+
+impl Audit {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        bodies: &RbdState,
+        observe_bounds: bool,
+    ) -> Result<Self, String> {
+        let source = include_str!("../health.wgsl");
+        let state = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Nexus fixed-tick health"),
+            contents: bytemuck::bytes_of(&Health {
+                pair_capacity: bodies.collision_pairs_capacity(),
+                ..Health::zeroed()
+            }),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+        let step = compute(device, "Nexus RBD tick audit", source, "audit_tick");
+        let step_bind = storage_group(
+            device,
+            &step,
+            &[
+                raw(bodies.collision_pairs_len_gpu().buffer())?,
+                raw(bodies.coloring_converged_gpu().buffer())?,
+                &state,
+            ],
+        );
+        let pairs_only = compute(
+            device,
+            "Nexus inert RBD tick audit",
+            source,
+            "audit_pairs_only",
+        );
+        let pairs_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Nexus inert tick audit buffers"),
+            layout: &pairs_only.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: raw(bodies.collision_pairs_len_gpu().buffer())?.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: state.as_entire_binding(),
+                },
+            ],
+        });
+        let empty = compute(device, "Nexus empty tick audit", source, "audit_empty_tick");
+        let empty_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Nexus empty tick audit buffer"),
+            layout: &empty.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 2,
+                resource: state.as_entire_binding(),
+            }],
+        });
+        let bounds = if observe_bounds {
+            let pipeline = compute(
+                device,
+                "Nexus body-origin bounds",
+                include_str!("body_bounds.wgsl"),
+                "measure",
+            );
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Nexus body-origin bounds"),
+                size: BOUNDS_BYTES,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let binding = storage_group(
+                device,
+                &pipeline,
+                &[raw(bodies.body_poses().buffer())?, &buffer],
+            );
+            Some(Bounds {
+                buffer,
+                pipeline,
+                binding,
+            })
+        } else {
+            None
+        };
+        Ok(Self {
+            state,
+            step: (step, step_bind),
+            pairs_only: (pairs_only, pairs_bind),
+            empty: (empty, empty_bind),
+            pending: None,
+            bounds,
+        })
+    }
+
+    pub(super) fn record(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        empty: bool,
+        inert: bool,
+    ) {
+        let (pipeline, binding) = if empty {
+            &self.empty
+        } else if inert {
+            &self.pairs_only
+        } else {
+            &self.step
+        };
+        submit_compute(
+            device,
+            queue,
+            pipeline,
+            binding,
+            "Nexus tick audit",
+            1,
+            None,
+        );
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub(super) fn sample(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        state: &RbdState,
+        bodies: &BodySlots,
+        tick: u64,
+        selection: &[Entity],
+    ) -> Result<(), String> {
+        let mut entities = Vec::with_capacity(selection.len());
+        let mut missing = Vec::new();
+        let mut indices = Vec::with_capacity(selection.len());
+        for &entity in selection {
+            if let Some(slot) = bodies.by_entity.get(&entity) {
+                entities.push(entity);
+                indices.push(slot.index);
+            } else {
+                missing.push(entity);
+            }
+        }
+        let pose_end = HEALTH_BYTES + POSE_BYTES * entities.len() as u64;
+        let bounds = self.bounds.as_ref().filter(|_| !bodies.in_slot.is_empty());
+        let bounds_offset = bounds.map(|_| pose_end);
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Nexus selected entity poses"),
+            size: pose_end + if bounds.is_some() { BOUNDS_BYTES } else { 0 },
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Nexus bounded observation copy"),
+        });
+        encoder.copy_buffer_to_buffer(&self.state, 0, &staging, 0, HEALTH_BYTES);
+        let poses = raw(state.body_poses().buffer())?;
+        for (target, source) in indices.into_iter().enumerate() {
+            encoder.copy_buffer_to_buffer(
+                poses,
+                u64::from(source) * POSE_BYTES,
+                &staging,
+                HEALTH_BYTES + target as u64 * POSE_BYTES,
+                POSE_BYTES,
+            );
+        }
+        if let Some(bounds) = bounds {
+            let count = bodies.in_slot.len() as u32;
+            queue.write_buffer(
+                &bounds.buffer,
+                0,
+                bytemuck::cast_slice(&[u32::MAX, u32::MAX, u32::MAX, 0, 0, 0, 0, count]),
+            );
+            submit_compute(
+                device,
+                queue,
+                &bounds.pipeline,
+                &bounds.binding,
+                "Nexus body-origin bounds",
+                count.div_ceil(64),
+                None,
+            );
+            encoder.copy_buffer_to_buffer(&bounds.buffer, 0, &staging, pose_end, BOUNDS_BYTES);
+        }
+        queue.submit([encoder.finish()]);
+        let mapped = Arc::new(Mutex::new(None));
+        let callback = mapped.clone();
+        staging
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                *callback.lock().expect("Nexus observation mapping lock") = Some(result);
+            });
+        self.pending = Some(Pending {
+            tick,
+            entities,
+            missing,
+            staging,
+            mapped,
+            bounds_offset,
+        });
+        Ok(())
+    }
+
+    pub(super) fn poll(
+        &mut self,
+        bodies: &BodySlots,
+    ) -> Result<Option<NexusPhysicsObservation>, String> {
+        let Some(pending) = &self.pending else {
+            return Ok(None);
+        };
+        let ready = pending
+            .mapped
+            .lock()
+            .expect("Nexus observation mapping lock")
+            .take();
+        let Some(result) = ready else { return Ok(None) };
+        let pending = self.pending.take().expect("completed observation exists");
+        result.map_err(|error| format!("Nexus observation mapping: {error}"))?;
+        let bytes = pending
+            .staging
+            .slice(..)
+            .get_mapped_range()
+            .map_err(|error| error.to_string())?;
+        let health: Health = bytemuck::pod_read_unaligned(&bytes[..HEALTH_BYTES as usize]);
+        let mut poses = Vec::with_capacity(pending.entities.len());
+        let mut discarded = Vec::new();
+        for (index, entity) in pending.entities.into_iter().enumerate() {
+            if !bodies.by_entity.contains_key(&entity) {
+                discarded.push(entity);
+                continue;
+            }
+            let offset = (HEALTH_BYTES + index as u64 * POSE_BYTES) as usize;
+            let pose: Pose =
+                bytemuck::pod_read_unaligned(&bytes[offset..offset + POSE_BYTES as usize]);
+            poses.push(NexusObservedPose {
+                entity,
+                translation: Vec3::from_array(pose.translation.to_array()),
+                rotation: Quat::from_array(pose.rotation.to_array()),
+            });
+        }
+        let readback_bytes = bytes.len() as u64;
+        let bounds = pending
+            .bounds_offset
+            .map(|offset| bytemuck::pod_read_unaligned::<[u32; 8]>(&bytes[offset as usize..]));
+        drop(bytes);
+        pending.staging.unmap();
+        if u64::from(health.ticks) != pending.tick {
+            return Err(format!(
+                "Nexus audit reported tick {} for observation {}",
+                health.ticks, pending.tick
+            ));
+        }
+        if poses
+            .iter()
+            .any(|pose| !pose.translation.is_finite() || !pose.rotation.is_finite())
+        {
+            return Err(format!(
+                "Nexus read a non-finite pose at tick {}",
+                pending.tick
+            ));
+        }
+        if let Some(bounds) = bounds
+            && bounds[6] != 0
+        {
+            return Err(format!(
+                "Nexus measured {} non-finite bodies at tick {}",
+                bounds[6], pending.tick
+            ));
+        }
+        Ok(Some(NexusPhysicsObservation {
+            tick: pending.tick,
+            poses,
+            missing: pending.missing,
+            discarded,
+            readback_bytes,
+            last_collision_pairs: health.last_pairs,
+            peak_collision_pairs: health.max_pairs,
+            collision_pair_capacity: health.pair_capacity,
+            first_invalid_tick: (health.first_invalid_tick != 0)
+                .then_some(u64::from(health.first_invalid_tick)),
+            invalid_reason: match health.invalid_code {
+                0 => None,
+                1 => Some("collision-pair capacity exhausted"),
+                2 => Some("contact coloring failed to converge"),
+                _ => Some("unknown GPU audit result"),
+            },
+            body_bounds: bounds.map(|bounds| {
+                let decode = |n: u32| {
+                    f32::from_bits(
+                        n ^ if n & 0x80000000 == 0 {
+                            u32::MAX
+                        } else {
+                            0x80000000
+                        },
+                    )
+                };
+                (
+                    Vec3::new(decode(bounds[0]), decode(bounds[1]), decode(bounds[2])),
+                    Vec3::new(decode(bounds[3]), decode(bounds[4]), decode(bounds[5])),
+                )
+            }),
+        }))
+    }
+}

@@ -28,9 +28,19 @@ use web_time::Instant;
 pub use control::{
     GpuInfo, Metrics, NexusController, Observation, ObservedBody, PassClock, Phase, Status,
 };
-pub use fixed_input::{NexusCollider, NexusColliderShape, NexusFixedInput, NexusRigidBody};
+pub use fixed_input::{
+    NexusCollider, NexusColliderShape, NexusFixedInput, NexusRigidBody, NexusVisual,
+};
+pub use nexus_rbd3d::{
+    dynamics::FrictionModel,
+    rapier::{
+        dynamics::CoefficientCombineRule,
+        geometry::{Group, InteractionGroups, InteractionTestMode},
+    },
+};
 pub use physics::{
-    NexusPhysicsPlugin, NexusPhysicsProgress, NexusPhysicsSettings, NexusPhysicsStatus,
+    NexusObservedPose, NexusPhysicsObservation, NexusPhysicsPlugin, NexusPhysicsProgress,
+    NexusPhysicsSettings, NexusPhysicsStatus,
 };
 pub use world::{BodyId, MAX_BODIES, NexusBox, NexusHinge, NexusScene, Topology};
 

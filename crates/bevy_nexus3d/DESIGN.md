@@ -200,6 +200,39 @@ The first gallery milestone uses six examples from the fork's upstream base
 (`c94e14b`). These are targets for the next adapter design and implementation.
 The two examples in each gallery category exercise different application code.
 
+### Bevy conventions used by consumers
+
+The API follows the source shipped in Bevy 0.20.1 at `a0577b5`. Physics input
+systems use the app's fixed clock. One render frame may contain zero or several
+fixed iterations, and each iteration retains its own deferred entity commands.
+[Bevy's fixed-timestep physics example](https://github.com/bevyengine/bevy/blob/v0.20.1/examples/movement/physics_in_fixed_timestep.rs)
+
+Immutable physics descriptors allow replacement and removal to be observed
+reliably. A body supplies its required initial transform. Apps use Bevy entities
+to identify participants, including joint endpoints.
+[Immutable components](https://github.com/bevyengine/bevy/blob/v0.20.1/examples/ecs/immutable_components.rs)
+and [entity relationships](https://github.com/bevyengine/bevy/blob/v0.20.1/examples/ecs/relationships.rs)
+
+Static scene composition can use Bevy Scene Notation (`bsn_list!`) and a startup
+spawn system. Procedural geometry and runtime batches can use `Commands` with
+shared mesh and material handles. The dimension selects the normal Bevy camera
+and mesh components. Bevy-composed shaders use the 0.20 WESL import syntax.
+Standalone WebGPU compute modules can use plain WGSL.
+[3D scene](https://github.com/bevyengine/bevy/blob/v0.20.1/examples/3d/3d_scene.rs),
+[2D meshes](https://github.com/bevyengine/bevy/blob/v0.20.1/examples/2d/mesh2d.rs)
+and [0.20 migration guide](https://bevy.org/learn/migration-guides/0-19-to-0-20/)
+
+The 2D examples use a sibling `bevy_nexus2d` package backed by Nexus's 2D
+solver. Its authoring API uses planar positions, joint anchors and angles.
+The 3D package uses 3D positions, axes and rotations. Both packages expose the
+same fixed-step and observation semantics. Application code selects its
+dimension as a Cargo dependency. Particle materials, emitter batches and
+rigid-boundary coupling belong to the physics integration. A renderable
+population draws from Nexus's position buffer and can share one entity and
+material across many particles.
+
+### Selected examples
+
 | Category | Upstream example | What a Bevy application must be able to express | Check against upstream |
 |---|---|---|---|
 | Rigid bodies | [3D Dynamic insertion](../examples3d/rbd_dynamic3.rs) | Spawn balls and cuboids in a fixed-update system. The plugin batches additions and preserves the running world. | Add 100 bodies every two simulated steps up to 50,000 additions. Compare tick-tagged counts, including frames with multiple fixed updates. |
@@ -241,12 +274,40 @@ remain GPU-owned. Existing bodies use explicit supported edits. Mutating a
 transform component directly does not teleport a body. The original reference
 application retains its own 60 Hz play, pause, step and reset behavior.
 
-The first fixed-tick runtime accepts centered primitive colliders. Their physical
-dimensions are explicit and independent of visual scale. Fixed walls and floors
-can be placed by their body transforms. Body mode and collider components are
+The fixed-tick runtime accepts ball and cuboid colliders with explicit local
+poses. Their physical dimensions are independent of visual scale. Body mode and collider components are
 immutable ECS components. Replacing either component with different physical
 properties on a live entity is rejected before its tick applies. A complete
 despawn and a new entity are separate operations.
+
+The optional standard-mesh integration uses `Mesh3d` and Bevy material handles
+on entities with `NexusVisual`. Applications enable it with the `mesh` feature.
+A GPU compute pass updates the world matrix in
+Bevy 0.20.1's mesh preprocessing input after Bevy uploads that input and before
+the render graph consumes it. The plugin recomputes the body-to-mesh index map
+when topology or visual allocation changes. The Bevy draw and material pipeline
+uses the result. Pose data stays on the GPU. Visual local transforms compose
+with the body pose and the mesh scale. These visuals disable main-world frustum
+culling because the main-world transform holds an authored pose. The path
+requires GPU mesh preprocessing, which includes Bevy's preprocessing-only mode
+on Chrome. It does not support previous-frame effects that require authoritative
+mesh motion vectors.
+
+The fixed-tick runtime audits collision-pair capacity and contact coloring in
+queue order. It checks coloring only when the current state uses the contact
+solver. Pair capacity is still checked for a nonempty inert scene. It keeps the first failing tick until the next bounded asynchronous
+readback reports it. The same readback can carry a selection of up to four
+entity poses. Empty ticks are recorded in the audit clock. A resolved sample
+identifies its tick and the selected entities that disappeared during mapping.
+Applications can enable body-origin bounds on observations. A compute
+reduction inspects every active pose and adds 32 bytes of bounds and validity
+data to the same observation. It leaves the full pose buffer GPU-resident.
+
+The runnable examples can pause their own fixed clock at requested checkpoint
+ticks. They discard that frame's remaining overstep and wait for the exact
+tick's observation before resuming. The final checkpoint waits for a Bevy
+window screenshot. The framebuffer transfer qualifies presentation and is
+reported separately from physics pose and health bytes.
 
 Before expanding the gallery, run each example from the public crate API on
 Bevy `=0.20.1`. Compare authored settings and named measurements against an

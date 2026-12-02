@@ -27,3 +27,20 @@ fn audit_tick() {
         }
     }
 }
+
+@compute @workgroup_size(1)
+fn audit_pairs_only() {
+    health.ticks += 1u;
+    health.last_pairs = collision_pairs[0];
+    health.max_pairs = max(health.max_pairs, health.last_pairs);
+    if (health.first_invalid_tick == 0u && health.last_pairs >= health.pair_capacity) {
+        health.first_invalid_tick = health.ticks;
+        health.invalid_code = 1u;
+    }
+}
+
+@compute @workgroup_size(1)
+fn audit_empty_tick() {
+    health.ticks += 1u;
+    health.last_pairs = 0u;
+}

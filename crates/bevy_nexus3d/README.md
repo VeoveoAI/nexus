@@ -14,6 +14,53 @@ bevy_nexus3d = { path = "../nexus/crates/bevy_nexus3d" }
 The consuming app resolves its own lockfile. Its WebGPU dependencies are
 available from crates.io. Install the shader toolchain below before building.
 
+## Composable rigid bodies
+
+Add `NexusPhysicsPlugin` after Bevy's render plugins and use
+`nexus_wgpu_settings()` in `RenderPlugin`. Spawn bodies with `NexusRigidBody`,
+`NexusCollider`, and their initial `Transform`. Schedule systems that spawn
+or remove bodies in the `NexusFixedInput` set of `FixedUpdate`. Bevy's
+`Time<Fixed>` controls the simulation frequency. Use
+`NexusPhysicsStatus::observe` for asynchronous observations of up to four
+entities, tagged with the actual physics tick.
+
+Enable the `mesh` feature in an application to display physics entities
+with `NexusVisual`, `Mesh3d`, and ordinary Bevy material handles. This path
+uses Bevy GPU mesh preprocessing. Body transforms remain GPU-resident.
+The examples use the separate `gallery` feature for window and probe tooling.
+
+After installing the shader toolchain below, run either example from the
+workspace root.
+
+```sh
+cargo run --locked --release -p bevy_nexus3d --features gallery --example dynamic-insertion
+cargo run --locked --release -p bevy_nexus3d --features gallery --example box-pile
+```
+
+Use `-- --probe-ticks 1,2,3,999,1000 --fixed-per-frame 4 --screenshot /tmp/dynamic.png`
+for a finite native Dynamic insertion run. The examples emit a
+`NEXUS_GALLERY_REPORT` with actual checkpoint receipts, selected poses,
+health, timing, and the final captured window size. The probe pauses at each
+checkpoint and resumes after receiving the corresponding asynchronous observation.
+Box pile additionally reduces body-origin bounds on the GPU.
+
+To run either example in a browser, set `example` to its Cargo example name.
+
+```sh
+example=dynamic-insertion
+destination="dist/nexus-gallery/${example}"
+cargo build --locked --release -p bevy_nexus3d --features gallery --example "${example}" --target wasm32-unknown-unknown
+wasm-bindgen --target web --no-typescript --out-name nexus_gallery --out-dir "${destination}" \
+  "target/wasm32-unknown-unknown/release/examples/${example}.wasm"
+cp crates/bevy_nexus3d/web/gallery.html "${destination}/index.html"
+python3 -m http.server 8765 --bind 127.0.0.1 --directory "${destination}"
+```
+
+The browser can request the same checkpoints using
+`?probe-ticks=1,2,3,999,1000&fixed-per-frame=4` and read actual results with
+`window.nexusGallery.status()`. The one-time final framebuffer capture is
+reported separately from the selective physics readback.
+
 ## Native reference
 
 Nexus requires [cargo-gpu](https://github.com/Rust-GPU/cargo-gpu) 0.10.0 and its shader toolchain. The commands run from the Nexus workspace root.

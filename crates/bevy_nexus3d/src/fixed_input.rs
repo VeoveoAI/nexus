@@ -1,6 +1,7 @@
 use std::{collections::VecDeque, sync::Mutex, time::Duration};
 
-use bevy::{ecs::entity::EntityHashSet, prelude::*};
+use bevy::{camera::visibility::NoFrustumCulling, ecs::entity::EntityHashSet, prelude::*};
+use nexus_rbd3d::rapier::{dynamics::CoefficientCombineRule, geometry::InteractionGroups};
 
 /// Rigid-body mode. Spawn with a [`NexusCollider`] and an initial [`Transform`].
 #[derive(Clone, Copy, Component, Debug, PartialEq, Eq)]
@@ -18,8 +19,8 @@ pub enum NexusColliderShape {
     Cuboid { half_extents: Vec3 },
 }
 
-/// Collider geometry and material. The collider is centered on the authored
-/// body's origin. Geometry is expressed in meters and does not inherit scale.
+/// Collider geometry and material. Dimensions and body-local pose do not
+/// inherit visual scale.
 #[derive(Clone, Copy, Component, Debug, PartialEq)]
 #[component(immutable)]
 pub struct NexusCollider {
@@ -27,6 +28,10 @@ pub struct NexusCollider {
     pub density: f32,
     pub friction: f32,
     pub restitution: f32,
+    pub friction_combine_rule: CoefficientCombineRule,
+    pub collision_groups: InteractionGroups,
+    pub local_translation: Vec3,
+    pub local_rotation: Quat,
 }
 
 impl NexusCollider {
@@ -44,9 +49,20 @@ impl NexusCollider {
             density: 1.0,
             friction: 0.5,
             restitution: 0.0,
+            friction_combine_rule: CoefficientCombineRule::Average,
+            collision_groups: InteractionGroups::all(),
+            local_translation: Vec3::ZERO,
+            local_rotation: Quat::IDENTITY,
         }
     }
 }
+
+/// Uses a body-local transform to present the entity's usual Bevy mesh and material.
+/// The body `Transform` supplies its initial physical pose and base mesh scale.
+#[derive(Clone, Copy, Component, Debug, Default, PartialEq)]
+#[component(immutable)]
+#[require(NoFrustumCulling)]
+pub struct NexusVisual(pub Transform);
 
 /// Place fixed-tick physics authoring systems in this set in [`FixedUpdate`].
 /// Commands are applied before the input packet is captured in `FixedPostUpdate`.
@@ -59,6 +75,7 @@ pub(crate) struct BodyDescription {
     pub body: NexusRigidBody,
     pub collider: NexusCollider,
     pub initial_pose: Transform,
+    pub visual: Option<NexusVisual>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -109,6 +126,8 @@ pub(crate) fn install(app: &mut App, shared: std::sync::Arc<Mutex<FixedQueue>>, 
         .add_observer(on_insert::<NexusCollider>)
         .add_observer(on_remove::<NexusRigidBody>)
         .add_observer(on_remove::<NexusCollider>)
+        .add_observer(on_insert::<NexusVisual>)
+        .add_observer(on_remove::<NexusVisual>)
         .configure_sets(FixedUpdate, NexusFixedInput.run_if(can_author))
         .add_systems(FixedPostUpdate, seal_tick);
 }
@@ -144,7 +163,13 @@ fn seal_tick(
     time: Res<Time<Fixed>>,
     input: Res<InputQueue>,
     mut dirty: ResMut<DirtyBodies>,
-    bodies: Query<(Entity, &NexusRigidBody, &NexusCollider, &Transform)>,
+    bodies: Query<(
+        Entity,
+        &NexusRigidBody,
+        &NexusCollider,
+        &Transform,
+        Option<&NexusVisual>,
+    )>,
 ) {
     let mut shared = input.shared.lock().expect("Nexus fixed input lock");
     if !check_capacity(&mut shared, input.capacity) {
@@ -162,11 +187,12 @@ fn seal_tick(
         .order
         .drain(..)
         .map(|entity| match bodies.get(entity) {
-            Ok((_, body, collider, initial_pose)) => BodyEdit::Capture(BodyDescription {
+            Ok((_, body, collider, initial_pose, visual)) => BodyEdit::Capture(BodyDescription {
                 entity,
                 body: *body,
                 collider: *collider,
                 initial_pose: *initial_pose,
+                visual: visual.copied(),
             }),
             Err(_) => BodyEdit::Remove(entity),
         })
