@@ -185,6 +185,8 @@ fn seal_tick(
 mod tests {
     use std::sync::Arc;
 
+    use bevy::app::FixedMain;
+
     use super::*;
 
     fn app(capacity: usize) -> (App, Arc<Mutex<FixedQueue>>) {
