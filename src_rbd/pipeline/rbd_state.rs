@@ -724,6 +724,16 @@ impl RbdState {
         &self.collision_pairs_len
     }
 
+    /// GPU Topo-GC convergence flag from the latest step. Nonzero indicates
+    /// convergence. Zero indicates the coloring budget ran out before a round
+    /// could confirm convergence. The flag is meaningful after the step that
+    /// wrote it, and only when [`Self::rb_contacts_inert`] is false.
+    /// Queue an ordered read before executing the next step to attribute the
+    /// value to this step.
+    pub fn coloring_converged_gpu(&self) -> &Tensor<u32> {
+        &self.uncolored
+    }
+
     /// The max number a collision pairs the state can currently store.
     pub fn collision_pairs_capacity(&self) -> u32 {
         self.collision_pairs.capacity() as u32

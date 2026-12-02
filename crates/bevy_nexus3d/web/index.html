@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nexus / Bevy — Rigid Body Lab</title>
+<style>
+:root{color-scheme:dark;font:15px/1.48 system-ui,sans-serif;color:#ecf3fa;background:#101926;--panel:#152131;--rule:#2c4056;--muted:#aabed2;--accent:#73e2ca}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0}main{max-width:1450px;margin:auto;padding:clamp(15px,3vw,40px)}
+header{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:19px}
+h1,h2,p{margin:0}h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.055em;font-weight:700}h2{font-size:16px}.eyebrow{margin-bottom:3px;color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.16em;text-transform:uppercase}
+#tick{font:650 15px/1.4 ui-monospace,monospace;color:var(--accent);white-space:nowrap}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(215px,280px);gap:14px}.viewport,aside,.toolbar{border:1px solid var(--rule);border-radius:12px;overflow:hidden}
+.viewport{position:relative;height:clamp(300px,62vh,780px);background:#06111c}canvas{display:block;width:100%;height:100%;outline:none;touch-action:none}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:11px;background:var(--panel);margin-top:12px}
+aside{background:var(--panel);padding:16px;overflow:auto}.section{border-top:1px solid var(--rule);margin-top:16px;padding-top:14px}
+label{display:block;color:var(--muted);font-size:12px;margin:0 0 5px}button,select,input{font:inherit;border:1px solid var(--rule);border-radius:7px;background:#1a2a3e;color:#ecf3fa;padding:7px 10px;min-height:38px}button{cursor:pointer}button:hover:not(:disabled){border-color:var(--accent)}button:disabled{cursor:default;opacity:.5}
+button.primary{color:#08251f;background:var(--accent);border-color:var(--accent);font-weight:650}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+select{width:100%}.form{display:flex;gap:6px}.form input{width:100%;min-width:0}
+small,dl{color:var(--muted)}small{display:block;margin-top:8px}
+dl{margin:12px 0 0;display:grid;grid-template-columns:auto 1fr;gap:7px 10px;font-size:13px}
+dt{color:var(--muted)}dd{margin:0;color:#ecf3fa;text-align:right;overflow-wrap:anywhere;font-family:ui-monospace,monospace}
+#notice{margin-top:8px;color:#ffb998;white-space:pre-wrap;font-size:13px}.controls{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+progress{width:100%;height:5px;display:block;margin:0 0 13px;accent-color:var(--accent)}
+@media(max-width:740px){.grid{grid-template-columns:1fr}.viewport{height:52vh}aside{max-height:none}header{align-items:start}}
+</style>
+</head>
+<body>
+<main>
+<header><div><p class="eyebrow">Nexus / Bevy 0.20.1</p><h1>Rigid Body Lab</h1></div><output id="tick" aria-live="off">0 / 600 ticks</output></header>
+<progress id="progress" value="0" max="600" aria-label="Simulation ticks"></progress>
+<div class="grid">
+  <div>
+    <div class="viewport"><canvas id="nexus-canvas" aria-label="Live Nexus rigid body simulation"></canvas></div>
+    <div class="toolbar" aria-label="Playback">
+      <button type="button" class="primary" data-command="play" disabled>Play</button>
+      <button type="button" data-command="pause" disabled>Pause</button>
+      <button type="button" data-command="step" disabled>Step</button>
+      <button type="button" data-command="reset" disabled>Reset</button>
+    </div>
+  </div>
+  <aside>
+    <label for="scenario">Scenario</label>
+    <select id="scenario" disabled><option value="jointed-stack">64 boxes + motorized hinge</option><option value="reserved-slots">Reserved cuboid slots</option></select>
+    <small id="scenario-note">Fixed topology. Reset to restore authored state.</small>
+    <div class="controls" id="topology-controls" hidden>
+      <button type="button" data-command="append">Add box</button>
+      <button type="button" data-command="remove">Remove box 1</button>
+      <button type="button" data-command="replace">Replace box 100</button>
+    </div>
+    <div class="section">
+      <h2>Simulation</h2>
+      <dl><dt>State</dt><dd id="phase">Loading</dd><dt>Active boxes</dt><dd id="instances">—</dd><dt>Observed tick</dt><dd id="observed">—</dd><dt>GPU backend</dt><dd id="backend">—</dd><dt>Mapped bytes</dt><dd id="bytes">0</dd></dl>
+      <p id="notice" role="status"></p>
+    </div>
+    <div class="section">
+      <label for="body-id">Inspect body ID</label>
+      <form id="inspect" class="form"><input id="body-id" type="number" min="0" max="4294967295" value="1" required><button id="observe" type="submit" disabled>Inspect</button></form>
+      <small id="position">Select a body to read its position.</small>
+    </div>
+  </aside>
+</div>
+</main>
+<script type="module">
+const byId = (id) => document.getElementById(id);
+const controls = [...document.querySelectorAll("button[data-command]")];
+const set = (id, value) => {
+  const el = byId(id);
+  const text = String(value);
+  if (el.textContent !== text) el.textContent = text;
+};
+function paint(status) {
+  const ready = status.phase === "running" || status.phase === "paused";
+  const reserved = status.scenario === "reserved-slots";
+  byId("scenario").disabled = !status.scenario;
+  if (status.scenario) byId("scenario").value = status.scenario;
+  byId("topology-controls").hidden = !reserved;
+  byId("observe").disabled = !ready && status.phase !== "complete";
+  for (const button of controls) {
+    const action = button.dataset.command;
+    button.disabled = action === "reset" ? !status.scenario :
+      action === "pause" ? status.phase !== "running" :
+      action === "play" ? status.phase !== "paused" :
+      !ready;
+  }
+  const limit = status.tick_limit || 600;
+  set("tick", `${status.submitted_tick} / ${limit} ticks`);
+  byId("progress").value = status.submitted_tick;
+  byId("progress").max = limit;
+  set("phase", status.phase);
+  set("instances", status.active_instances);
+  set("observed", status.observed_tick ?? "—");
+  set("backend", status.gpu?.wgpu_backend ?? "—");
+  set("bytes", status.metrics.mapped_readback_bytes);
+  set("notice", status.error || status.notice || "");
+  set("scenario-note", reserved ? "Live cuboid edits. Height and motion of other boxes are preserved." : "Fixed topology. Reset to restore authored state.");
+  const selected = Number(byId("body-id").value);
+  const sample = status.observations.at(-1);
+  const body = sample?.bodies.find((body) => body.id === selected);
+  if (body) set("position", `Body ${selected} · tick ${sample.tick} · [${body.translation.map((p) => p.toFixed(3)).join(", ")}] m`);
+  else set("position", "Select a body to read its position.");
+}
+try {
+  if (!navigator.gpu) throw Error("This reference needs a WebGPU browser on a secure origin.");
+  const module = await import("./nexus_bevy_reference.js");
+  // The Rust/WASM program produces these reports. The HTML renders the most recent one.
+  globalThis.nexusReference = { command: module.command, status: () => JSON.parse(module.status_json() || "null") };
+  for (const control of controls) control.addEventListener("click", () => module.command(control.dataset.command));
+  byId("scenario").addEventListener("change", (event) => module.command(event.target.value));
+  byId("inspect").addEventListener("submit", (event) => { event.preventDefault(); module.command("observe:" + byId("body-id").value); });
+  await module.default();
+  setInterval(() => { const latest = globalThis.nexusReference.status(); if (latest) paint(latest); }, 80);
+} catch (error) {
+  set("phase", "Error");
+  set("notice", error.toString());
+  console.error(error);
+}
+</script>
+</body>
+</html>

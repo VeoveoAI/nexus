@@ -1,0 +1,39 @@
+[package]
+name = "bevy_nexus3d"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared WebGPU rigid-body physics for Bevy 0.20.1"
+publish = false
+
+[features]
+reference = ["bevy/bevy_winit", "bevy/x11", "dep:image", "dep:serde_json", "dep:wasm-bindgen"]
+
+[[bin]]
+name = "nexus-bevy-reference"
+path = "src/bin/reference.rs"
+required-features = ["reference"]
+
+[dependencies]
+bevy = { version = "=0.20.1", default-features = false, features = [
+    "std", "async_executor", "bevy_asset", "bevy_camera", "bevy_core_pipeline",
+    "bevy_image", "bevy_log", "bevy_render", "webgpu",
+] }
+bytemuck.workspace = true
+khal = { workspace = true, features = ["webgpu"] }
+nexus_rbd3d = { workspace = true, features = ["dim3", "f32", "webgpu"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", optional = true }
+web-time.workspace = true
+wgpu = { version = "30", default-features = false, features = ["wgsl"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# bvh's rand 0.8 uses getrandom 0.2. Opt it into browser entropy.
+getrandom.workspace = true
+wasm-bindgen = { version = "=0.2.129", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+image = { version = "=0.25.10", default-features = false, features = ["png"], optional = true }
+
+[lints]
+workspace = true

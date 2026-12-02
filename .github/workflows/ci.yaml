@@ -44,6 +44,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          targets: wasm32-unknown-unknown
 
       # The rust-gpu shader builds need more than the runner's 16 GB of RAM (about 18 GB
       # for `nexus_mpm_shaders3d` alone); without swap the runner gets killed mid-build.
@@ -64,7 +65,7 @@ jobs:
         run: cargo install cargo-gpu --version 0.10.0
 
       - name: Install the rust-gpu toolchain
-        run: cargo gpu install --auto-install-rust-toolchain
+        run: cargo gpu install --shader-crate crates/nexus_rbd_shaders3d --auto-install-rust-toolchain
 
       - name: Populate target directory from cache
         uses: Leafwing-Studios/cargo-cache@v2
@@ -72,7 +73,10 @@ jobs:
           sweep-cache: true
 
       - name: Run clippy lints
-        run: cargo clippy --workspace --all-targets -- --deny warnings
+        run: cargo clippy --locked --workspace --all-targets --features bevy_nexus3d/reference -- --deny warnings
+
+      - name: Check the Bevy browser reference
+        run: cargo check --locked -p bevy_nexus3d --features reference --bin nexus-bevy-reference --target wasm32-unknown-unknown
 
   # Check documentation.
   doc:
