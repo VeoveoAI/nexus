@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use bevy::{
+    ecs::system::SystemParam,
     prelude::*,
     render::{
         RenderPlugin,
@@ -171,18 +172,23 @@ fn checkpoint(
     }
 }
 
+#[derive(SystemParam)]
+struct ReportUi<'w, 's> {
+    exit: MessageWriter<'w, AppExit>,
+    window: Query<'w, 's, &'static mut Window>,
+    last_error: Local<'s, Option<String>>,
+}
+
 fn report(
     mut commands: Commands,
     status: Res<NexusPhysicsStatus>,
     mut example: ResMut<Example>,
     mut time: ResMut<Time<Virtual>>,
-    mut exit: MessageWriter<AppExit>,
-    mut window: Query<&mut Window>,
-    mut last_error: Local<Option<String>>,
     frame_time: Res<Time<Real>>,
+    mut ui: ReportUi,
 ) {
     let progress = status.progress();
-    if let Ok(mut window) = window.single_mut() {
+    if let Ok(mut window) = ui.window.single_mut() {
         let title = format!(
             "Nexus · {} · tick {} · {} bodies · Space pauses",
             example.name, progress.submitted_tick, progress.active_bodies
@@ -194,10 +200,10 @@ fn report(
     if let Some(error) = progress
         .error
         .as_ref()
-        .filter(|error| Some(*error) != last_error.as_ref())
+        .filter(|error| Some(*error) != ui.last_error.as_ref())
     {
         error!("{error}");
-        *last_error = Some(error.clone());
+        *ui.last_error = Some(error.clone());
     }
     if example.finished {
         return;
@@ -281,14 +287,14 @@ fn report(
         #[cfg(not(target_arch = "wasm32"))]
         println!("NEXUS_GALLERY_REPORT {report}");
         #[cfg(not(target_arch = "wasm32"))]
-        exit.write(if failed {
+        ui.exit.write(if failed {
             AppExit::error()
         } else {
             AppExit::Success
         });
     }
     #[cfg(target_arch = "wasm32")]
-    let _ = &mut exit;
+    let _ = &mut ui.exit;
 }
 
 fn screenshot_captured(event: On<ScreenshotCaptured>, mut example: ResMut<Example>) {
@@ -299,10 +305,11 @@ fn screenshot_captured(event: On<ScreenshotCaptured>, mut example: ResMut<Exampl
             .as_ref()
             .filter(|bytes| bytes.len() >= 8)
             .ok_or("empty Bevy framebuffer capture")?;
-        let multiple_colors = bytes
-            .chunks_exact(4)
-            .skip(1)
-            .any(|pixel| pixel != &bytes[..4]);
+        let (pixels, remainder) = bytes.as_chunks::<4>();
+        if !remainder.is_empty() {
+            return Err("Bevy framebuffer capture is not 32-bit RGBA".into());
+        }
+        let multiple_colors = pixels[1..].iter().any(|pixel| pixel != &pixels[0]);
         if !multiple_colors {
             return Err("Bevy framebuffer capture has only one color".into());
         }
