@@ -6,6 +6,7 @@ use std::{
 use bevy::{
     camera::visibility::ViewVisibility,
     ecs::entity::{EntityHashMap, EntityHashSet},
+    ecs::system::SystemParam,
     pbr::{MeshInputUniform, MeshUniform, RenderMeshInstances},
     prelude::*,
     render::{
@@ -31,6 +32,20 @@ struct MeshChanges(Mutex<Vec<Entity>>);
 struct ExtractedChanges {
     meshes: Vec<Entity>,
     visibility: Vec<(Entity, bool)>,
+}
+
+type ChangedVisibleBodies<'w, 's> =
+    Query<'w, 's, (Entity, &'static ViewVisibility), (With<NexusVisual>, Changed<ViewVisibility>)>;
+
+type MeshInputBuffers = BatchedInstanceBuffers<MeshUniform, MeshInputUniform>;
+
+#[derive(SystemParam)]
+struct MeshPresentation<'w> {
+    meshes: Option<Res<'w, RenderMeshInstances>>,
+    buffers: Option<Res<'w, MeshInputBuffers>>,
+    capability: Option<Res<'w, GpuPreprocessingSupport>>,
+    device: Res<'w, RenderDevice>,
+    queue: Res<'w, RenderQueue>,
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -81,9 +96,7 @@ pub(super) fn install(app: &mut App) {
 
 fn extract_mesh_changes(
     changes: Extract<Res<MeshChanges>>,
-    visibility: Extract<
-        Query<(Entity, &ViewVisibility), (With<NexusVisual>, Changed<ViewVisibility>)>,
-    >,
+    visibility: Extract<ChangedVisibleBodies>,
     mut frame: ResMut<ExtractedChanges>,
 ) {
     frame
@@ -98,12 +111,8 @@ fn extract_mesh_changes(
 
 fn present(
     runtime: Option<ResMut<Runtime>>,
-    meshes: Option<Res<RenderMeshInstances>>,
-    buffers: Option<Res<BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>>,
-    capability: Option<Res<GpuPreprocessingSupport>>,
+    presentation: MeshPresentation,
     mut extracted: ResMut<ExtractedChanges>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
     settings: Res<NexusPhysicsSettings>,
     status: Res<NexusPhysicsStatus>,
     mut state: Local<Option<Presentation>>,
@@ -112,6 +121,13 @@ fn present(
     if status.failed() {
         return;
     }
+    let MeshPresentation {
+        meshes,
+        buffers,
+        capability,
+        device,
+        queue,
+    } = presentation;
     let device = device.wgpu_device();
     let can_present = capability
         .as_ref()
