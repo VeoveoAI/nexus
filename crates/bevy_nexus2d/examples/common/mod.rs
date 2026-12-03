@@ -242,6 +242,7 @@ fn report(
         {
             run.receipts.push(json!({
                 "tick": tick, "active_bodies": progress.active_bodies, "impulse_joints": progress.impulse_joints,
+                "gpu_rigid_impulse_joints": progress.gpu_rigid_impulse_joints,
                 "particles": progress.particles, "observation": observation,
                 "wall_frame_delta_ms": wall_frame_delta_ms,
                 "clock_frame_delta_ms": clock_frame_delta_ms,
@@ -290,6 +291,7 @@ fn report(
         "example": run.name, "target_tick": run.targets.last(), "authored_tick": run.authored,
         "submitted_tick": progress.submitted_tick, "active_bodies": progress.active_bodies,
         "impulse_joints": progress.impulse_joints, "particles": progress.particles,
+        "gpu_rigid_impulse_joints": progress.gpu_rigid_impulse_joints,
         "shared_device": progress.shared_device, "deterministic": progress.deterministic,
         "mapped_readback_bytes": progress.mapped_readback_bytes, "encode_submit_cpu_ms": progress.encode_submit_cpu_ms,
         "wall_frame_delta_ms": wall_frame_delta_ms,

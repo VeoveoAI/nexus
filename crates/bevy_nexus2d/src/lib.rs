@@ -161,6 +161,7 @@ pub struct NexusPhysicsProgress {
     pub submitted_tick: u64,
     pub active_bodies: usize,
     pub impulse_joints: usize,
+    pub gpu_rigid_impulse_joints: u32,
     pub particles: usize,
     pub deterministic: bool,
     pub mapped_readback_bytes: u64,
@@ -257,6 +258,9 @@ struct Body {
 #[derive(Resource, Default)]
 struct ChangedTopology(bool);
 
+#[derive(Resource)]
+struct PendingTicks(usize);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, SystemSet)]
 pub struct NexusFixedInput;
 
@@ -276,6 +280,7 @@ impl Plugin for NexusPhysicsPlugin {
             .add_observer(topology_removed::<NexusFixedJoint>)
             .add_observer(topology_inserted::<NexusMpmBoundary>)
             .add_observer(topology_removed::<NexusMpmBoundary>)
+            .add_observer(body_parented)
             .configure_sets(FixedUpdate, NexusFixedInput.run_if(can_author))
             .add_systems(FixedPostUpdate, seal);
         app.sub_app_mut(RenderApp)
@@ -287,6 +292,7 @@ impl Plugin for NexusPhysicsPlugin {
     fn finish(&self, app: &mut App) {
         let settings = app.world().resource::<NexusPhysicsSettings>().clone();
         let status = app.world().resource::<NexusPhysicsStatus>().clone();
+        app.insert_resource(PendingTicks(settings.pending_ticks));
         app.sub_app_mut(RenderApp)
             .insert_resource(settings)
             .insert_resource(status);
@@ -308,9 +314,19 @@ fn topology_removed<C: Component>(_: On<Remove<C>>, mut changed: ResMut<ChangedT
     changed.0 = true;
 }
 
-fn can_author(status: Res<NexusPhysicsStatus>, settings: Res<NexusPhysicsSettings>) -> bool {
+fn body_parented(
+    event: On<Insert<ChildOf>>,
+    bodies: Query<(), With<NexusRigidBody>>,
+    mut changed: ResMut<ChangedTopology>,
+) {
+    if bodies.contains(event.entity) {
+        changed.0 = true;
+    }
+}
+
+fn can_author(status: Res<NexusPhysicsStatus>, limit: Res<PendingTicks>) -> bool {
     let mut bridge = status.0.lock().expect("Nexus planar bridge");
-    check_capacity(&mut bridge, settings.pending_ticks)
+    check_capacity(&mut bridge, limit.0)
 }
 
 fn check_capacity(bridge: &mut Bridge, limit: usize) -> bool {
@@ -347,12 +363,12 @@ struct Authored<'w, 's> {
 fn seal(
     time: Res<Time<Fixed>>,
     status: Res<NexusPhysicsStatus>,
-    settings: Res<NexusPhysicsSettings>,
+    limit: Res<PendingTicks>,
     mut changed: ResMut<ChangedTopology>,
     mut authored: Authored,
 ) {
     let mut bridge = status.0.lock().expect("Nexus planar bridge");
-    if !check_capacity(&mut bridge, settings.pending_ticks) {
+    if !check_capacity(&mut bridge, limit.0) {
         return;
     }
     if bridge.sealed != 0 && changed.0 {
@@ -406,6 +422,7 @@ struct Runtime {
     slots: EntityHashMap<u32>,
     tick: u64,
     joint_count: usize,
+    gpu_joint_count: u32,
     audit: Option<observation::Audit>,
     presentation: Option<presentation::Particles>,
 }
@@ -479,6 +496,7 @@ fn initialize(
         slots: EntityHashMap::default(),
         tick: 0,
         joint_count: 0,
+        gpu_joint_count: 0,
         audit: None,
         presentation: None,
     });
@@ -563,7 +581,7 @@ impl Runtime {
                 self.state.insert_rigid_body(body, collider, coupling),
             );
         }
-        self.joint_count = scene.joints.len();
+        let authored_joints = scene.joints.len();
         for joint in scene.joints {
             let Some((&first, &second)) = ids
                 .get(&joint.first)
@@ -599,6 +617,14 @@ impl Runtime {
             self.slots.insert(entity, slot);
         }
         let rbd = self.state.rbd.as_ref();
+        self.joint_count = self.state.counts().impulse_joints;
+        self.gpu_joint_count = rbd.map_or(0, |state| state.joints().num_active_joints());
+        if self.joint_count != authored_joints || self.gpu_joint_count as usize != authored_joints {
+            return Err(format!(
+                "Nexus planar joint allocation mismatch: authored {authored_joints}, finalized {}, GPU {}",
+                self.joint_count, self.gpu_joint_count,
+            ));
+        }
         if rbd.is_some_and(|state| {
             state.collision_pairs_capacity() < settings.collision_pair_capacity
         }) {
@@ -707,6 +733,7 @@ impl Runtime {
         bridge.progress.submitted_tick = self.tick;
         bridge.progress.active_bodies = self.slots.len();
         bridge.progress.impulse_joints = self.joint_count;
+        bridge.progress.gpu_rigid_impulse_joints = self.gpu_joint_count;
         bridge.progress.particles = active + additions;
         bridge.progress.encode_submit_cpu_ms += started.elapsed().as_secs_f64() * 1_000.0;
         Ok(())

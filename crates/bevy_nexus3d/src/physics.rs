@@ -99,6 +99,11 @@ pub struct NexusPhysicsProgress {
     pub deterministic: bool,
     pub impulse_joints: usize,
     pub multibody_joints: usize,
+    pub multibodies: usize,
+    pub multibody_dofs: usize,
+    /// Rigid-only impulse joints. Nexus routes joints touching an articulation separately.
+    pub gpu_rigid_impulse_joints: u32,
+    pub gpu_multibody_dof_slots_per_batch: u32,
     pub particles: usize,
     pub encode_submit_cpu_ms: f64,
     pub gpu_step: Option<(u64, f64)>,
@@ -890,16 +895,22 @@ impl Runtime {
         progress.submitted_tick = packet.tick;
         progress.active_bodies = self.slots.in_slot.len();
         progress.additions += pairs.len() as u64;
-        progress.impulse_joints += packet
-            .joints
-            .iter()
-            .filter(|(_, joint)| joint.is_some_and(|joint| joint.kind == NexusJointKind::Impulse))
-            .count();
-        progress.multibody_joints += packet
-            .joints
-            .iter()
-            .filter(|(_, joint)| joint.is_some_and(|joint| joint.kind == NexusJointKind::Multibody))
-            .count();
+        if packet.tick == 1 && self.sealed_topology {
+            let counts = self.scene.counts();
+            let gpu = self.scene.rbd.as_ref().expect("finalized rigid topology");
+            progress.impulse_joints = counts.impulse_joints;
+            progress.multibodies = counts.multibodies;
+            progress.multibody_dofs = counts.multibody_dofs;
+            progress.multibody_joints = self
+                .scene
+                .rbd_world(0)
+                .multibody_joints
+                .multibodies()
+                .map(|body| body.links().count().saturating_sub(1))
+                .sum();
+            progress.gpu_rigid_impulse_joints = gpu.joints().num_active_joints();
+            progress.gpu_multibody_dof_slots_per_batch = gpu.multibodies().dofs_per_batch();
+        }
         #[cfg(feature = "mpm")]
         {
             progress.particles = self.scene.mpm.as_ref().map_or(0, |mpm| mpm.particles.len());
