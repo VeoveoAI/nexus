@@ -21,14 +21,18 @@ p{color:#b4c4d3}
 <main>
 <header><h1 id="name">Nexus · Bevy</h1><output id="progress" aria-live="off">Loading</output></header>
 <div><canvas id="nexus-canvas" tabindex="0" aria-label="Nexus physics simulation"></canvas></div>
-<p>Focus the simulation and press Space to pause or resume.</p>
+<p>Focus the simulation. Space pauses or resumes, H toggles the HUD, and D toggles details.</p>
+<details>
+  <summary>Read simulation diagnostics as text</summary>
+  <pre id="diagnostics">Waiting for diagnostics</pre>
+</details>
 <p id="error" role="alert"></p>
 </main>
 <script type="module">
 const progress = document.querySelector("#progress");
 const error = document.querySelector("#error");
 const name = document.querySelector("#name");
-const number = new Intl.NumberFormat();
+const diagnostics = document.querySelector("#diagnostics");
 try {
     const app = await import("./nexus_gallery.js");
     await app.default();
@@ -36,17 +40,13 @@ try {
     function update() {
         const status = window.nexusGallery.status();
         if (status) {
-            const counters = [`Tick ${number.format(status.submitted_tick)}`];
-            if (status.active_bodies > 0) counters.push(`${number.format(status.active_bodies)} bodies`);
-            const joints = (status.impulse_joints ?? 0) + (status.multibody_joints ?? 0);
-            if (joints > 0) counters.push(`${number.format(joints)} joints`);
-            if (status.particles > 0) counters.push(`${number.format(status.particles)} particles`);
-            const label = counters.join(" · ");
             if (name.textContent !== status.example) {
                 name.textContent = status.example;
                 document.title = `Nexus · ${status.example}`;
             }
-            if (progress.textContent !== label) progress.textContent = label;
+            progress.hidden = true;
+            const text = status.diagnostics?.hud_text;
+            if (text && diagnostics.textContent !== text) diagnostics.textContent = text;
             if (status.error) error.textContent = status.error;
         }
         requestAnimationFrame(update);

@@ -1384,6 +1384,12 @@ dependencies = [
 [[package]]
 name = "bevy_nexus_shared"
 version = "0.7.0"
+dependencies = [
+ "bevy",
+ "khal",
+ "serde",
+ "web-time",
+]
 
 [[package]]
 name = "bevy_pbr"

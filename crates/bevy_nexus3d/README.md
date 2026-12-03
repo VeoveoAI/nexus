@@ -87,6 +87,12 @@ Enable the `mesh` feature in an application to display physics entities
 with `NexusVisual`, `Mesh3d`, and ordinary Bevy material handles. This path
 uses Bevy GPU mesh preprocessing. Body transforms remain GPU-resident.
 The examples use the separate `gallery` feature for window and probe tooling.
+In each gallery example, H toggles the diagnostics HUD and D toggles details.
+FPS and frame time use a rolling wall-clock window. Nexus CPU step time
+includes topology edits, encode and submission. Nexus GPU time sums timed
+solver passes at the displayed sample tick. Bevy Update and Render timings
+measure their separate host schedule intervals. The browser offers the same
+HUD text below the canvas. Probe screenshots exclude the HUD.
 In [Dynamic insertion](examples/dynamic_insertion.rs) one fixed-update system
 spawns a batch of balls and boxes. In [Box pile](examples/box_pile.rs) a
 startup system uses the same components to create the entire stack.

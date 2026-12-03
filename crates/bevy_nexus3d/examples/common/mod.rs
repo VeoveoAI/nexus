@@ -15,6 +15,9 @@ use bevy::{
     },
     time::TimeUpdateStrategy,
 };
+use bevy_nexus_shared::gallery::{
+    GalleryDiagnostics, GalleryDiagnosticsPlugin, ObservationStats, PhysicsStats,
+};
 use bevy_nexus3d::{
     NexusFixedInput, NexusPhysicsPlugin, NexusPhysicsSettings, NexusPhysicsStatus,
     nexus_wgpu_settings,
@@ -42,7 +45,6 @@ struct Example {
     authored_tick: u64,
     wait: Option<(u64, web_time::Instant)>,
     started: web_time::Instant,
-    last_wall_frame: Option<web_time::Instant>,
     capture: Option<Result<serde_json::Value, String>>,
     capture_started: Option<web_time::Instant>,
     error: Option<String>,
@@ -93,7 +95,7 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
         RenderErrorPolicy::StopRendering
     }))
     .init_resource::<Inspect>()
-    .add_plugins(NexusPhysicsPlugin)
+    .add_plugins((NexusPhysicsPlugin, GalleryDiagnosticsPlugin))
     .add_systems(FixedUpdate, checkpoint.after(NexusFixedInput))
     .add_systems(Update, (toggle_pause, report));
 
@@ -118,7 +120,6 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
         authored_tick: 0,
         wait: None,
         started: web_time::Instant::now(),
-        last_wall_frame: None,
         capture: None,
         capture_started: None,
         error: None,
@@ -198,8 +199,10 @@ fn checkpoint(
 
 #[derive(SystemParam)]
 struct ReportUi<'w, 's> {
+    diagnostics: ResMut<'w, GalleryDiagnostics>,
+    settings: Res<'w, NexusPhysicsSettings>,
+    fixed: Res<'w, Time<Fixed>>,
     exit: MessageWriter<'w, AppExit>,
-    window: Query<'w, 's, &'static mut Window>,
     last_error: Local<'s, Option<String>>,
 }
 
@@ -213,15 +216,6 @@ fn report(
     mut ui: ReportUi,
 ) {
     let progress = status.progress();
-    if let Ok(mut window) = ui.window.single_mut() {
-        let title = format!(
-            "Nexus · {} · tick {} · {} bodies · Space pauses",
-            example.name, progress.submitted_tick, progress.active_bodies
-        );
-        if window.title != title {
-            window.title = title;
-        }
-    }
     if let Some(error) = progress
         .error
         .as_ref()
@@ -234,10 +228,7 @@ fn report(
         return;
     }
     let now = web_time::Instant::now();
-    let wall_frame_delta_ms = example
-        .last_wall_frame
-        .replace(now)
-        .map(|previous| now.duration_since(previous).as_secs_f64() * 1_000.0);
+    let wall_frame_delta_ms = ui.diagnostics.latest_wall_ms();
     let clock_frame_delta_ms = frame_time.delta_secs_f64() * 1_000.0;
     let gpu_step = progress.gpu_step.map(|sample| serde_json::json!({
         "tick": sample.tick, "pass_count": sample.pass_count, "pass_capacity": sample.pass_capacity,
@@ -263,6 +254,42 @@ fn report(
             serde_json::json!({"slot": slot, "translation": position.to_array()})).collect::<Vec<_>>(),
     }));
     let mut failure = progress.error.or_else(|| example.error.clone());
+    let fixed_hz = 1.0 / ui.fixed.timestep().as_secs_f64();
+    let observation_stats = progress
+        .latest_observation
+        .as_ref()
+        .map(|sample| ObservationStats {
+            tick: sample.tick,
+            peak_pairs: sample.peak_collision_pairs,
+            effective_pair_capacity: Some(sample.collision_pair_capacity),
+            first_invalid_tick: sample.first_invalid_tick,
+            readback_bytes: sample.readback_bytes,
+        });
+    ui.diagnostics.record(PhysicsStats {
+        authored_tick: example.authored_tick,
+        submitted_tick: progress.submitted_tick,
+        fixed_hz,
+        paused: time.is_paused(),
+        shared_device: progress.shared_device,
+        error: failure.clone(),
+        bodies: progress.active_bodies,
+        impulse_joints: progress.impulse_joints,
+        articulated_joints: progress.multibody_joints,
+        particles: progress.particles,
+        body_reservation: ui.settings.body_capacity,
+        configured_pair_capacity: ui.settings.collision_pair_capacity,
+        particle_reservation: ui
+            .settings
+            .mpm
+            .as_ref()
+            .map(|settings| settings.particle_capacity),
+        last_cpu_step_ms: progress.last_cpu_step_ms,
+        encode_submit_cpu_total_ms: (progress.submitted_tick > 0)
+            .then_some(progress.encode_submit_cpu_ms),
+        gpu_solver_sample: progress.gpu_step,
+        mapped_readback_bytes: progress.mapped_readback_bytes,
+        observation: observation_stats,
+    });
     if let Some((tick, started)) = example.wait {
         if progress.submitted_tick > tick {
             failure.get_or_insert_with(|| format!("passed exact checkpoint tick {tick}"));
@@ -283,6 +310,7 @@ fn report(
                 "wall_frame_delta_ms": wall_frame_delta_ms,
                 "clock_frame_delta_ms": clock_frame_delta_ms,
                 "gpu_step_timing": gpu_step,
+                "diagnostics": ui.diagnostics.snapshot(),
                 "observation": observation,
             }));
             example.wait = None;
@@ -298,7 +326,11 @@ fn report(
         failure.get_or_insert_with(|| "gallery run timed out".into());
     }
     let terminal = probing && example.receipts.len() == example.checkpoints.len();
-    if terminal && failure.is_none() && example.capture_started.is_none() {
+    if terminal
+        && failure.is_none()
+        && example.capture_started.is_none()
+        && ui.diagnostics.prepare_capture()
+    {
         example.capture_started = Some(now);
         commands
             .spawn(Screenshot::primary_window())
@@ -316,6 +348,11 @@ fn report(
     }
     let complete = terminal && matches!(example.capture, Some(Ok(_)));
     let failed = failure.is_some();
+    ui.diagnostics
+        .update_phase(time.is_paused(), failure.as_deref());
+    if complete || failed {
+        ui.diagnostics.restore_after_capture();
+    }
     if !cfg!(target_arch = "wasm32") && !(probing && (complete || failed)) {
         return;
     }
@@ -335,6 +372,7 @@ fn report(
         "mapped_readback_bytes": progress.mapped_readback_bytes,
         "encode_submit_cpu_ms": progress.encode_submit_cpu_ms,
         "gpu_step_timing": gpu_step,
+        "diagnostics": ui.diagnostics.snapshot(),
         "wall_frame_delta_ms": wall_frame_delta_ms,
         "clock_frame_delta_ms": clock_frame_delta_ms,
         "observation": observation,
@@ -392,7 +430,7 @@ fn screenshot_captured(event: On<ScreenshotCaptured>, mut example: ResMut<Exampl
         Ok(serde_json::json!({
             "tick": example.checkpoints.last(),
             "width": image.width(), "height": image.height(), "rgba_bytes": bytes.len(),
-            "png_bytes": png_bytes,
+            "png_bytes": png_bytes, "hud_excluded": true,
         }))
     })());
 }

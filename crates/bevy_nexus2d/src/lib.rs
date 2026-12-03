@@ -16,6 +16,10 @@ use bevy::{
         settings::{WgpuSettings, WgpuSettingsPriority},
     },
 };
+#[cfg(feature = "gpu-timing")]
+use bevy_nexus_shared::timing::GpuStepTimer;
+#[cfg(feature = "gpu-timing")]
+pub use bevy_nexus_shared::timing::NexusGpuStepTiming;
 use khal::backend::{DeviceValue, GpuBackend, GpuBuffer, webgpu::WebGpu};
 use nexus2d::{
     mpm::solver::{BoundaryCondition, MAX_COLLISION_BODIES, SimulationParams},
@@ -166,6 +170,10 @@ pub struct NexusPhysicsProgress {
     pub deterministic: bool,
     pub mapped_readback_bytes: u64,
     pub encode_submit_cpu_ms: f64,
+    /// Host elapsed time for the latest submitted tick, including topology work.
+    pub last_cpu_step_ms: Option<f64>,
+    #[cfg(feature = "gpu-timing")]
+    pub gpu_step: Option<NexusGpuStepTiming>,
     pub latest_observation: Option<NexusPhysicsObservation>,
     pub error: Option<String>,
 }
@@ -424,6 +432,8 @@ struct Runtime {
     joint_count: usize,
     gpu_joint_count: u32,
     audit: Option<observation::Audit>,
+    #[cfg(feature = "gpu-timing")]
+    timing: GpuStepTimer,
     presentation: Option<presentation::Particles>,
 }
 
@@ -489,6 +499,10 @@ fn initialize(
             .mpm_particles(mpm.particle_capacity)
             .mpm_grid_size(mpm.grid_capacity);
     }
+    #[cfg(feature = "gpu-timing")]
+    let timing = GpuStepTimer::new(&backend);
+    #[cfg(feature = "gpu-timing")]
+    let initial_timing = timing.unavailable();
     commands.insert_resource(Runtime {
         backend,
         pipeline,
@@ -498,10 +512,16 @@ fn initialize(
         joint_count: 0,
         gpu_joint_count: 0,
         audit: None,
+        #[cfg(feature = "gpu-timing")]
+        timing,
         presentation: None,
     });
     let mut bridge = status.0.lock().expect("Nexus planar bridge");
     bridge.progress.shared_device = true;
+    #[cfg(feature = "gpu-timing")]
+    {
+        bridge.progress.gpu_step = initial_timing;
+    }
     bridge.progress.deterministic = settings.deterministic;
 }
 
@@ -721,8 +741,12 @@ impl Runtime {
         if let Some(mpm) = &mut self.state.mpm {
             mpm.base_dt = dt;
         }
+        #[cfg(feature = "gpu-timing")]
+        let timestamps = self.timing.begin(packet.number);
+        #[cfg(not(feature = "gpu-timing"))]
+        let timestamps = None;
         self.pipeline
-            .simulate_step(&self.backend, &mut self.state, None)
+            .simulate_step(&self.backend, &mut self.state, timestamps)
             .map_err(|error| error.to_string())?;
         self.tick = packet.number;
         self.audit
@@ -735,7 +759,9 @@ impl Runtime {
         bridge.progress.impulse_joints = self.joint_count;
         bridge.progress.gpu_rigid_impulse_joints = self.gpu_joint_count;
         bridge.progress.particles = active + additions;
-        bridge.progress.encode_submit_cpu_ms += started.elapsed().as_secs_f64() * 1_000.0;
+        let cpu_ms = started.elapsed().as_secs_f64() * 1_000.0;
+        bridge.progress.encode_submit_cpu_ms += cpu_ms;
+        bridge.progress.last_cpu_step_ms = Some(cpu_ms);
         Ok(())
     }
 }
@@ -783,6 +809,18 @@ fn advance(
         device
             .poll(wgpu::PollType::Poll)
             .map_err(|error| error.to_string())?;
+        #[cfg(feature = "gpu-timing")]
+        {
+            let runtime = &mut *runtime;
+            if let Some(sample) = runtime.timing.collect(&runtime.backend) {
+                status
+                    .0
+                    .lock()
+                    .expect("Nexus planar bridge")
+                    .progress
+                    .gpu_step = Some(sample);
+            }
+        }
         if let Some(observation) = runtime
             .audit
             .as_mut()

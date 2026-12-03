@@ -9,7 +9,9 @@ use bevy::{
         renderer::{RenderAdapter, RenderDevice, RenderInstance, RenderQueue},
     },
 };
-use khal::backend::{GpuBackend, GpuTimestamps, webgpu::WebGpu};
+use bevy_nexus_shared::timing::GpuStepTimer;
+pub use bevy_nexus_shared::timing::NexusGpuStepTiming;
+use khal::backend::{GpuBackend, webgpu::WebGpu};
 use nexus_rbd3d::{
     dynamics::FrictionModel,
     math::{Pose, Rotation, Vector},
@@ -24,7 +26,6 @@ use nexus3d::prelude::{
 mod audit;
 
 const AUDIT_INTERVAL: u64 = 60;
-const TIMED_PASS_CAPACITY: u32 = 2048;
 
 use crate::{
     WORKGROUP_STORAGE_BYTES,
@@ -106,45 +107,12 @@ pub struct NexusPhysicsProgress {
     pub gpu_multibody_dof_slots_per_batch: u32,
     pub particles: usize,
     pub encode_submit_cpu_ms: f64,
+    /// Host elapsed time for the latest submitted tick, including topology work.
+    pub last_cpu_step_ms: Option<f64>,
     pub gpu_step: Option<NexusGpuStepTiming>,
     pub mapped_readback_bytes: u64,
     pub latest_observation: Option<NexusPhysicsObservation>,
     pub error: Option<String>,
-}
-
-/// Sampled GPU pass timing, independent of CPU submission and frame intervals.
-#[derive(Clone, Copy, Debug)]
-pub struct NexusGpuStepTiming {
-    pub tick: Option<u64>,
-    pub pass_count: u32,
-    pub pass_capacity: u32,
-    pub pass_sum_ms: Option<f64>,
-    pub unavailable: Option<&'static str>,
-}
-
-impl NexusGpuStepTiming {
-    fn completed(tick: u64, pass_count: u32, pass_sum_ms: f64, elapsed_ms: f64) -> Self {
-        let unavailable = if pass_count == 0 {
-            Some("no GPU timestamp results")
-        } else if pass_count >= TIMED_PASS_CAPACITY {
-            Some("query capacity reached; full pass coverage unknown")
-        } else if !pass_sum_ms.is_finite() {
-            Some("non-finite GPU pass sum")
-        } else if pass_sum_ms > elapsed_ms + 1.0 {
-            Some("GPU pass durations exceed the elapsed wall interval")
-        } else if pass_sum_ms <= 0.0 {
-            Some("GPU pass durations below the exposed clock resolution")
-        } else {
-            None
-        };
-        Self {
-            tick: Some(tick),
-            pass_count,
-            pass_capacity: TIMED_PASS_CAPACITY,
-            pass_sum_ms: unavailable.is_none().then_some(pass_sum_ms),
-            unavailable,
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -295,8 +263,7 @@ struct Runtime {
     slots: BodySlots,
     next_tick: u64,
     audit: Option<audit::Audit>,
-    timestamps: GpuTimestamps,
-    timed_step: Option<(u64, web_time::Instant)>,
+    timing: GpuStepTimer,
     last_sampled_tick: Option<u64>,
     #[cfg(feature = "mesh")]
     changed_visual_slots: Vec<u32>,
@@ -397,8 +364,8 @@ fn initialize(
     } else {
         capacities
     };
-    let timestamps = GpuTimestamps::new(&backend, TIMED_PASS_CAPACITY);
-    let timestamps_enabled = timestamps.is_enabled();
+    let timing = GpuStepTimer::new(&backend);
+    let initial_timing = timing.unavailable();
     commands.insert_resource(Runtime {
         backend,
         pipeline,
@@ -412,8 +379,7 @@ fn initialize(
         slots: BodySlots::default(),
         next_tick: 1,
         audit: None,
-        timestamps,
-        timed_step: None,
+        timing,
         last_sampled_tick: None,
         #[cfg(feature = "mesh")]
         changed_visual_slots: Vec::new(),
@@ -423,15 +389,7 @@ fn initialize(
     let mut progress = status.progress.lock().expect("Nexus progress lock");
     progress.shared_device = true;
     progress.deterministic = settings.deterministic;
-    if !timestamps_enabled {
-        progress.gpu_step = Some(NexusGpuStepTiming {
-            tick: None,
-            pass_count: 0,
-            pass_capacity: TIMED_PASS_CAPACITY,
-            pass_sum_ms: None,
-            unavailable: Some("GPU timestamp queries unavailable on the Bevy device"),
-        });
-    }
+    progress.gpu_step = initial_timing;
     progress.ready = true;
 }
 
@@ -601,24 +559,15 @@ impl Runtime {
             .as_mut()
             .expect("Nexus rigid-body state")
             .set_timestep(&self.backend, seconds, substeps);
-        let timed = (tick == 1 || tick.is_multiple_of(AUDIT_INTERVAL))
-            && self.timestamps.is_enabled()
-            && self.timestamps.is_idle();
-        if timed {
-            self.timestamps.reset();
-            self.timed_step = Some((tick, web_time::Instant::now()));
-        }
+        let timestamps = self.timing.begin(tick);
+        let timed = timestamps.is_some();
         if has_mpm {
             #[cfg(feature = "mpm")]
             if let Some(mpm) = &mut self.scene.mpm {
                 mpm.base_dt = seconds;
             }
             self.pipeline
-                .simulate_step(
-                    &self.backend,
-                    &mut self.scene,
-                    timed.then_some(&mut self.timestamps),
-                )
+                .simulate_step(&self.backend, &mut self.scene, timestamps)
                 .map_err(|error| error.to_string())?;
         } else {
             self.scene.run_stats = self
@@ -629,11 +578,11 @@ impl Runtime {
                 .step(
                     &self.backend,
                     self.scene.rbd.as_mut().expect("Nexus rigid-body state"),
-                    timed.then_some(&mut self.timestamps),
+                    timestamps,
                 )
                 .map_err(|error| error.to_string())?;
             if timed {
-                self.timestamps.request_read(&self.backend);
+                self.timing.request_read(&self.backend);
             }
         }
         Ok(())
@@ -961,23 +910,17 @@ impl Runtime {
         }
         progress.removals += plan.remove.len() as u64;
         progress.moved_slots += moves;
-        progress.encode_submit_cpu_ms += started.elapsed().as_secs_f64() * 1_000.0;
+        let cpu_ms = started.elapsed().as_secs_f64() * 1_000.0;
+        progress.encode_submit_cpu_ms += cpu_ms;
+        progress.last_cpu_step_ms = Some(cpu_ms);
         self.next_tick += 1;
         Ok(())
     }
 
     fn collect(&mut self, status: &NexusPhysicsStatus) -> Result<(), String> {
         let mut progress = status.progress.lock().expect("Nexus progress lock");
-        if let Some((tick, started)) = self.timed_step
-            && let Some(samples) = self.timestamps.try_take(&self.backend)
-        {
-            self.timed_step = None;
-            progress.gpu_step = Some(NexusGpuStepTiming::completed(
-                tick,
-                samples.len() as u32,
-                samples.iter().map(|sample| sample.duration_ms).sum(),
-                started.elapsed().as_secs_f64() * 1_000.0,
-            ));
+        if let Some(sample) = self.timing.collect(&self.backend) {
+            progress.gpu_step = Some(sample);
         }
         let sample = self
             .audit
@@ -1146,20 +1089,6 @@ fn build_body(desc: &BodyDescription) -> Result<(RigidBody, Collider, Pose), Str
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn gpu_timing_distinguishes_valid_durations_from_saturated_and_wrapped_samples() {
-        let valid = NexusGpuStepTiming::completed(60, 100, 12.0, 20.0);
-        assert_eq!(valid.tick, Some(60));
-        assert_eq!(valid.pass_count, 100);
-        assert_eq!(valid.pass_sum_ms, Some(12.0));
-        let saturated = NexusGpuStepTiming::completed(120, TIMED_PASS_CAPACITY, 100.0, 200.0);
-        assert!(saturated.pass_sum_ms.is_none());
-        assert!(saturated.unavailable.unwrap().contains("capacity"));
-        let wrapped = NexusGpuStepTiming::completed(180, 10, 1e12, 100.0);
-        assert!(wrapped.pass_sum_ms.is_none());
-        assert!(wrapped.unavailable.unwrap().contains("elapsed wall"));
-    }
 
     #[test]
     fn settings_snapshot_accepts_configuration_after_plugin_registration() {

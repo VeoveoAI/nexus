@@ -12,6 +12,9 @@ use bevy::{
     },
     time::TimeUpdateStrategy,
 };
+use bevy_nexus_shared::gallery::{
+    GalleryDiagnostics, GalleryDiagnosticsPlugin, ObservationStats, PhysicsStats,
+};
 use bevy_nexus2d::{
     NexusFixedInput, NexusPhysicsPlugin, NexusPhysicsSettings, NexusPhysicsStatus,
     nexus_wgpu_settings,
@@ -47,7 +50,6 @@ struct Run {
     capture_started: Option<Instant>,
     error: Option<String>,
     started: Instant,
-    last_wall_frame: Option<Instant>,
     done: bool,
 }
 
@@ -96,7 +98,7 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
         RenderErrorPolicy::StopRendering
     }))
     .init_resource::<Inspect>()
-    .add_plugins(NexusPhysicsPlugin)
+    .add_plugins((NexusPhysicsPlugin, GalleryDiagnosticsPlugin))
     .add_systems(FixedUpdate, checkpoint.after(NexusFixedInput))
     .add_systems(Update, (pause, report));
 
@@ -131,7 +133,6 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
         capture_started: None,
         error: None,
         started: Instant::now(),
-        last_wall_frame: None,
         done: false,
     });
     app
@@ -184,7 +185,9 @@ fn checkpoint(
 
 #[derive(SystemParam)]
 struct Ui<'w, 's> {
-    windows: Query<'w, 's, &'static mut Window>,
+    diagnostics: ResMut<'w, GalleryDiagnostics>,
+    settings: Res<'w, NexusPhysicsSettings>,
+    fixed: Res<'w, Time<Fixed>>,
     exit: MessageWriter<'w, AppExit>,
     error_logged: Local<'s, bool>,
 }
@@ -199,25 +202,49 @@ fn report(
     mut ui: Ui,
 ) {
     let progress = status.progress();
-    if let Ok(mut window) = ui.windows.single_mut() {
-        let title = format!(
-            "Nexus · {} · tick {} · {} bodies",
-            run.name, progress.submitted_tick, progress.active_bodies
-        );
-        if window.title != title {
-            window.title = title
-        }
-    }
     if run.done {
         return;
     }
     let now = Instant::now();
-    let wall_frame_delta_ms = run
-        .last_wall_frame
-        .replace(now)
-        .map(|previous| now.duration_since(previous).as_secs_f64() * 1_000.0);
+    let wall_frame_delta_ms = ui.diagnostics.latest_wall_ms();
     let clock_frame_delta_ms = frame.delta_secs_f64() * 1_000.0;
     let mut error = progress.error.or_else(|| run.error.clone());
+    let fixed_hz = 1.0 / ui.fixed.timestep().as_secs_f64();
+    let observation_stats = progress
+        .latest_observation
+        .as_ref()
+        .map(|sample| ObservationStats {
+            tick: sample.tick,
+            peak_pairs: sample.peak_pairs,
+            effective_pair_capacity: None,
+            first_invalid_tick: sample.first_invalid_tick.map(u64::from),
+            readback_bytes: sample.readback_bytes,
+        });
+    ui.diagnostics.record(PhysicsStats {
+        authored_tick: run.authored,
+        submitted_tick: progress.submitted_tick,
+        fixed_hz,
+        paused: time.is_paused(),
+        shared_device: progress.shared_device,
+        error: error.clone(),
+        bodies: progress.active_bodies,
+        impulse_joints: progress.impulse_joints,
+        articulated_joints: 0,
+        particles: progress.particles,
+        body_reservation: ui.settings.body_capacity,
+        configured_pair_capacity: ui.settings.collision_pair_capacity,
+        particle_reservation: ui
+            .settings
+            .mpm
+            .as_ref()
+            .map(|settings| settings.particle_capacity),
+        last_cpu_step_ms: progress.last_cpu_step_ms,
+        encode_submit_cpu_total_ms: (progress.submitted_tick > 0)
+            .then_some(progress.encode_submit_cpu_ms),
+        gpu_solver_sample: progress.gpu_step,
+        mapped_readback_bytes: progress.mapped_readback_bytes,
+        observation: observation_stats,
+    });
     let observation = progress.latest_observation.as_ref().map(|sample| json!({
         "tick": sample.tick, "readback_bytes": sample.readback_bytes, "peak_pairs": sample.peak_pairs,
         "first_invalid_tick": sample.first_invalid_tick,
@@ -244,6 +271,8 @@ fn report(
                 "tick": tick, "active_bodies": progress.active_bodies, "impulse_joints": progress.impulse_joints,
                 "gpu_rigid_impulse_joints": progress.gpu_rigid_impulse_joints,
                 "particles": progress.particles, "observation": observation,
+                "gpu_step_timing": progress.gpu_step,
+                "diagnostics": ui.diagnostics.snapshot(),
                 "wall_frame_delta_ms": wall_frame_delta_ms,
                 "clock_frame_delta_ms": clock_frame_delta_ms,
             }));
@@ -257,7 +286,11 @@ fn report(
     }
     let probing = !run.targets.is_empty();
     let terminal = probing && run.receipts.len() == run.targets.len();
-    if terminal && run.capture_started.is_none() && error.is_none() {
+    if terminal
+        && error.is_none()
+        && run.capture_started.is_none()
+        && ui.diagnostics.prepare_capture()
+    {
         run.capture_started = Some(Instant::now());
         commands
             .spawn(Screenshot::primary_window())
@@ -284,6 +317,11 @@ fn report(
     }
     let complete = terminal && matches!(run.capture, Some(Ok(_)));
     let failed = error.is_some();
+    ui.diagnostics
+        .update_phase(time.is_paused(), error.as_deref());
+    if complete || failed {
+        ui.diagnostics.restore_after_capture();
+    }
     if !cfg!(target_arch = "wasm32") && !(probing && (complete || failed)) {
         return;
     }
@@ -296,6 +334,8 @@ fn report(
         "mapped_readback_bytes": progress.mapped_readback_bytes, "encode_submit_cpu_ms": progress.encode_submit_cpu_ms,
         "wall_frame_delta_ms": wall_frame_delta_ms,
         "clock_frame_delta_ms": clock_frame_delta_ms,
+        "gpu_step_timing": progress.gpu_step,
+        "diagnostics": ui.diagnostics.snapshot(),
         "observation": observation, "checkpoints": run.receipts, "complete": complete, "error": error,
         "capture": run.capture.as_ref().and_then(|result| result.as_ref().ok()),
     });
@@ -347,7 +387,7 @@ fn captured(event: On<ScreenshotCaptured>, mut run: ResMut<Run>) {
         let png_bytes: Option<u64> = None;
         Ok(json!({
             "width": image.width(), "height": image.height(), "rgba_bytes": bytes.len(),
-            "tick": run.targets.last(), "png_bytes": png_bytes,
+            "tick": run.targets.last(), "png_bytes": png_bytes, "hud_excluded": true,
         }))
     })());
 }

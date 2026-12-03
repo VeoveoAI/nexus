@@ -7,7 +7,8 @@ description = "Shared WebGPU planar physics for Bevy 0.20.1"
 publish = false
 
 [features]
-gallery = ["bevy/bevy_winit", "bevy/x11"]
+gpu-timing = ["bevy_nexus_shared/timing"]
+gallery = ["gpu-timing", "bevy/bevy_winit", "bevy/x11", "bevy_nexus_shared/gallery"]
 
 [[example]]
 name = "dam-break"

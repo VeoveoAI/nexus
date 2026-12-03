@@ -31,6 +31,9 @@ The material owns its own `MeshTag` and binding. Other mesh entities can
 use standard `ColorMaterial` or a custom material independently. Use
 `NexusPhysicsStatus::observe` for the latest pose selection or
 `observe_at` to request a future tick before submission.
+Enable the optional `gpu-timing` feature to sample solver GPU passes in your app.
+The gallery includes it and provides the same [H and D diagnostics controls](../bevy_nexus3d/README.md#composable-rigid-bodies)
+on native and Web.
 
 From the Nexus checkout root, install the Rust GPU compiler with
 `cargo gpu install --shader-crate crates/nexus_rbd_shaders2d --auto-install-rust-toolchain`.

@@ -352,11 +352,47 @@ Render-world consumption can reach the reserved tick while a previous mapping
 is pending. It queues the exact copy before consuming any later tick. Once the
 copy is submitted, stepping can resume while that staging buffer maps.
 
-Physics timestamps report the sum of timed solver passes at their actual
-tick and the number of returned passes. The pass reservation is bounded by
-2048, as in the upstream viewer. If that reservation is reached, the sample
+Both dimensional runtimes share sampled solver timestamps at tick 1 and
+every 60 ticks when the query buffer is idle. A result identifies the actual
+tick and number of returned passes. The pass reservation is bounded by 2048,
+as in the upstream viewer. When the reservation is reached, the result
 reports the pass count and marks the complete sum unavailable. CPU submission
 time and example clock and wall-frame intervals are measured separately.
+
+Gallery app setup installs one diagnostics HUD for both dimensions and
+platforms. It is visible by default and H toggles it without changing
+physics or the sampling cadence. The HUD and structured gallery diagnostics
+use one snapshot. A rolling wall-frame mean and FPS come from actual app
+frame intervals, including while paused and with manual simulation time.
+They enter a warming state until two intervals have been measured. The HUD
+updates text at most four times per second. The browser provides an
+accessible text alternative without using browser frame callbacks to time
+the simulation.
+
+Bevy diagnostics count actual main-world frames and FixedUpdate iterations
+per frame. They include Bevy's entity count, the CPU wall interval around
+Update, and the latest render-world CPU wall interval from ExtractCommands
+through PostCleanup in the Render schedule. Render timing excludes
+main-world extraction and GPU completion. Authored, submitted and
+observed tick differences show the application-to-render backlog and
+age of the last observation.
+
+The snapshot identifies the selected wgpu adapter and whether Nexus has
+submitted work using Bevy's verified shared GPU handles. Counts include
+bodies, impulse and articulated joints, and particles. The fixed clock rate,
+submitted tick, configured reservations, latest observation health and
+transfer bytes have separate fields. CPU time is the measured host interval
+of the latest submitted tick, including topology edits, encode and submission.
+The cumulative host time is also recorded. GPU time is the sampled sum of solver
+compute passes in milliseconds and includes its tick or an unavailable
+reason. Neither represents utilization. The HUD uses existing diagnostics
+and issues no physics observations of its own.
+
+Finite probes suppress the HUD before requesting the scene framebuffer
+capture and restore the user's visibility preference after capture. The
+same diagnostics snapshot remains in status and checkpoint receipts.
+UI dependencies are enabled by the gallery feature. The adapter's
+composable physics and the original reference do not require this HUD.
 
 The joints example can select its limited revolute assembly for observation.
 It samples the fixed base and both platforms, with no changes to authored
@@ -370,8 +406,8 @@ authored limits of ±0.2 radians.
 
 The gallery packages the two dimensional adapters' six standalone WASM
 examples under one local index. Each entry uses the same standalone page
-and its own generated Wasm bundle. App status supplies the visible body,
-joint and particle counts.
+and its own generated Wasm bundle. The in-canvas diagnostics supply the live
+statistics.
 
 Before expanding the gallery, run each example from the public crate API on
 Bevy `=0.20.1`. Compare authored settings and named measurements against an

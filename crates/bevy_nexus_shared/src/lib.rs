@@ -1,5 +1,12 @@
 //! Shared scheduling internals for the dimensional Nexus adapters.
 
+#[cfg(feature = "gallery")]
+#[doc(hidden)]
+pub mod gallery;
+#[cfg(feature = "timing")]
+#[doc(hidden)]
+pub mod timing;
+
 #[doc(hidden)]
 #[derive(Default)]
 pub struct ExactObservation<T> {

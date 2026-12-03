@@ -26,3 +26,7 @@ independently of the selective physics observations.
 An exact observation reserves one future tick and a selection. The runtime
 queues its copy before advancing past that tick, even if a previous
 observation still occupies the staging buffer.
+
+Planar gallery apps use the same optional diagnostics HUD and sampled GPU
+solver timing as the 3D gallery. The shared design specifies the clock,
+status fields, and HUD-free qualification capture. [Gallery diagnostics](../bevy_nexus3d/DESIGN.md#next-milestone-for-the-bevy-api)
