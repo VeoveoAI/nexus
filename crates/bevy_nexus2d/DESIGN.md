@@ -10,6 +10,11 @@ Free rigid-body scenes reserve one slot per body and use one rectangle
 or ball collider on each body root. The `NexusCollider::rectangle` and
 `NexusCollider::ball` constructors select a `NexusColliderShape`.
 Collider dimensions are in world units and independent of visual scale.
+The optional planar collider-local translation and angle compose with the
+body origin. Both start at zero. Mesh geometry or visual scale do not
+change that collider-local pose. The Dynamic insertion example bakes the
+static collider offsets into its wall meshes so mesh and collision geometry
+share a body origin.
 Adding or removing a complete body at a fixed boundary updates the reserved
 GPU state in place. The adapter checks the whole packet before mutation.
 Replacing live physical properties is rejected. A removed collider or
