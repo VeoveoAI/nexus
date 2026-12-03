@@ -8,7 +8,7 @@ use nexus2d::{
 use wgpu::util::DeviceExt;
 
 use super::{
-    NexusObservedPose, NexusPhysicsObservation, NexusPhysicsSettings, SurgeHistogram, raw,
+    BodySlot, NexusObservedPose, NexusPhysicsObservation, NexusPhysicsSettings, SurgeHistogram, raw,
 };
 
 const HEALTH_BYTES: u64 = 16;
@@ -29,7 +29,7 @@ type Mapping = Arc<Mutex<Option<Result<(), wgpu::BufferAsyncError>>>>;
 
 struct Pending {
     tick: u64,
-    entities: Vec<Entity>,
+    entities: Vec<(Entity, BodySlot)>,
     missing: Vec<Entity>,
     buffer: wgpu::Buffer,
     mapping: Mapping,
@@ -38,11 +38,17 @@ struct Pending {
 
 pub(super) struct Audit {
     health: wgpu::Buffer,
-    audit_pipeline: wgpu::ComputePipeline,
-    audit_binding: wgpu::BindGroup,
+    audit: AuditPass,
+    inert: AuditPass,
+    empty: AuditPass,
     histogram: Option<Histogram>,
     pending: Option<Pending>,
     last_tick: u64,
+}
+
+struct AuditPass {
+    pipeline: wgpu::ComputePipeline,
+    binding: wgpu::BindGroup,
 }
 
 struct Histogram {
@@ -113,29 +119,25 @@ fn encode(
 impl Audit {
     pub(super) fn new(
         device: &wgpu::Device,
-        rbd: Option<&RbdState>,
+        rbd: &RbdState,
         settings: &NexusPhysicsSettings,
     ) -> Result<Self, String> {
-        let capacity = rbd.map_or(0, RbdState::collision_pairs_capacity);
+        let capacity = rbd.collision_pairs_capacity();
         let health = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Nexus planar health"),
             contents: bytemuck::cast_slice(&[0u32, 0, 0, capacity]),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         });
-        let mut buffers = vec![(2, &health)];
-        let entry = if let Some(state) = rbd {
-            buffers.push((0, raw(state.collision_pairs_len_gpu().buffer())?));
-            if state.rb_contacts_inert() {
-                "inert"
-            } else {
-                buffers.push((1, raw(state.coloring_converged_gpu().buffer())?));
-                "record"
-            }
-        } else {
-            "empty"
+        let pairs = raw(rbd.collision_pairs_len_gpu().buffer())?;
+        let coloring = raw(rbd.coloring_converged_gpu().buffer())?;
+        let audit = |entry, buffers: &[(u32, &wgpu::Buffer)]| {
+            let pipeline = pipeline(device, entry);
+            let binding = bind(device, &pipeline, buffers);
+            AuditPass { pipeline, binding }
         };
-        let audit_pipeline = pipeline(device, entry);
-        let audit_binding = bind(device, &audit_pipeline, &buffers);
+        let full = audit("record", &[(0, pairs), (1, coloring), (2, &health)]);
+        let inert = audit("inert", &[(0, pairs), (2, &health)]);
+        let empty = audit("empty", &[(2, &health)]);
         let histogram = settings
             .mpm
             .as_ref()
@@ -154,8 +156,9 @@ impl Audit {
             });
         Ok(Self {
             health,
-            audit_pipeline,
-            audit_binding,
+            audit: full,
+            inert,
+            empty,
             histogram,
             pending: None,
             last_tick: 0,
@@ -170,11 +173,24 @@ impl Audit {
         self.last_tick
     }
 
-    pub(super) fn record(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
+    pub(super) fn record(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        empty: bool,
+        inert: bool,
+    ) {
+        let pass = if empty {
+            &self.empty
+        } else if inert {
+            &self.inert
+        } else {
+            &self.audit
+        };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Nexus planar tick audit"),
         });
-        encode(&mut encoder, &self.audit_pipeline, &self.audit_binding, 1);
+        encode(&mut encoder, &pass.pipeline, &pass.binding, 1);
         queue.submit([encoder.finish()]);
     }
 
@@ -183,14 +199,19 @@ impl Audit {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         state: &NexusState,
-        slots: &EntityHashMap<u32>,
+        slots: &EntityHashMap<BodySlot>,
         tick: u64,
         selection: &[Entity],
     ) -> Result<(), String> {
-        let (entities, missing): (Vec<_>, Vec<_>) = selection
-            .iter()
-            .copied()
-            .partition(|e| slots.contains_key(e));
+        let mut entities = Vec::with_capacity(selection.len());
+        let mut missing = Vec::new();
+        for &entity in selection {
+            if let Some(&slot) = slots.get(&entity) {
+                entities.push((entity, slot));
+            } else {
+                missing.push(entity);
+            }
+        }
         let rigid_bytes = HEALTH_BYTES + entities.len() as u64 * POSE_BYTES;
         let histogram = self
             .histogram
@@ -212,10 +233,10 @@ impl Audit {
         encoder.copy_buffer_to_buffer(&self.health, 0, &buffer, 0, HEALTH_BYTES);
         if let Some(rbd) = &state.rbd {
             let poses = raw(rbd.body_poses().buffer())?;
-            for (target, entity) in entities.iter().enumerate() {
+            for (target, (_, slot)) in entities.iter().enumerate() {
                 encoder.copy_buffer_to_buffer(
                     poses,
-                    u64::from(slots[entity]) * POSE_BYTES,
+                    u64::from(slot.index) * POSE_BYTES,
                     &buffer,
                     HEALTH_BYTES + target as u64 * POSE_BYTES,
                     POSE_BYTES,
@@ -290,12 +311,13 @@ impl Audit {
         let [tick, peak_pairs, invalid, _]: [u32; 4] =
             bytemuck::pod_read_unaligned(&bytes[..HEALTH_BYTES as usize]);
         let mut bodies = Vec::new();
-        for (index, entity) in pending.entities.into_iter().enumerate() {
+        for (index, (entity, slot)) in pending.entities.into_iter().enumerate() {
             let start = (HEALTH_BYTES + index as u64 * POSE_BYTES) as usize;
             let pose: Pose =
                 bytemuck::pod_read_unaligned(&bytes[start..start + POSE_BYTES as usize]);
             bodies.push(NexusObservedPose {
                 entity,
+                created_tick: slot.created_tick,
                 translation: pose.translation,
                 angle: pose.rotation.angle(),
             });

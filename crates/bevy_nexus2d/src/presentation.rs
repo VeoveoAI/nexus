@@ -1,21 +1,25 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Mutex};
 
 use bevy::{
     asset::embedded_asset,
     camera::{Viewport, visibility::NoFrustumCulling},
     core_pipeline::{Core2d, Core2dSystems, core_2d::CORE_2D_DEPTH_FORMAT},
-    ecs::{entity::EntityHashMap, system::SystemParam},
+    ecs::{
+        entity::{EntityHashMap, EntityHashSet},
+        system::SystemParam,
+    },
     mesh::MeshTag,
     prelude::*,
     render::{
-        Render, RenderApp, RenderSystems,
+        Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
         camera::ExtractedCamera,
         render_resource::{AsBindGroup, Buffer},
         renderer::{RenderContext, RenderDevice, ViewQuery},
+        sync_world::MainEntity,
         view::{ViewDepthStencilTexture, ViewTarget, ViewUniformOffset, ViewUniforms},
     },
     shader::ShaderRef,
-    sprite_render::{ColorMaterial, Material2d, Material2dPlugin},
+    sprite_render::{ColorMaterial, Material2d, Material2dPlugin, RenderMesh2dInstances},
 };
 use khal::{
     Shader,
@@ -54,7 +58,7 @@ impl Material2d for PoseMaterial {
 
 pub(super) struct Binding {
     pub slots: EntityHashMap<u32>,
-    pub poses: Option<wgpu::Buffer>,
+    pub poses: wgpu::Buffer,
 }
 
 #[derive(Default)]
@@ -66,46 +70,24 @@ struct BodyMaterials {
 #[derive(Component)]
 struct OwnedPoseTag(u32);
 
-type PendingVisuals<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static NexusVisual,
-        Option<&'static MeshTag>,
-        Option<&'static OwnedPoseTag>,
-        Has<MeshMaterial2d<ColorMaterial>>,
-        Option<&'static MeshMaterial2d<PoseMaterial>>,
-    ),
-    (
-        With<Mesh2d>,
-        Or<(
-            Changed<NexusVisual>,
-            Changed<MeshTag>,
-            Changed<MeshMaterial2d<ColorMaterial>>,
-            Without<MeshMaterial2d<PoseMaterial>>,
-            Without<MeshTag>,
-        )>,
-    ),
->;
+type VisualComponents = (
+    Entity,
+    &'static NexusVisual,
+    Option<&'static MeshTag>,
+    Option<&'static OwnedPoseTag>,
+    Has<MeshMaterial2d<ColorMaterial>>,
+    Option<&'static MeshMaterial2d<PoseMaterial>>,
+);
+#[derive(Default, Resource)]
+struct PendingVisuals(EntityHashSet);
 
-type AttachedVisuals<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static OwnedPoseTag,
-        Option<&'static MeshTag>,
-        Has<NexusVisual>,
-        Has<Mesh2d>,
-    ),
->;
+#[derive(Default, Resource)]
+struct OwnedTagChanges(Mutex<EntityHashSet>);
 
 #[derive(SystemParam)]
-struct VisualChanges<'w, 's> {
-    pending: PendingVisuals<'w, 's>,
-    attached: AttachedVisuals<'w, 's>,
-    removed_visuals: RemovedComponents<'w, 's, NexusVisual>,
-    removed_meshes: RemovedComponents<'w, 's, Mesh2d>,
+struct Visuals<'w, 's> {
+    complete: Query<'w, 's, VisualComponents, With<Mesh2d>>,
+    owned: Query<'w, 's, (&'static OwnedPoseTag, Option<&'static MeshTag>)>,
 }
 
 fn owns_tag(owned: &OwnedPoseTag, tag: Option<&MeshTag>) -> bool {
@@ -117,38 +99,45 @@ fn assign_body_visuals(
     status: Res<NexusPhysicsStatus>,
     mut assets: ResMut<Assets<PoseMaterial>>,
     mut state: Local<BodyMaterials>,
-    mut changes: VisualChanges,
+    mut changes: ResMut<PendingVisuals>,
+    visuals: Visuals,
 ) {
-    for entity in changes
-        .removed_visuals
-        .read()
-        .chain(changes.removed_meshes.read())
-    {
-        if let Ok((owned, tag, visual, mesh)) = changes.attached.get(entity)
-            && !(visual && mesh)
-        {
-            let mut entity = commands.entity(entity);
-            entity.remove::<(OwnedPoseTag, MeshMaterial2d<PoseMaterial>)>();
-            if owns_tag(owned, tag) {
-                entity.remove::<MeshTag>();
-            }
-        }
-    }
+    let (initial, deltas) = {
+        let mut bridge = status.0.lock().expect("Nexus planar bridge");
+        (
+            bridge.presentation.take(),
+            std::mem::take(&mut bridge.visual_slots),
+        )
+    };
     let state = &mut *state;
-    if state.binding.is_none() {
-        state.binding = status
-            .0
-            .lock()
-            .expect("Nexus planar bridge")
-            .presentation
-            .take();
+    if let Some(initial) = initial {
+        changes.0.extend(initial.slots.keys().copied());
+        state.binding = Some(initial);
     }
-    let Some(binding) = &state.binding else {
+    let Some(binding) = &mut state.binding else {
         return;
     };
-    let Some(poses) = &binding.poses else { return };
-    for (entity, visual, tag, owned, color_material, bound) in &changes.pending {
-        let Some(&slot) = binding.slots.get(&entity) else {
+    for (entity, slot) in deltas {
+        changes.0.insert(entity);
+        if let Some(slot) = slot {
+            binding.slots.insert(entity, slot);
+        } else {
+            binding.slots.remove(&entity);
+        }
+    }
+    for entity in changes.0.drain() {
+        let complete = binding
+            .slots
+            .get(&entity)
+            .zip(visuals.complete.get(entity).ok());
+        let Some((&slot, (_, visual, tag, owned, color_material, bound))) = complete else {
+            if let Ok((owned, tag)) = visuals.owned.get(entity) {
+                let mut entity = commands.entity(entity);
+                entity.remove::<(OwnedPoseTag, MeshMaterial2d<PoseMaterial>)>();
+                if owns_tag(owned, tag) {
+                    entity.remove::<MeshTag>();
+                }
+            }
             continue;
         };
         if color_material || tag.is_some() && !owned.is_some_and(|owned| owns_tag(owned, tag)) {
@@ -169,10 +158,10 @@ fn assign_body_visuals(
         let material = state.materials.entry(key).or_insert_with(|| {
             assets.add(PoseMaterial {
                 color,
-                poses: poses.clone().into(),
+                poses: binding.poses.clone().into(),
             })
         });
-        if tag.is_none() {
+        if tag.is_none() || owned.is_some_and(|owned| owned.0 != slot) {
             commands
                 .entity(entity)
                 .insert((MeshTag::with_type::<PoseMaterial>(slot), OwnedPoseTag(slot)));
@@ -185,10 +174,117 @@ fn assign_body_visuals(
     }
 }
 
+#[derive(Default, Resource)]
+struct ExtractedOwnedTags {
+    values: EntityHashMap<u32>,
+    changed: Vec<Entity>,
+}
+
+fn extract_owned_tags(
+    changes: Extract<Res<OwnedTagChanges>>,
+    owner: Extract<Query<&OwnedPoseTag>>,
+    mut extracted: ResMut<ExtractedOwnedTags>,
+) {
+    for entity in changes.0.lock().expect("Nexus planar tag edits").drain() {
+        if let Ok(tag) = owner.get(entity) {
+            extracted.values.insert(entity, tag.0);
+            extracted.changed.push(entity);
+        } else {
+            extracted.values.remove(&entity);
+        }
+    }
+}
+
+fn patch_render_tags(
+    runtime: Option<ResMut<Runtime>>,
+    mut extracted: ResMut<ExtractedOwnedTags>,
+    mut meshes: ResMut<RenderMesh2dInstances>,
+) {
+    let Some(mut runtime) = runtime else { return };
+    let Runtime {
+        slots,
+        render_tag_edits,
+        ..
+    } = &mut *runtime;
+    render_tag_edits.extend(extracted.changed.drain(..));
+    render_tag_edits.retain(|entity| {
+        let Some(&extracted_tag) = extracted.values.get(entity) else {
+            return false;
+        };
+        let desired = slots
+            .positions
+            .get(entity)
+            .map_or(u32::MAX, |slot| slot.index);
+        if let Some(mesh) = meshes.get_mut(&MainEntity::from(*entity)) {
+            mesh.tag = desired;
+        }
+        // An Update can run before the prior render-world step has published
+        // its slot changes. Keep patching stale extraction until it catches up.
+        extracted_tag != desired
+    });
+}
+
+fn visual_inserted<C: Component>(
+    event: On<Insert<C>>,
+    mut changes: ResMut<PendingVisuals>,
+    visuals: Query<(), With<NexusVisual>>,
+) {
+    if visuals.contains(event.entity) {
+        changes.0.insert(event.entity);
+    }
+}
+
+fn visual_removed<C: Component>(
+    event: On<Remove<C>>,
+    mut changes: ResMut<PendingVisuals>,
+    visuals: Query<(), Or<(With<NexusVisual>, With<OwnedPoseTag>)>>,
+) {
+    if visuals.contains(event.entity) {
+        changes.0.insert(event.entity);
+    }
+}
+
 pub(super) fn install(app: &mut App) {
     embedded_asset!(app, "pose2d.wesl");
     app.add_plugins(Material2dPlugin::<PoseMaterial>::default())
+        .init_resource::<PendingVisuals>()
+        .init_resource::<OwnedTagChanges>()
+        .add_observer(visual_inserted::<NexusVisual>)
+        .add_observer(visual_removed::<NexusVisual>)
+        .add_observer(visual_inserted::<Mesh2d>)
+        .add_observer(visual_removed::<Mesh2d>)
+        .add_observer(visual_inserted::<MeshTag>)
+        .add_observer(visual_removed::<MeshTag>)
+        .add_observer(visual_inserted::<MeshMaterial2d<ColorMaterial>>)
+        .add_observer(visual_removed::<MeshMaterial2d<ColorMaterial>>)
+        .add_observer(
+            |event: On<Insert<OwnedPoseTag>>, changes: Res<OwnedTagChanges>| {
+                changes
+                    .0
+                    .lock()
+                    .expect("Nexus planar tag edits")
+                    .insert(event.entity);
+            },
+        )
+        .add_observer(
+            |event: On<Remove<OwnedPoseTag>>, changes: Res<OwnedTagChanges>| {
+                changes
+                    .0
+                    .lock()
+                    .expect("Nexus planar tag edits")
+                    .insert(event.entity);
+            },
+        )
         .add_systems(Update, assign_body_visuals);
+    app.sub_app_mut(RenderApp)
+        .init_resource::<ExtractedOwnedTags>()
+        .add_systems(ExtractSchedule, extract_owned_tags)
+        .add_systems(
+            Render,
+            patch_render_tags
+                .after(super::advance)
+                .before(RenderSystems::PrepareResourcesBatchPhases),
+        );
     app.sub_app_mut(RenderApp)
         .add_systems(
             Render,

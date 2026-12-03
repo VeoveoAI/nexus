@@ -35,10 +35,14 @@ including the viewport depth range. Particle populations are shared across
 the planar views. Physics and drawing do not
 map whole pose or particle buffers.
 Nexus owns the material binding and tag for each NexusVisual entity. Free
-scenes share one reserved pose buffer. The render world sends only changed
-body slots to the main world for tag reassignment. A remapped survivor
-keeps the same entity and material. A retired slot's visual binding is
-removed before it can use another body's pose.
+scenes share one reserved pose buffer. The render world patches each moved
+or retired Nexus-owned Bevy mesh tag before mesh batching on the same frame
+as the GPU slot edit. The main world consumes only changed body slots for
+tag reassignment. Until extraction acknowledges them, those render tags
+remain authoritative. A remapped survivor keeps the same entity and
+material. The particle and rigid rendering passes leave independent
+materials and tags alone. An invalid pose tag clips a retired visual even
+before its main-world material binding is removed.
 
 An observation is an asynchronous copy tagged with the exact submitted
 tick. It can contain up to four selected body poses. Optional surge-front

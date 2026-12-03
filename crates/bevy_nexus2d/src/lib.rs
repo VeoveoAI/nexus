@@ -27,8 +27,11 @@ use khal::backend::{DeviceValue, GpuBackend, GpuBuffer, webgpu::WebGpu};
 use nexus2d::{
     mpm::solver::{BoundaryCondition, MAX_COLLISION_BODIES, SimulationParams},
     prelude::{NexusCapacities, NexusPipeline, NexusPipelineMask, NexusState, RbdCoupling},
-    rapier::prelude::{ColliderBuilder, FixedJointBuilder, RigidBodyBuilder},
-    rbd::{math::Pose, pipeline::RbdResizePolicy},
+    rapier::prelude::{Collider, ColliderBuilder, FixedJointBuilder, RigidBody, RigidBodyBuilder},
+    rbd::{
+        math::Pose,
+        pipeline::{RbdCapacities, RbdResizePolicy, RbdState},
+    },
 };
 
 mod observation;
@@ -52,17 +55,31 @@ pub enum NexusRigidBody {
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 #[component(immutable)]
 pub struct NexusCollider {
-    pub half_extents: Vec2,
+    pub shape: NexusColliderShape,
     pub density: f32,
     pub friction: f32,
     pub friction_combine_rule: CoefficientCombineRule,
     pub collision_groups: InteractionGroups,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NexusColliderShape {
+    Rectangle { half_extents: Vec2 },
+    Ball { radius: f32 },
+}
+
 impl NexusCollider {
     pub fn rectangle(half_extents: Vec2) -> Self {
+        Self::new(NexusColliderShape::Rectangle { half_extents })
+    }
+
+    pub fn ball(radius: f32) -> Self {
+        Self::new(NexusColliderShape::Ball { radius })
+    }
+
+    fn new(shape: NexusColliderShape) -> Self {
         Self {
-            half_extents,
+            shape,
             density: 1.0,
             friction: 0.5,
             friction_combine_rule: CoefficientCombineRule::Average,
@@ -147,6 +164,8 @@ impl Default for NexusPhysicsSettings {
 #[derive(Clone, Debug)]
 pub struct NexusObservedPose {
     pub entity: Entity,
+    /// Tick on which this physical incarnation of the entity was created.
+    pub created_tick: u64,
     pub translation: Vec2,
     pub angle: f32,
 }
@@ -167,6 +186,9 @@ pub struct NexusPhysicsProgress {
     pub shared_device: bool,
     pub submitted_tick: u64,
     pub active_bodies: usize,
+    pub additions: u64,
+    pub removals: u64,
+    pub moved_slots: u64,
     pub impulse_joints: usize,
     pub gpu_rigid_impulse_joints: u32,
     pub particles: usize,
@@ -242,6 +264,7 @@ struct Bridge {
     selection: Vec<Entity>,
     inspect: bool,
     presentation: Option<presentation::Binding>,
+    visual_slots: EntityHashMap<Option<u32>>,
     exact: bevy_nexus_shared::ExactObservation<Vec<Entity>>,
 }
 
@@ -249,12 +272,19 @@ struct Tick {
     number: u64,
     duration: Duration,
     scene: Option<Scene>,
+    edits: BodyEdits,
     batches: Vec<NexusParticleBatch>,
 }
 
 struct Scene {
     bodies: Vec<Body>,
     joints: Vec<NexusFixedJoint>,
+}
+
+#[derive(Default)]
+struct BodyEdits {
+    additions: Vec<Body>,
+    removals: Vec<Entity>,
 }
 
 struct Body {
@@ -289,10 +319,20 @@ impl BodyTopology {
 
 #[derive(Resource, Default)]
 struct AuthoredTopology {
+    dirty_body_order: Vec<Entity>,
     dirty_bodies: EntityHashSet,
     dirty_joints: EntityHashSet,
     bodies: EntityHashMap<BodyTopology>,
     joints: EntityHashMap<NexusFixedJoint>,
+    sealed: bool,
+}
+
+impl AuthoredTopology {
+    fn mark_body(&mut self, entity: Entity) {
+        if self.dirty_bodies.insert(entity) {
+            self.dirty_body_order.push(entity);
+        }
+    }
 }
 
 #[derive(Resource)]
@@ -364,7 +404,7 @@ fn body_inserted<C: Component>(
     mut topology: ResMut<AuthoredTopology>,
 ) {
     if bodies.contains(event.entity) {
-        topology.dirty_bodies.insert(event.entity);
+        topology.mark_body(event.entity);
     }
 }
 
@@ -376,7 +416,7 @@ fn body_removed<C: Component>(
     // Removal notifications precede component removal. The snapshot check also
     // catches a sealed body when several required components are removed together.
     if bodies.contains(event.entity) || topology.bodies.contains_key(&event.entity) {
-        topology.dirty_bodies.insert(event.entity);
+        topology.mark_body(event.entity);
     }
 }
 
@@ -427,6 +467,7 @@ fn seal(
     if !check_capacity(&mut bridge, limit.0) {
         return;
     }
+    let mut edits = BodyEdits::default();
     let scene = if bridge.sealed == 0 {
         let bodies: Vec<_> = authored
             .bodies
@@ -442,7 +483,7 @@ fn seal(
         topology
             .bodies
             .extend(bodies.iter().map(|body| (body.entity, body.topology)));
-        let joints = authored
+        let joints: Vec<_> = authored
             .joints
             .iter()
             .map(|(entity, joint)| {
@@ -450,28 +491,16 @@ fn seal(
                 *joint
             })
             .collect();
+        topology.sealed =
+            !joints.is_empty() || bodies.iter().any(|body| body.topology.boundary.is_some());
         Some(Scene { bodies, joints })
     } else {
-        let changed_body = topology.dirty_bodies.iter().copied().find(|&entity| {
-            let current = authored.bodies.get(entity).ok().map(
-                |(_, kind, collider, _, parented, boundary)| {
-                    BodyTopology::capture(kind, collider, parented, boundary)
-                },
-            );
-            topology.bodies.get(&entity).copied() != current
-        });
-        let changed_joint = topology.dirty_joints.iter().copied().find(|&entity| {
-            let current = authored.joints.get(entity).ok().map(|(_, joint)| joint);
-            topology.joints.get(&entity) != current
-        });
-        if let Some((entity, kind)) = changed_body
-            .map(|entity| (entity, "body"))
-            .or_else(|| changed_joint.map(|entity| (entity, "joint")))
-        {
-            bridge.progress.error = Some(format!(
-                "Nexus planar rigid topology is sealed after tick 1 (changed {kind} {entity})"
-            ));
-            return;
+        match collect_body_edits(&topology, &authored) {
+            Ok(next) => edits = next,
+            Err(error) => {
+                bridge.progress.error = Some(error);
+                return;
+            }
         }
         None
     };
@@ -486,16 +515,121 @@ fn seal(
         ));
         return;
     }
+    for entity in &edits.removals {
+        topology.bodies.remove(entity);
+    }
+    topology.bodies.extend(
+        edits
+            .additions
+            .iter()
+            .map(|body| (body.entity, body.topology)),
+    );
     bridge.sealed += 1;
     let number = bridge.sealed;
     bridge.deck.push_back(Tick {
         number,
         duration: time.delta(),
         scene,
+        edits,
         batches,
     });
+    topology.dirty_body_order.clear();
     topology.dirty_bodies.clear();
     topology.dirty_joints.clear();
+}
+
+fn collect_body_edits(
+    topology: &AuthoredTopology,
+    authored: &Authored,
+) -> Result<BodyEdits, String> {
+    if let Some(entity) = topology.dirty_joints.iter().copied().find(|&entity| {
+        let current = authored.joints.get(entity).ok().map(|(_, joint)| joint);
+        topology.joints.get(&entity) != current
+    }) {
+        return Err(format!(
+            "Nexus planar joint {entity} must be authored before tick 1"
+        ));
+    }
+
+    let mut edits = BodyEdits::default();
+    for &entity in &topology.dirty_body_order {
+        let previous = topology.bodies.get(&entity);
+        let current = authored.bodies.get(entity).ok().map(
+            |(entity, kind, collider, transform, parented, boundary)| Body {
+                entity,
+                transform: *transform,
+                topology: BodyTopology::capture(kind, collider, parented, boundary),
+            },
+        );
+        if previous == current.as_ref().map(|body| &body.topology) {
+            continue;
+        }
+        if topology.sealed
+            || current
+                .as_ref()
+                .is_some_and(|body| body.topology.boundary.is_some())
+        {
+            return Err(format!(
+                "Nexus planar rigid topology is sealed after tick 1 (changed body {entity})"
+            ));
+        }
+        match (previous, current) {
+            (None, Some(body)) => edits.additions.push(body),
+            (Some(_), None) => edits.removals.push(entity),
+            (Some(_), Some(_)) => {
+                return Err(format!(
+                    "live planar body or collider edit is unsupported for {entity}"
+                ));
+            }
+            (None, None) => unreachable!("unchanged membership was handled above"),
+        }
+    }
+    Ok(edits)
+}
+
+#[derive(Clone, Copy)]
+struct BodySlot {
+    index: u32,
+    created_tick: u64,
+}
+
+#[derive(Default)]
+struct BodySlots {
+    positions: EntityHashMap<BodySlot>,
+    entities: Vec<Entity>,
+}
+
+impl BodySlots {
+    fn add(&mut self, entity: Entity, index: u32, created_tick: u64) {
+        debug_assert_eq!(self.entities.len(), index as usize);
+        self.entities.push(entity);
+        self.positions.insert(
+            entity,
+            BodySlot {
+                index,
+                created_tick,
+            },
+        );
+    }
+
+    fn remove(
+        &mut self,
+        entities: &[Entity],
+        remaps: &[(u32, u32)],
+        visual_deltas: &mut EntityHashMap<Option<u32>>,
+    ) {
+        for entity in entities {
+            self.positions.remove(entity);
+            visual_deltas.insert(*entity, None);
+        }
+        for &(from, into) in remaps {
+            let entity = self.entities[from as usize];
+            self.entities[into as usize] = entity;
+            self.positions.get_mut(&entity).expect("live remap").index = into;
+            visual_deltas.insert(entity, Some(into));
+        }
+        self.entities.truncate(self.entities.len() - entities.len());
+    }
 }
 
 #[derive(Resource)]
@@ -503,7 +637,9 @@ struct Runtime {
     backend: GpuBackend,
     pipeline: NexusPipeline,
     state: NexusState,
-    slots: EntityHashMap<u32>,
+    capacities: RbdCapacities,
+    slots: BodySlots,
+    render_tag_edits: EntityHashSet,
     tick: u64,
     joint_count: usize,
     gpu_joint_count: u32,
@@ -583,7 +719,9 @@ fn initialize(
         backend,
         pipeline,
         state: NexusState::new(capacities),
-        slots: EntityHashMap::default(),
+        capacities: capacities.rbd,
+        slots: BodySlots::default(),
+        render_tag_edits: EntityHashSet::default(),
         tick: 0,
         joint_count: 0,
         gpu_joint_count: 0,
@@ -601,8 +739,68 @@ fn initialize(
     bridge.progress.deterministic = settings.deterministic;
 }
 
+fn prepare_body(body: &Body) -> Result<(RigidBody, Collider, RbdCoupling), String> {
+    let entity = body.entity;
+    let BodyTopology {
+        kind,
+        collider: shape,
+        parented,
+        boundary,
+    } = body.topology;
+    let rotation = body.transform.rotation.to_scaled_axis();
+    if parented
+        || !body.transform.rotation.is_normalized()
+        || !rotation.is_finite()
+        || rotation.truncate().length_squared() > 1.0e-10
+        || !body.transform.translation.is_finite()
+        || !shape.friction.is_finite()
+        || shape.friction < 0.0
+        || !shape.density.is_finite()
+        || shape.density < 0.0
+    {
+        return Err(format!("invalid planar body {entity}"));
+    }
+    let builder = match kind {
+        NexusRigidBody::Fixed => RigidBodyBuilder::fixed(),
+        NexusRigidBody::Dynamic if shape.density > 0.0 => RigidBodyBuilder::dynamic(),
+        NexusRigidBody::Dynamic => {
+            return Err(format!("dynamic body {entity} requires positive density"));
+        }
+    };
+    let coupling = match (kind, boundary) {
+        (NexusRigidBody::Fixed, Some(boundary))
+            if boundary.friction.is_finite() && boundary.friction >= 0.0 =>
+        {
+            RbdCoupling::MpmOneWay(BoundaryCondition::separate(boundary.friction))
+        }
+        (_, None) => RbdCoupling::None,
+        _ => return Err(format!("invalid MPM boundary {entity}")),
+    };
+    let collider = match shape.shape {
+        NexusColliderShape::Rectangle { half_extents }
+            if half_extents.is_finite() && half_extents.min_element() > 0.0 =>
+        {
+            ColliderBuilder::cuboid(half_extents.x, half_extents.y)
+        }
+        NexusColliderShape::Ball { radius } if radius.is_finite() && radius > 0.0 => {
+            ColliderBuilder::ball(radius)
+        }
+        _ => return Err(format!("invalid planar collider dimensions for {entity}")),
+    }
+    .density(shape.density)
+    .friction(shape.friction)
+    .friction_combine_rule(shape.friction_combine_rule)
+    .collision_groups(shape.collision_groups)
+    .build();
+    let rigid_body = builder
+        .translation(body.transform.translation.truncate())
+        .rotation(rotation.z)
+        .build();
+    Ok((rigid_body, collider, coupling))
+}
+
 impl Runtime {
-    fn build(
+    fn begin_world(
         &mut self,
         scene: Scene,
         settings: &NexusPhysicsSettings,
@@ -622,62 +820,54 @@ impl Runtime {
         if boundary_count > MAX_COLLISION_BODIES || (boundary_count > 0 && settings.mpm.is_none()) {
             return Err("invalid Nexus planar MPM boundary reservation".into());
         }
+        if boundary_count != 0 || !scene.joints.is_empty() {
+            self.build_sealed(scene, dt, settings)?;
+        } else {
+            let pairs = scene
+                .bodies
+                .iter()
+                .map(prepare_body)
+                .map(|body| body.map(|(body, collider, _)| (body, collider)))
+                .collect::<Result<Vec<_>, _>>()?;
+            self.state.rbd = Some(RbdState::empty(&self.backend, self.capacities));
+            self.append_bodies(scene.bodies, &pairs, 1)?;
+            self.state
+                .set_deterministic(&self.backend, settings.deterministic);
+        }
+        self.state
+            .set_rbd_gravity(&self.backend, [settings.gravity.x, settings.gravity.y, 0.0]);
+        let rbd = self
+            .state
+            .rbd
+            .as_ref()
+            .expect("planar world has rigid-body slots");
+        if rbd.collision_pairs_capacity() < settings.collision_pair_capacity {
+            return Err("Nexus planar collision reservation exceeds device limits".into());
+        }
+        self.audit = Some(observation::Audit::new(device, rbd, settings)?);
+        Ok(presentation::Binding {
+            slots: self
+                .slots
+                .positions
+                .iter()
+                .map(|(&entity, slot)| (entity, slot.index))
+                .collect(),
+            poses: raw(rbd.body_poses().buffer())?.clone(),
+        })
+    }
+
+    fn build_sealed(
+        &mut self,
+        scene: Scene,
+        dt: f32,
+        settings: &NexusPhysicsSettings,
+    ) -> Result<(), String> {
         let mut ids = EntityHashMap::default();
-        for Body {
-            entity,
-            transform,
-            topology:
-                BodyTopology {
-                    kind,
-                    collider: shape,
-                    parented,
-                    boundary,
-                },
-        } in scene.bodies
-        {
-            let rotation = transform.rotation.to_scaled_axis();
-            if parented
-                || !rotation.is_finite()
-                || rotation.truncate().length_squared() > 1.0e-10
-                || !transform.translation.is_finite()
-                || !shape.half_extents.is_finite()
-                || shape.half_extents.min_element() <= 0.0
-                || !shape.friction.is_finite()
-                || shape.friction < 0.0
-                || !shape.density.is_finite()
-                || shape.density < 0.0
-            {
-                return Err(format!("invalid planar body {entity}"));
-            }
-            let builder = match kind {
-                NexusRigidBody::Fixed => RigidBodyBuilder::fixed(),
-                NexusRigidBody::Dynamic if shape.density > 0.0 => RigidBodyBuilder::dynamic(),
-                NexusRigidBody::Dynamic => {
-                    return Err(format!("dynamic body {entity} requires positive density"));
-                }
-            };
-            let coupling = match (kind, boundary) {
-                (NexusRigidBody::Fixed, Some(boundary))
-                    if boundary.friction.is_finite() && boundary.friction >= 0.0 =>
-                {
-                    RbdCoupling::MpmOneWay(BoundaryCondition::separate(boundary.friction))
-                }
-                (_, None) => RbdCoupling::None,
-                _ => return Err(format!("invalid MPM boundary {entity}")),
-            };
-            let body = builder
-                .translation(transform.translation.truncate())
-                .rotation(rotation.z)
-                .build();
-            let collider = ColliderBuilder::cuboid(shape.half_extents.x, shape.half_extents.y)
-                .density(shape.density)
-                .friction(shape.friction)
-                .friction_combine_rule(shape.friction_combine_rule)
-                .collision_groups(shape.collision_groups)
-                .build();
+        for body in &scene.bodies {
+            let (rigid_body, collider, coupling) = prepare_body(body)?;
             ids.insert(
-                entity,
-                self.state.insert_rigid_body(body, collider, coupling),
+                body.entity,
+                self.state.insert_rigid_body(rigid_body, collider, coupling),
             );
         }
         let authored_joints = scene.joints.len();
@@ -706,38 +896,102 @@ impl Runtime {
         self.state
             .finalize_now(&self.backend)
             .map_err(|error| error.to_string())?;
-        self.state
-            .set_rbd_gravity(&self.backend, [settings.gravity.x, settings.gravity.y, 0.0]);
+        let mut ordered_slots = Vec::with_capacity(ids.len());
         for (entity, handle) in ids {
             let slot = self
                 .state
                 .rigid_body_gpu_index(0, handle)
                 .ok_or_else(|| format!("missing planar body GPU slot for {entity}"))?;
-            self.slots.insert(entity, slot);
+            ordered_slots.push((slot, entity));
         }
-        let rbd = self.state.rbd.as_ref();
+        ordered_slots.sort_unstable_by_key(|&(slot, _)| slot);
+        for (slot, entity) in ordered_slots {
+            self.slots.add(entity, slot, 1);
+        }
         self.joint_count = self.state.counts().impulse_joints;
-        self.gpu_joint_count = rbd.map_or(0, |state| state.joints().num_active_joints());
+        self.gpu_joint_count = self
+            .state
+            .rbd
+            .as_ref()
+            .expect("sealed RBD")
+            .joints()
+            .num_active_joints();
         if self.joint_count != authored_joints || self.gpu_joint_count as usize != authored_joints {
             return Err(format!(
                 "Nexus planar joint allocation mismatch: authored {authored_joints}, finalized {}, GPU {}",
                 self.joint_count, self.gpu_joint_count,
             ));
         }
-        if rbd.is_some_and(|state| {
-            state.collision_pairs_capacity() < settings.collision_pair_capacity
-        }) {
-            return Err("Nexus planar collision reservation exceeds device limits".into());
+        Ok(())
+    }
+
+    fn append_bodies(
+        &mut self,
+        bodies: Vec<Body>,
+        pairs: &[(RigidBody, Collider)],
+        tick: u64,
+    ) -> Result<(), String> {
+        if pairs.is_empty() {
+            return Ok(());
         }
-        self.audit = Some(observation::Audit::new(device, rbd, settings)?);
-        let poses = rbd
-            .map(|state| raw(state.body_poses().buffer()))
-            .transpose()?
-            .cloned();
-        Ok(presentation::Binding {
-            slots: self.slots.clone(),
-            poses,
-        })
+        let slots = self
+            .state
+            .rbd
+            .as_mut()
+            .expect("begun planar world")
+            .append_bodies(&self.backend, pairs)
+            .map_err(|error| error.to_string())?;
+        for (body, slot) in bodies.into_iter().zip(slots) {
+            self.slots.add(body.entity, slot, tick);
+        }
+        Ok(())
+    }
+
+    fn apply_body_edits(
+        &mut self,
+        edits: BodyEdits,
+        tick: u64,
+        visual_deltas: &mut EntityHashMap<Option<u32>>,
+    ) -> Result<u64, String> {
+        if edits.additions.is_empty() && edits.removals.is_empty() {
+            return Ok(0);
+        }
+        let count = self.slots.entities.len() - edits.removals.len() + edits.additions.len();
+        if count > self.capacities.body_capacity as usize {
+            return Err(format!(
+                "Nexus planar body reservation exceeded ({count} bodies, capacity {})",
+                self.capacities.body_capacity,
+            ));
+        }
+        let pairs = edits
+            .additions
+            .iter()
+            .map(prepare_body)
+            .map(|body| body.map(|(body, collider, _)| (body, collider)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut moved = 0;
+        if !edits.removals.is_empty() {
+            let slots: Vec<_> = edits
+                .removals
+                .iter()
+                .map(|entity| self.slots.positions[entity].index)
+                .collect();
+            let remaps = self
+                .state
+                .rbd
+                .as_mut()
+                .expect("begun planar world")
+                .remove_bodies(&self.backend, &slots)
+                .map_err(|error| error.to_string())?;
+            self.slots.remove(&edits.removals, &remaps, visual_deltas);
+            moved = remaps.len() as u64;
+        }
+        let old_count = self.slots.entities.len();
+        self.append_bodies(edits.additions, &pairs, tick)?;
+        for &entity in &self.slots.entities[old_count..] {
+            visual_deltas.insert(entity, Some(self.slots.positions[&entity].index));
+        }
+        Ok(moved)
     }
 
     fn step(
@@ -783,10 +1037,20 @@ impl Runtime {
         {
             return Err("Nexus planar particle batch contains invalid coordinates or mass".into());
         }
-        if let Some(scene) = packet.scene {
-            let binding = self.build(scene, settings, device, dt)?;
-            status.0.lock().expect("Nexus planar bridge").presentation = Some(binding);
-        }
+        let mut visual_deltas = EntityHashMap::default();
+        let body_additions = packet
+            .scene
+            .as_ref()
+            .map_or(packet.edits.additions.len(), |scene| scene.bodies.len());
+        let body_removals = packet.edits.removals.len();
+        let (initial_binding, moved_slots) = if let Some(scene) = packet.scene {
+            (Some(self.begin_world(scene, settings, device, dt)?), 0)
+        } else {
+            (
+                None,
+                self.apply_body_edits(packet.edits, packet.number, &mut visual_deltas)?,
+            )
+        };
         if additions > 0 && self.state.mpm.is_none() {
             let mpm = settings
                 .mpm
@@ -820,21 +1084,40 @@ impl Runtime {
         if let Some(mpm) = &mut self.state.mpm {
             mpm.base_dt = dt;
         }
-        #[cfg(feature = "gpu-timing")]
-        let timestamps = self.timing.begin(packet.number);
-        #[cfg(not(feature = "gpu-timing"))]
-        let timestamps = None;
-        self.pipeline
-            .simulate_step(&self.backend, &mut self.state, timestamps)
-            .map_err(|error| error.to_string())?;
+        if !self.slots.entities.is_empty() || self.state.mpm.is_some() {
+            #[cfg(feature = "gpu-timing")]
+            let timestamps = self.timing.begin(packet.number);
+            #[cfg(not(feature = "gpu-timing"))]
+            let timestamps = None;
+            self.pipeline
+                .simulate_step(&self.backend, &mut self.state, timestamps)
+                .map_err(|error| error.to_string())?;
+        }
         self.tick = packet.number;
         self.audit
             .as_ref()
             .expect("first tick builds audit")
-            .record(device, queue);
+            .record(
+                device,
+                queue,
+                self.slots.entities.is_empty(),
+                self.state
+                    .rbd
+                    .as_ref()
+                    .expect("planar rigid state")
+                    .rb_contacts_inert(),
+            );
         let mut bridge = status.0.lock().expect("Nexus planar bridge");
+        if let Some(binding) = initial_binding {
+            bridge.presentation = Some(binding);
+        }
+        self.render_tag_edits.extend(visual_deltas.keys().copied());
+        bridge.visual_slots.extend(visual_deltas);
         bridge.progress.submitted_tick = self.tick;
-        bridge.progress.active_bodies = self.slots.len();
+        bridge.progress.active_bodies = self.slots.entities.len();
+        bridge.progress.additions += body_additions as u64;
+        bridge.progress.removals += body_removals as u64;
+        bridge.progress.moved_slots += moved_slots;
         bridge.progress.impulse_joints = self.joint_count;
         bridge.progress.gpu_rigid_impulse_joints = self.gpu_joint_count;
         bridge.progress.particles = active + additions;
@@ -869,7 +1152,7 @@ fn sample_due(
         });
         drop(bridge);
         if let Some(selection) = selection {
-            audit.sample(device, queue, state, slots, *tick, &selection)?;
+            audit.sample(device, queue, state, &slots.positions, *tick, &selection)?;
         }
     }
     Ok(())
@@ -1050,6 +1333,16 @@ mod tests {
                 .world_mut()
                 .spawn((NexusRigidBody::Fixed, NexusCollider::rectangle(Vec2::ONE)))
                 .id();
+            let other = app
+                .world_mut()
+                .spawn((NexusRigidBody::Dynamic, NexusCollider::ball(0.5)))
+                .id();
+            app.world_mut().spawn(NexusFixedJoint {
+                first: entity,
+                second: other,
+                anchor_first: Vec2::ZERO,
+                anchor_second: Vec2::ZERO,
+            });
             app.update();
             app.world_mut().entity_mut(entity).remove::<B>();
             app.update();
@@ -1075,5 +1368,79 @@ mod tests {
         check::<Transform>();
         check::<NexusCollider>();
         check::<NexusRigidBody>();
+    }
+
+    #[test]
+    fn free_planar_packets_keep_authored_order_and_retire_incomplete_bodies() {
+        let mut app = app(10, 10);
+        let mut first_batch = Vec::new();
+        for index in 0..4 {
+            first_batch.push(
+                app.world_mut()
+                    .spawn((
+                        NexusRigidBody::Dynamic,
+                        NexusCollider::ball(0.5),
+                        Transform::from_xyz(index as f32, 2.0, 0.0),
+                    ))
+                    .id(),
+            );
+        }
+        app.update();
+
+        let retired = first_batch[1];
+        app.world_mut().entity_mut(retired).remove::<Transform>();
+        let capture_a = app
+            .world_mut()
+            .spawn((
+                NexusRigidBody::Dynamic,
+                NexusCollider::rectangle(Vec2::splat(0.4)),
+            ))
+            .id();
+        let capture_b = app
+            .world_mut()
+            .spawn((NexusRigidBody::Dynamic, NexusCollider::ball(0.6)))
+            .id();
+        app.update();
+        app.world_mut()
+            .entity_mut(retired)
+            .insert(Transform::from_xyz(9.0, 7.0, 0.0));
+        app.update();
+
+        let bridge = app
+            .world()
+            .resource::<NexusPhysicsStatus>()
+            .0
+            .lock()
+            .unwrap();
+        assert!(bridge.progress.error.is_none());
+        assert_eq!(bridge.deck[1].edits.removals, [retired]);
+        assert_eq!(
+            bridge.deck[1]
+                .edits
+                .additions
+                .iter()
+                .map(|body| body.entity)
+                .collect::<Vec<_>>(),
+            [capture_a, capture_b]
+        );
+        let [replacement] = &bridge.deck[2].edits.additions[..] else {
+            panic!("expected one restored physical body");
+        };
+        assert_eq!(replacement.entity, retired);
+        assert_eq!(replacement.transform.translation, Vec3::new(9.0, 7.0, 0.0));
+
+        let mut slots = BodySlots::default();
+        for (index, &entity) in first_batch.iter().enumerate() {
+            slots.add(entity, index as u32, 1);
+        }
+        let pending = slots.positions[&retired];
+        let mut deltas = EntityHashMap::default();
+        slots.remove(&[retired], &[(3, 1)], &mut deltas);
+        slots.add(retired, 3, 3);
+        assert_eq!(deltas[&first_batch[3]], Some(1));
+        assert_eq!(deltas[&retired], None);
+        assert_eq!(slots.positions[&first_batch[3]].created_tick, 1);
+        assert_eq!(pending.created_tick, 1);
+        assert_eq!(slots.positions[&retired].created_tick, 3);
     }
 }

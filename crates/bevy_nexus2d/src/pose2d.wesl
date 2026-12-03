@@ -18,7 +18,11 @@ fn vertex(input: Vertex) -> @builtin(position) vec4<f32> {
     let local = decompress_vertex(input, input.instance_index).position;
     let authored = mesh_functions::get_world_from_local(input.instance_index);
     let p = local.xy * vec2(length(authored[0].xyz), length(authored[1].xyz));
-    let pose = poses[mesh_functions::get_tag(input.instance_index)];
+    let slot = mesh_functions::get_tag(input.instance_index);
+    if (slot >= arrayLength(&poses)) {
+        return vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    }
+    let pose = poses[slot];
     let transformed = vec2(
         pose.rotation.x * p.x - pose.rotation.y * p.y,
         pose.rotation.y * p.x + pose.rotation.x * p.y,
