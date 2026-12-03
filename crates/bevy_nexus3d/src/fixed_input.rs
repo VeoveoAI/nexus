@@ -337,7 +337,7 @@ fn seal_tick(
     let tick = shared.sealed + 1;
     shared.packets.push_back(FixedPacket {
         tick,
-        duration: time.timestep(),
+        duration: time.delta(),
         captures,
         removals,
         joints,
@@ -351,15 +351,20 @@ fn seal_tick(
 mod tests {
     use std::sync::Arc;
 
-    use bevy::app::FixedMain;
+    use bevy::time::{TimePlugin, TimeUpdateStrategy};
 
     use super::*;
 
     fn app(capacity: usize) -> (App, Arc<Mutex<FixedQueue>>) {
         let mut app = App::new();
-        app.insert_resource(Time::<Fixed>::from_hz(100.0));
+        app.add_plugins(TimePlugin)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                10,
+            )))
+            .insert_resource(Time::<Fixed>::from_hz(100.0));
         let shared = Arc::new(Mutex::new(FixedQueue::default()));
         install(&mut app, shared.clone(), capacity);
+        app.update(); // Establish Bevy's real-time epoch before running fixed iterations.
         (app, shared)
     }
 
@@ -382,7 +387,7 @@ mod tests {
         );
 
         for _ in 0..3 {
-            app.world_mut().run_schedule(FixedMain);
+            app.update();
         }
 
         let shared = shared.lock().unwrap();
@@ -405,6 +410,29 @@ mod tests {
     }
 
     #[test]
+    fn catch_up_uses_elapsed_delta_when_fixed_update_changes_the_timestep() {
+        let (mut app, shared) = app(8);
+        app.world_mut()
+            .resource_mut::<Time<Fixed>>()
+            .set_timestep(Duration::from_millis(20));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            40,
+        )));
+        app.add_systems(
+            FixedUpdate,
+            (|mut clock: ResMut<Time<Fixed>>| clock.set_timestep(Duration::from_millis(10)))
+                .in_set(NexusFixedInput),
+        );
+
+        app.update();
+
+        let shared = shared.lock().unwrap();
+        assert_eq!(shared.sealed, 3);
+        let elapsed: Vec<_> = shared.packets.iter().map(|tick| tick.duration).collect();
+        assert_eq!(elapsed, [20, 10, 10].map(Duration::from_millis));
+    }
+
+    #[test]
     fn backlog_stops_authoring_without_dropping_sealed_ticks() {
         let (mut app, shared) = app(2);
         app.add_systems(
@@ -415,7 +443,7 @@ mod tests {
             .in_set(NexusFixedInput),
         );
         for _ in 0..4 {
-            app.world_mut().run_schedule(FixedMain);
+            app.update();
         }
 
         let shared = shared.lock().unwrap();

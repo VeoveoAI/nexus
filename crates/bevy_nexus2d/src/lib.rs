@@ -276,21 +276,8 @@ pub struct NexusPhysicsPlugin;
 
 impl Plugin for NexusPhysicsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<NexusPhysicsSettings>()
-            .init_resource::<NexusPhysicsStatus>()
-            .init_resource::<ChangedTopology>()
-            .add_message::<NexusParticleBatch>()
-            .add_observer(topology_inserted::<NexusRigidBody>)
-            .add_observer(topology_removed::<NexusRigidBody>)
-            .add_observer(topology_inserted::<NexusCollider>)
-            .add_observer(topology_removed::<NexusCollider>)
-            .add_observer(topology_inserted::<NexusFixedJoint>)
-            .add_observer(topology_removed::<NexusFixedJoint>)
-            .add_observer(topology_inserted::<NexusMpmBoundary>)
-            .add_observer(topology_removed::<NexusMpmBoundary>)
-            .add_observer(body_parented)
-            .configure_sets(FixedUpdate, NexusFixedInput.run_if(can_author))
-            .add_systems(FixedPostUpdate, seal);
+        app.init_resource::<NexusPhysicsSettings>();
+        install_input(app);
         app.sub_app_mut(RenderApp)
             .add_systems(RenderStartup, initialize)
             .add_systems(Render, advance.in_set(RenderSystems::PrepareResources));
@@ -305,6 +292,23 @@ impl Plugin for NexusPhysicsPlugin {
             .insert_resource(settings)
             .insert_resource(status);
     }
+}
+
+fn install_input(app: &mut App) {
+    app.init_resource::<NexusPhysicsStatus>()
+        .init_resource::<ChangedTopology>()
+        .add_message::<NexusParticleBatch>()
+        .add_observer(topology_inserted::<NexusRigidBody>)
+        .add_observer(topology_removed::<NexusRigidBody>)
+        .add_observer(topology_inserted::<NexusCollider>)
+        .add_observer(topology_removed::<NexusCollider>)
+        .add_observer(topology_inserted::<NexusFixedJoint>)
+        .add_observer(topology_removed::<NexusFixedJoint>)
+        .add_observer(topology_inserted::<NexusMpmBoundary>)
+        .add_observer(topology_removed::<NexusMpmBoundary>)
+        .add_observer(body_parented)
+        .configure_sets(FixedUpdate, NexusFixedInput.run_if(can_author))
+        .add_systems(FixedPostUpdate, seal);
 }
 
 pub fn nexus_wgpu_settings() -> WgpuSettings {
@@ -415,7 +419,7 @@ fn seal(
     let number = bridge.sealed;
     bridge.deck.push_back(Tick {
         number,
-        duration: time.timestep(),
+        duration: time.delta(),
         scene,
         batches,
     });
@@ -870,3 +874,47 @@ fn raw<T: DeviceValue>(buffer: &GpuBuffer<T>) -> Result<&wgpu::Buffer, String> {
 }
 
 const _: () = assert!(size_of::<Pose>() == 16 && std::mem::offset_of!(Pose, translation) == 8);
+
+#[cfg(test)]
+mod tests {
+    use bevy::time::{TimePlugin, TimeUpdateStrategy};
+
+    use super::*;
+
+    fn app(frame_ms: u64, fixed_ms: u64) -> App {
+        let mut app = App::new();
+        app.add_plugins(TimePlugin)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                frame_ms,
+            )))
+            .insert_resource(Time::<Fixed>::from_duration(Duration::from_millis(
+                fixed_ms,
+            )))
+            .insert_resource(PendingTicks(8));
+        install_input(&mut app);
+        app.update(); // Establish Bevy's real-time epoch.
+        app
+    }
+
+    #[test]
+    fn catch_up_uses_elapsed_delta_when_fixed_update_changes_the_timestep() {
+        let mut app = app(40, 20);
+        app.add_systems(
+            FixedUpdate,
+            (|mut clock: ResMut<Time<Fixed>>| clock.set_timestep(Duration::from_millis(10)))
+                .in_set(NexusFixedInput),
+        );
+
+        app.update();
+
+        let bridge = app
+            .world()
+            .resource::<NexusPhysicsStatus>()
+            .0
+            .lock()
+            .unwrap();
+        assert_eq!(bridge.sealed, 3);
+        let elapsed: Vec<_> = bridge.deck.iter().map(|tick| tick.duration).collect();
+        assert_eq!(elapsed, [20, 10, 10].map(Duration::from_millis));
+    }
+}
