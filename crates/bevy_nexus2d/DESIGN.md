@@ -1,18 +1,28 @@
 # Planar Nexus for Bevy 0.20.1
 
 The planar package operates Nexus 2D on the device and queue supplied by
-Bevy. It records each app fixed iteration after deferred commands, with
-one sealed rigid-body and joint topology and batched particle emissions.
-The packet uses the elapsed fixed-clock delta for that iteration. A change
+Bevy. It records each app fixed iteration after deferred commands. The
+packet uses the elapsed fixed-clock delta for that iteration. A change
 to the configured timestep applies from the next iteration, even during
-catch-up. Body poses use planar positions and angles. After the first tick,
-the adapter checks changed entities against the sealed authored body and
-joint descriptors. Changes to actual membership or physical descriptors
-stop the runtime with an explicit error. Incomplete helper entities and
-transient authoring that leaves the same effective topology are allowed.
-Removing a required component, including Transform, from a sealed body
-changes its membership. Particle append is capacity checked before mutation. A particle population remains live
-when its emitter entity disappears.
+catch-up. Body poses use planar positions and angles.
+
+Free rigid-body scenes reserve one slot per body and use one rectangle
+or ball collider on each body root. The `NexusCollider::rectangle` and
+`NexusCollider::ball` constructors select a `NexusColliderShape`.
+Collider dimensions are in world units and independent of visual scale.
+Adding or removing a complete body at a fixed boundary updates the reserved
+GPU state in place. The adapter checks the whole packet before mutation.
+Replacing live physical properties is rejected. A removed collider or
+Transform ends that physical incarnation. Reattaching it in a later
+tick adds a new body. An exact observation reports the body incarnation
+sampled at its tagged tick even if the entity is edited during mapping.
+
+A scene with startup joints or MPM boundaries seals its rigid topology
+on the first tick. A changed body or joint is checked against the sealed
+descriptors. Incomplete unrelated helpers and transient edits that leave
+the same effective topology are allowed. Particle append is capacity
+checked before mutation. A particle population remains live when its
+emitter entity disappears.
 Reservations are captured once at plugin startup.
 
 Use ordinary Mesh2d entities. The Nexus presentation material reads the
@@ -24,7 +34,11 @@ draws the same particle population inside its extracted camera viewport,
 including the viewport depth range. Particle populations are shared across
 the planar views. Physics and drawing do not
 map whole pose or particle buffers.
-Nexus owns the material binding and tag for each NexusVisual entity.
+Nexus owns the material binding and tag for each NexusVisual entity. Free
+scenes share one reserved pose buffer. The render world sends only changed
+body slots to the main world for tag reassignment. A remapped survivor
+keeps the same entity and material. A retired slot's visual binding is
+removed before it can use another body's pose.
 
 An observation is an asynchronous copy tagged with the exact submitted
 tick. It can contain up to four selected body poses. Optional surge-front

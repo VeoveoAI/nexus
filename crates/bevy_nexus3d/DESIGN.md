@@ -333,19 +333,40 @@ data to the same observation. It leaves the full pose buffer GPU-resident.
 
 The composable runtime owns one NexusState per Bevy world. Its rigid-body
 sub-state supports reserved incremental ball, box and capsule operations in
-free scenes. If the first fixed packet authors joints or one-way MPM
-boundaries, the runtime finalizes the complete rigid-body scene using the
-existing Nexus Rapier conversion, preserving body slots through the handle map.
-The latter topology is sealed on the first tick and rejects later physical
-topology changes before submission. Both paths use the same solver,
-presentation, and observation interfaces. Joint endpoint entity fields
-participate in Bevy entity remapping. The public Rapier descriptor preserves
-its supported frames, axis masks, limits, and motors. Before creating a
-sealed physics scene the adapter rejects disabled joints, contact
-suppression, and custom joint softness because Nexus's GPU conversion does
-not implement those descriptor options. Rapier's default contact and
-softness settings are accepted. Apps can attach their own ECS data to the
-joint entity.
+free, single-collider scenes. A scene with initial joints, one-way MPM
+boundaries, or compound colliders uses the Nexus Rapier finalization path.
+Body slots come from the finalized body handle map. That topology is sealed
+on the first tick and rejects later physical edits before submission.
+
+A compound body root can carry an inline `NexusCollider` and can own
+additional direct `ChildOf` entities with `NexusCollider` and a local
+`Transform`. With no inline collider the body root needs at least one
+eligible collider child to participate. The root must remain unparented.
+Each child local rigid transform composes with its collider's local pose.
+The child Transform must have unit scale. Shape dimensions are authored
+explicitly. A child Transform supplies its initial local pose, just as a
+body Transform supplies its initial world pose. Mutable Transform writes
+do not resynchronize physics. Removing, reparenting, or replacing a
+collider child is checked against the sealed descriptor. One-way MPM
+boundaries use the inline single-collider form.
+
+A sealed scene preflights body and collider counts separately. The optional
+startup collider limit defaults to the body reservation for single-collider
+applications. The Nexus converter sizes its collider buffers from the
+finalized authored colliders. Each compound has one body slot and can use a
+single ordinary Bevy mesh authored in the same local coordinate frame.
+Neither a root nor its collider children acquire a CPU transform from the
+GPU. The compound example merges the three U pieces into one shared mesh
+and checks 10,005 bodies and 30,005 colliders against the authored scene.
+
+All scene paths use the same solver, presentation, and observation
+interfaces. Joint endpoint entity fields participate in Bevy entity
+remapping. The public Rapier descriptor preserves its supported frames,
+axis masks, limits, and motors. Before creating a sealed physics scene the
+adapter rejects disabled joints, contact suppression, and custom joint
+softness because Nexus's GPU conversion does not implement those descriptor
+options. Rapier's default contact and softness settings are accepted.
+Apps can attach their own ECS data to the joint entity.
 
 Nexus's synchronous finalization and step submission methods integrate with
 the Bevy render schedule. They submit work to the existing device queue.
