@@ -424,7 +424,9 @@ age of the last observation.
 
 The snapshot identifies the selected wgpu adapter and whether Nexus has
 submitted work using Bevy's verified shared GPU handles. Counts include
-bodies, impulse and articulated joints, and particles. The fixed clock rate,
+active bodies, active colliders, impulse and articulated joints, and particles.
+Both dimensional adapters obtain collider counts from Nexus without mapping
+GPU data. The fixed clock rate,
 submitted tick, configured reservations and solver substeps, latest observation health and
 transfer bytes have separate fields. CPU time is the measured host interval
 of the latest submitted tick, including topology edits, encode and submission.
