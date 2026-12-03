@@ -1081,6 +1081,7 @@ dependencies = [
  "bevy_render",
  "bevy_shader",
  "bevy_shape",
+ "bevy_sprite_render",
  "bevy_transform",
  "bevy_utils",
  "bytemuck",
@@ -1188,6 +1189,7 @@ dependencies = [
  "bevy_render",
  "bevy_shader",
  "bevy_shape",
+ "bevy_sprite",
  "bevy_sprite_render",
  "bevy_state",
  "bevy_tasks",
@@ -1342,10 +1344,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 
 [[package]]
+name = "bevy_nexus2d"
+version = "0.7.0"
+dependencies = [
+ "bevy",
+ "bevy_nexus_shared",
+ "bytemuck",
+ "getrandom 0.2.17",
+ "image",
+ "khal",
+ "nexus2d",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
+ "wgpu",
+]
+
+[[package]]
 name = "bevy_nexus3d"
 version = "0.7.0"
 dependencies = [
  "bevy",
+ "bevy_nexus_shared",
  "bytemuck",
  "getrandom 0.2.17",
  "image",
@@ -1359,6 +1380,10 @@ dependencies = [
  "web-time",
  "wgpu",
 ]
+
+[[package]]
+name = "bevy_nexus_shared"
+version = "0.7.0"
 
 [[package]]
 name = "bevy_pbr"

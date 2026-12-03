@@ -7,6 +7,7 @@ Body poses use planar positions and angles. Topology changes after the
 first tick stop the runtime with an explicit error. Particle append is
 capacity checked before mutation. A particle population remains live
 when its emitter entity disappears.
+Reservations are captured once at plugin startup.
 
 Use ordinary Mesh2d entities. The Nexus presentation material reads the
 solver's pose buffer using stable MeshTag slots. It leaves standard
@@ -14,6 +15,7 @@ ColorMaterial available for ordinary independent 2D visuals. The material
 uses Bevy's WESL shader modules. Particle presentation reuses Nexus's
 GPU conversion and Bevy's Core2d schedule. Physics and drawing do not
 map whole pose or particle buffers.
+Nexus owns the material binding and tag for each NexusVisual entity.
 
 An observation is an asynchronous copy tagged with the exact submitted
 tick. It can contain up to four selected body poses. Optional surge-front
