@@ -517,6 +517,47 @@ The example preserves the viewer's Coulomb first tick and Simplified
 friction from the second tick. The standard gallery diagnostics and
 controls apply to both native and WASM builds.
 
+### Standalone pendulum and prismatic chains
+
+[Multibody Pendulum](../examples3d/rbd_multibody_pendulum3.rs) starts
+with one fixed root at the origin and 20 dynamic links centered at
+`(2n, 0, 0)` for `n = 1..20`. The links keep their original disabled
+collision groups. Each joint is a reduced-coordinate Z-axis hinge with
+child anchor `(-1.6, 0, 0)`. The root's parent anchor is its origin and
+the other parent anchors are `(1.6, 0, 0)`. The scene includes no floor,
+motors, or hinge limits. Exact observations select `pendulum-root`,
+`pendulum-link-1`, `pendulum-link-2`, and `pendulum-tip`. The root and
+two nearby links permit anchor-separation and relative hinge-angle checks.
+The tip records the swing of the full chain.
+
+[Prismatic Joints](../examples3d/rbd_joint_prismatic3.rs) retains the
+upstream grid of 12,000 chains and 120,000 impulse joints. In upstream
+loop order, the indices `(m, l, j)` range over `20 × 20 × 30`, with each
+anchor at `(4j, 20l, 12m)`. The ten links of each chain are one meter
+apart along positive Z. Consecutive links use the normalized axes
+`(1, 1, 0)` and `(-1, 1, 0)` alternately. The parent anchor is its origin,
+the child anchor is `(0, 0, -1)`, and the signed travel limits are
+`[-2, 0]` meters. Exact observations select `prismatic-anchor` and
+`prismatic-link-1`, `prismatic-link-2`, and `prismatic-link-3` in the first
+chain. Evaluate travel in the current parent's frame and measure the
+perpendicular separation of the two world-space anchors independently.
+
+The optional `inspect=tail` gallery selection keeps the four-body limit.
+For Pendulum it observes `pendulum-link-17` through `pendulum-link-19`
+and `pendulum-tip`. For Prismatic it observes `prismatic-tail-anchor` and
+`prismatic-tail-link-1` through `prismatic-tail-link-3` in the last chain
+at `(116, 380, 228)`. Selection is made once during authoring and does
+not change the scene or the solver.
+
+Both examples use the public `NexusJoint` and ordinary Bevy meshes and
+materials. Articulation and impulse descriptors are authored before
+the first step, and live positions stay on the GPU. The examples reserve
+21 and 132,000 bodies respectively and use the upstream initial 4,096
+collision-pair reservation with Bevy's fixed capacity policy. The first
+step uses Coulomb friction and the second and later steps use Simplified,
+matching the upstream viewer. Playback, camera controls, exact sampled
+observations, and presentation diagnostics follow the common gallery path.
+
 Before expanding the gallery, run each example from the public crate API on
 Bevy `=0.20.1`. Compare authored settings and named measurements against an
 upstream reference run, recording numerical tolerances and native and Chrome

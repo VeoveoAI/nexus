@@ -121,6 +121,22 @@ cargo run --locked --release -p bevy_nexus3d --features gallery --example joints
 cargo run --locked --release -p bevy_nexus3d --features gallery --example sand-emitter
 ```
 
+[Multibody Pendulum](examples/multibody_pendulum.rs) swings the upstream
+20-link chain about Z-axis hinges. Its exact observations include the root,
+first two links, and tip. [Prismatic Joints](examples/prismatic_joints.rs)
+keeps all 12,000 chains and 120,000 limited impulse sliders. It observes
+the anchor and first three links of the first chain. Add `--inspect tail`
+to observe the four distal pendulum links or the same four bodies in the
+last prismatic chain. The equivalent browser option is `?inspect=tail`.
+
+```sh
+cargo run --locked --release -p bevy_nexus3d --features gallery --example multibody-pendulum -- --probe-ticks 1,2,60,120,240,600
+cargo run --locked --release -p bevy_nexus3d --features gallery --example prismatic-joints -- --probe-ticks 1,2,60,120,240,600
+```
+
+The [joint frames and named positions](DESIGN.md#standalone-pendulum-and-prismatic-chains)
+describe how to check hinge motion, joint-anchor error, and signed slider travel.
+
 [Compound colliders](examples/compound_colliders.rs) gives each U-shaped
 body three collider children. Attach ordinary direct `ChildOf` entities
 with a `NexusCollider` and a unit-scale local `Transform`. A root may also

@@ -12,8 +12,9 @@ for gallery_package in bevy_nexus3d bevy_nexus2d; do
 done
 
 mkdir -p "$gallery_destination"
-for gallery_example in dynamic-insertion dynamic-insertion-2d joints dam-break sand-emitter \
-    box-pile joint-lattice compound-colliders compound-colliders-2d pyramid; do
+for gallery_example in dynamic-insertion dynamic-insertion-2d joints \
+    multibody-pendulum prismatic-joints dam-break sand-emitter box-pile \
+    joint-lattice compound-colliders compound-colliders-2d pyramid; do
     gallery_page="$gallery_destination/$gallery_example"
     wasm-bindgen --target web --no-typescript --out-name nexus_gallery \
         --out-dir "$gallery_page" \

@@ -28,6 +28,16 @@ path = "examples/joints.rs"
 required-features = ["gallery"]
 
 [[example]]
+name = "multibody-pendulum"
+path = "examples/multibody_pendulum.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "prismatic-joints"
+path = "examples/prismatic_joints.rs"
+required-features = ["gallery"]
+
+[[example]]
 name = "sand-emitter"
 path = "examples/sand_emitter.rs"
 required-features = ["gallery"]
