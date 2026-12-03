@@ -26,7 +26,10 @@ Add `NexusPhysicsPlugin` after Bevy's render plugins and use
 or remove bodies in the `NexusFixedInput` set of `FixedUpdate`. Bevy's
 `Time<Fixed>` controls the simulation frequency. Use
 `NexusPhysicsStatus::observe` for asynchronous observations of up to four
-entities, tagged with the actual physics tick.
+entities, tagged with the actual physics tick. To associate an observation
+with a particular fixed update, use `observe_at(tick, entities)` before the
+renderer claims that tick. The same API is available in the
+[planar crate](../bevy_nexus2d/README.md).
 
 For example, this startup system adds a falling ball to an existing Bevy 3D
 scene. Physics dimensions are in world units. The initial body pose comes

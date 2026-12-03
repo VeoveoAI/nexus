@@ -35,7 +35,7 @@ use crate::{
 };
 
 #[cfg(feature = "mpm")]
-use crate::particles::{NexusMpmSettings, NexusParticleBatch};
+use crate::particles::{NexusMpmBoundary, NexusMpmSettings, NexusParticleBatch};
 #[cfg(feature = "mpm")]
 use nexus3d::{
     mpm::solver::{BoundaryCondition, MAX_COLLISION_BODIES, SimulationParams},
@@ -160,14 +160,7 @@ impl NexusPhysicsStatus {
     /// Request up to four distinct current entities. The selection also applies
     /// to the periodic per-scene audit. Poses carry their actual submitted tick.
     pub fn observe(&self, entities: &[Entity]) -> Result<(), &'static str> {
-        if entities.len() > 4
-            || entities
-                .iter()
-                .enumerate()
-                .any(|(index, entity)| entities[..index].contains(entity))
-        {
-            return Err("select at most four distinct body entities");
-        }
+        validate_selection(entities)?;
         let mut selection = self
             .selection
             .lock()
@@ -175,6 +168,17 @@ impl NexusPhysicsStatus {
         selection.entities = entities.to_vec();
         selection.requested = true;
         Ok(())
+    }
+
+    /// Reserve a sample for a future physics tick. Call before that tick has
+    /// been claimed by the render world. One exact observation may be queued.
+    pub fn observe_at(&self, tick: u64, entities: &[Entity]) -> Result<(), &'static str> {
+        validate_selection(entities)?;
+        let mut input = self.input.lock().expect("Nexus fixed input lock");
+        if input.error.is_some() {
+            return Err("Nexus cannot observe a failed world");
+        }
+        input.exact.request(tick, entities.to_vec())
     }
 
     fn fail(&self, message: impl Into<String>) {
@@ -193,6 +197,19 @@ impl NexusPhysicsStatus {
             .expect("Nexus fixed input lock")
             .error
             .is_some()
+    }
+}
+
+fn validate_selection(entities: &[Entity]) -> Result<(), &'static str> {
+    if entities.len() > 4
+        || entities
+            .iter()
+            .enumerate()
+            .any(|(index, entity)| entities[..index].contains(entity))
+    {
+        Err("select at most four distinct body entities")
+    } else {
+        Ok(())
     }
 }
 
@@ -390,6 +407,13 @@ fn advance(
         status.fail(error);
         return;
     }
+    let previous_tick = runtime.next_tick - 1;
+    if previous_tick != 0
+        && let Err(error) = runtime.request_sample(device, &queue, &status, previous_tick)
+    {
+        status.fail(error);
+        return;
+    }
     let budget = status
         .input
         .lock()
@@ -401,6 +425,9 @@ fn advance(
             let mut input = status.input.lock().expect("Nexus fixed input lock");
             if input.error.is_some() {
                 return;
+            }
+            if !input.exact.claim_step(runtime.next_tick) {
+                break;
             }
             input
                 .packets
@@ -929,7 +956,15 @@ impl Runtime {
         if audit.busy() {
             return Ok(());
         }
-        let selected = {
+        let exact = status
+            .input
+            .lock()
+            .expect("Nexus fixed input lock")
+            .exact
+            .take_due(tick, false);
+        let selected = if let Some(selection) = exact {
+            selection
+        } else {
             let mut selection = status
                 .selection
                 .lock()

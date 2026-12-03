@@ -1,0 +1,340 @@
+use std::time::Duration;
+
+use bevy::{
+    camera::ScalingMode,
+    ecs::system::SystemParam,
+    prelude::*,
+    render::{
+        RenderPlugin,
+        error_handler::{RenderErrorHandler, RenderErrorPolicy},
+        settings::RenderCreation,
+        view::screenshot::{Screenshot, ScreenshotCaptured},
+    },
+    time::TimeUpdateStrategy,
+};
+use bevy_nexus2d::{
+    NexusFixedInput, NexusPhysicsPlugin, NexusPhysicsSettings, NexusPhysicsStatus,
+    nexus_wgpu_settings,
+};
+use serde_json::{Value, json};
+use web_time::Instant;
+
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::prelude::*;
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static STATUS: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn status_json() -> String {
+    STATUS.with_borrow(Clone::clone)
+}
+
+#[derive(Default, Resource)]
+pub struct Inspect(pub Vec<(&'static str, Entity)>);
+
+#[derive(Resource)]
+struct Run {
+    name: &'static str,
+    targets: Vec<u64>,
+    receipts: Vec<Value>,
+    authored: u64,
+    awaiting: Option<(u64, Instant)>,
+    capture: Option<Result<Value, String>>,
+    capture_started: Option<Instant>,
+    error: Option<String>,
+    started: Instant,
+    done: bool,
+}
+
+fn option(name: &str) -> Option<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return std::env::args()
+        .skip_while(|arg| arg.strip_prefix("--") != Some(name))
+        .nth(1);
+    #[cfg(target_arch = "wasm32")]
+    web_sys::UrlSearchParams::new_with_str(&web_sys::window()?.location().search().ok()?)
+        .ok()?
+        .get(name)
+}
+
+pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
+    if let Some(mode) = option("deterministic") {
+        settings.deterministic = mode.parse().expect("deterministic expects true or false");
+    }
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: format!("Nexus · {name}"),
+                    resolution: (1200, 780).into(),
+                    #[cfg(target_arch = "wasm32")]
+                    canvas: Some("#nexus-canvas".into()),
+                    #[cfg(target_arch = "wasm32")]
+                    fit_canvas_to_parent: true,
+                    ..default()
+                }),
+                ..default()
+            })
+            .set(RenderPlugin {
+                render_creation: RenderCreation::Automatic(Box::new(nexus_wgpu_settings())),
+                ..default()
+            }),
+    )
+    .insert_resource(ClearColor(Color::srgb(0.05, 0.082, 0.12)))
+    .insert_resource(Time::<Fixed>::from_hz(60.0))
+    .insert_resource(settings)
+    .insert_resource(RenderErrorHandler(|error, world, _| {
+        world
+            .resource::<NexusPhysicsStatus>()
+            .report_render_error(error);
+        RenderErrorPolicy::StopRendering
+    }))
+    .init_resource::<Inspect>()
+    .add_plugins(NexusPhysicsPlugin)
+    .add_systems(FixedUpdate, checkpoint.after(NexusFixedInput))
+    .add_systems(Update, (pause, report));
+
+    let positive = |s: &str| {
+        s.parse::<u64>()
+            .ok()
+            .filter(|&n| n != 0)
+            .expect("expected a positive integer")
+    };
+    let targets = option("probe-ticks").map_or_else(Vec::new, |ticks| {
+        let ticks: Vec<_> = ticks.split(',').map(positive).collect();
+        assert!(
+            ticks.is_sorted_by(|a, b| a < b),
+            "checkpoint ticks must increase"
+        );
+        ticks
+    });
+    if let Some(count) = option("fixed-per-frame") {
+        let count = positive(&count);
+        assert!(count <= 16, "use at most 16 fixed steps per frame");
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            count as f64 * Time::<Fixed>::from_hz(60.0).timestep().as_secs_f64(),
+        )));
+    }
+    app.insert_resource(Run {
+        name,
+        targets,
+        receipts: Vec::new(),
+        authored: 0,
+        awaiting: None,
+        capture: None,
+        capture_started: None,
+        error: None,
+        started: Instant::now(),
+        done: false,
+    });
+    app
+}
+
+pub fn camera(commands: &mut Commands, center: Vec2, height: f32) {
+    commands.spawn((
+        Camera2d,
+        Projection::from(OrthographicProjection {
+            scaling_mode: ScalingMode::FixedVertical {
+                viewport_height: height,
+            },
+            ..OrthographicProjection::default_2d()
+        }),
+        Transform::from_xyz(center.x, center.y, 0.0),
+        Msaa::Off,
+    ));
+}
+
+fn pause(keys: Res<ButtonInput<KeyCode>>, run: Res<Run>, mut clock: ResMut<Time<Virtual>>) {
+    if run.targets.is_empty() && keys.just_pressed(KeyCode::Space) {
+        if clock.is_paused() {
+            clock.unpause()
+        } else {
+            clock.pause()
+        }
+    }
+}
+
+fn checkpoint(
+    mut run: ResMut<Run>,
+    mut time: ResMut<Time<Virtual>>,
+    mut fixed: ResMut<Time<Fixed>>,
+    inspect: Res<Inspect>,
+    status: Res<NexusPhysicsStatus>,
+) {
+    run.authored += 1;
+    if run.targets.get(run.receipts.len()) != Some(&run.authored) {
+        return;
+    }
+    let overstep = fixed.overstep();
+    fixed.discard_overstep(overstep);
+    time.pause();
+    let selected: Vec<_> = inspect.0.iter().map(|(_, entity)| *entity).collect();
+    match status.observe_at(run.authored, &selected) {
+        Ok(()) => run.awaiting = Some((run.authored, Instant::now())),
+        Err(error) => run.error = Some(error.into()),
+    }
+}
+
+#[derive(SystemParam)]
+struct Ui<'w, 's> {
+    windows: Query<'w, 's, &'static mut Window>,
+    exit: MessageWriter<'w, AppExit>,
+    error_logged: Local<'s, bool>,
+}
+
+fn report(
+    mut commands: Commands,
+    mut run: ResMut<Run>,
+    mut time: ResMut<Time<Virtual>>,
+    status: Res<NexusPhysicsStatus>,
+    inspect: Res<Inspect>,
+    frame: Res<Time<Real>>,
+    mut ui: Ui,
+) {
+    let progress = status.progress();
+    if let Ok(mut window) = ui.windows.single_mut() {
+        let title = format!(
+            "Nexus · {} · tick {} · {} bodies",
+            run.name, progress.submitted_tick, progress.active_bodies
+        );
+        if window.title != title {
+            window.title = title
+        }
+    }
+    if run.done {
+        return;
+    }
+    let mut error = progress.error.or_else(|| run.error.clone());
+    let observation = progress.latest_observation.as_ref().map(|sample| json!({
+        "tick": sample.tick, "readback_bytes": sample.readback_bytes, "peak_pairs": sample.peak_pairs,
+        "first_invalid_tick": sample.first_invalid_tick,
+        "poses": sample.poses.iter().map(|body| json!({
+            "name": inspect.0.iter().find(|(_, entity)| *entity == body.entity).map(|(name, _)| name),
+            "entity": body.entity.to_bits().to_string(),
+            "translation": body.translation.to_array(), "angle": body.angle,
+        })).collect::<Vec<_>>(),
+        "missing": sample.missing.iter().map(|e| e.to_bits().to_string()).collect::<Vec<_>>(),
+        "surge": sample.surge.as_ref().map(|surge| json!({
+            "particles": surge.particles, "minimum_x": surge.minimum_x, "maximum_x": surge.maximum_x,
+            "p99_bin": surge.p99_bin, "bin_width": surge.bin_width,
+        })),
+    }));
+    if let Some((tick, started)) = run.awaiting {
+        if progress.submitted_tick > tick {
+            error.get_or_insert_with(|| format!("advanced past exact checkpoint {tick}"));
+        } else if progress
+            .latest_observation
+            .as_ref()
+            .is_some_and(|sample| sample.tick == tick && sample.first_invalid_tick.is_none())
+        {
+            run.receipts.push(json!({
+                "tick": tick, "active_bodies": progress.active_bodies, "impulse_joints": progress.impulse_joints,
+                "particles": progress.particles, "observation": observation,
+            }));
+            run.awaiting = None;
+            if run.receipts.len() < run.targets.len() {
+                time.unpause()
+            }
+        } else if started.elapsed() > Duration::from_secs(60) {
+            error.get_or_insert_with(|| format!("exact checkpoint {tick} timed out"));
+        }
+    }
+    let probing = !run.targets.is_empty();
+    let terminal = probing && run.receipts.len() == run.targets.len();
+    if terminal && run.capture_started.is_none() && error.is_none() {
+        run.capture_started = Some(Instant::now());
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(captured);
+    }
+    if let Some(Err(capture_error)) = &run.capture {
+        error.get_or_insert_with(|| capture_error.clone());
+    }
+    if run
+        .capture_started
+        .is_some_and(|start| start.elapsed() > Duration::from_secs(30))
+        && run.capture.is_none()
+    {
+        error.get_or_insert_with(|| "Bevy final framebuffer capture timed out".into());
+    }
+    if probing && run.started.elapsed() > Duration::from_secs(600) {
+        error.get_or_insert_with(|| "Nexus planar run timed out".into());
+    }
+    if let Some(error) = &error
+        && !*ui.error_logged
+    {
+        error!("{error}");
+        *ui.error_logged = true;
+    }
+    let complete = terminal && matches!(run.capture, Some(Ok(_)));
+    let failed = error.is_some();
+    if !cfg!(target_arch = "wasm32") && !(probing && (complete || failed)) {
+        return;
+    }
+    let report = json!({
+        "example": run.name, "target_tick": run.targets.last(), "authored_tick": run.authored,
+        "submitted_tick": progress.submitted_tick, "active_bodies": progress.active_bodies,
+        "impulse_joints": progress.impulse_joints, "particles": progress.particles,
+        "shared_device": progress.shared_device, "deterministic": progress.deterministic,
+        "mapped_readback_bytes": progress.mapped_readback_bytes, "encode_submit_cpu_ms": progress.encode_submit_cpu_ms,
+        "frame_delta_ms": frame.delta_secs_f64() * 1000.0,
+        "observation": observation, "checkpoints": run.receipts, "complete": complete, "error": error,
+        "capture": run.capture.as_ref().and_then(|result| result.as_ref().ok()),
+    });
+    #[cfg(target_arch = "wasm32")]
+    STATUS.with_borrow_mut(|output| *output = report.to_string());
+    if probing && (complete || failed) {
+        run.done = true;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            println!("NEXUS_GALLERY_REPORT {report}");
+            ui.exit.write(if failed {
+                AppExit::error()
+            } else {
+                AppExit::Success
+            });
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = &mut ui.exit;
+}
+
+fn captured(event: On<ScreenshotCaptured>, mut run: ResMut<Run>) {
+    run.capture = Some((|| {
+        let image = &event.image;
+        let bytes = image.data.as_ref().ok_or("empty Bevy capture")?;
+        let (pixels, remainder) = bytes.as_chunks::<4>();
+        if pixels.len() < 2
+            || !remainder.is_empty()
+            || pixels[1..].iter().all(|pixel| pixel == &pixels[0])
+        {
+            return Err("invalid or single-color Bevy framebuffer capture".into());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let png_bytes = option("screenshot")
+            .map(|path| -> Result<u64, String> {
+                image
+                    .clone()
+                    .try_into_dynamic()
+                    .map_err(|error| error.to_string())?
+                    .to_rgb8()
+                    .save_with_format(&path, image::ImageFormat::Png)
+                    .map_err(|error| error.to_string())?;
+                std::fs::metadata(path)
+                    .map(|info| info.len())
+                    .map_err(|error| error.to_string())
+            })
+            .transpose()?;
+        #[cfg(target_arch = "wasm32")]
+        let png_bytes: Option<u64> = None;
+        Ok(json!({
+            "width": image.width(), "height": image.height(), "rgba_bytes": bytes.len(),
+            "tick": run.targets.last(), "png_bytes": png_bytes,
+        }))
+    })());
+}

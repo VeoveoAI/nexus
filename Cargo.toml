@@ -5,6 +5,8 @@ members = [
     "crates/nexus2d",
     "crates/nexus3d",
     "crates/bevy_nexus3d",
+    "crates/bevy_nexus2d",
+    "crates/bevy_nexus_shared",
     "crates/nexus_viewer2d",
     "crates/nexus_viewer3d",
     "crates/examples2d",
@@ -103,6 +105,7 @@ nexus_mpm_shaders3d = { version = "0.7.0", path = "crates/nexus_mpm_shaders3d" }
 # off (mpm wants just the dim feature), so it mirrors the rapier/parry pattern.
 nexus2d = { version = "0.7.0", path = "crates/nexus2d" }
 nexus3d = { version = "0.7.0", path = "crates/nexus3d" }
+bevy_nexus_shared = { path = "crates/bevy_nexus_shared" }
 nexus_rbd2d = { version = "0.7.0", path = "crates/nexus_rbd2d", default-features = false }
 nexus_rbd3d = { version = "0.7.0", path = "crates/nexus_rbd3d", default-features = false }
 nexus_mpm2d = { version = "0.7.0", path = "crates/nexus_mpm2d" }

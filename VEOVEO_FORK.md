@@ -4,17 +4,19 @@ Upstream: https://github.com/dimforge/nexus
 
 Base revision: `c94e14bd1a8a20408a1fb159364b57a5347c0198` (Nexus 0.7.0).
 
-This fork adds an optional `bevy_nexus3d` workspace crate for **Bevy =0.20.1**.
-Its owner is [the adapter design](crates/bevy_nexus3d/DESIGN.md). It shares Bevy's
-WebGPU device and queue with Nexus, keeps live poses on the GPU for drawing,
-and exposes explicit fixed-tick controls and bounded observations.
+The optional `bevy_nexus3d` and `bevy_nexus2d` workspace crates target
+**Bevy =0.20.1**. Both share Bevy's WebGPU device and queue and use the app's
+fixed clock. Bodies and joint endpoints have Bevy entity identities. Applications
+can project selected GPU state back to the CPU at a recorded physics tick.
+[3D adapter](crates/bevy_nexus3d/DESIGN.md) and [planar adapter](crates/bevy_nexus2d/DESIGN.md)
 
-Bevy dependencies stay in the adapter. Existing Nexus physics modules and the
-Kiss3d viewer retain their independent responsibilities. Older Bevy versions
-have no compatibility support. The sole core API addition exposes the existing
-GPU coloring convergence flag for interval qualification without changing solver
-behavior. The packed multibody dynamics shaders use explicit stepped iteration
-and the existing GPU indexing helper for a bounded ancestry mask. This avoids
-compiler-generated exits that fail browser WGSL barrier uniformity checks while
-preserving each lane's work and the solver's synchronization. Historical
-Wgsparkl source is used as a research reference.
+Bevy dependencies live in those two crates. The fork exposes Nexus's GPU
+coloring convergence flag for interval checks and accepts explicit local
+collider poses during incremental insertion. The simulation pipeline can
+submit from a synchronous Bevy render system. Existing async callers and the
+Bevy runtime use the same submission implementation. Appending continuum
+particles preserves the live buffers for coupled rigid boundaries.
+
+The packed multibody shaders use stepped iteration and bounded ancestry reads
+to satisfy browser WGSL barrier validation. The original Kiss3d examples remain
+the reference for scene topology, physical settings and behavior at matched ticks.

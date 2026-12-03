@@ -345,6 +345,11 @@ tick's observation before resuming. The final checkpoint waits for a Bevy
 window screenshot. The framebuffer transfer qualifies presentation and is
 reported separately from physics pose and health bytes.
 
+Exact observations reserve one future tick and entity selection at a time.
+Render-world consumption can reach the reserved tick while a previous mapping
+is pending. It queues the exact copy before consuming any later tick. Once the
+copy is submitted, stepping can resume while that staging buffer maps.
+
 Before expanding the gallery, run each example from the public crate API on
 Bevy `=0.20.1`. Compare authored settings and named measurements against an
 upstream reference run, recording numerical tolerances and native and Chrome

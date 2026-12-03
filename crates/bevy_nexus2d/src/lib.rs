@@ -1,0 +1,807 @@
+//! Fixed-tick planar Nexus physics using Bevy 0.20.1's WebGPU device.
+
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use bevy::{
+    ecs::{entity::EntityHashMap, system::SystemParam},
+    prelude::*,
+    render::{
+        Render, RenderApp, RenderStartup, RenderSystems,
+        error_handler::RenderError,
+        renderer::{RenderAdapter, RenderDevice, RenderInstance, RenderQueue},
+        settings::{WgpuSettings, WgpuSettingsPriority},
+    },
+};
+use khal::backend::{DeviceValue, GpuBackend, GpuBuffer, webgpu::WebGpu};
+use nexus2d::{
+    mpm::solver::{BoundaryCondition, MAX_COLLISION_BODIES, SimulationParams},
+    prelude::{NexusCapacities, NexusPipeline, NexusPipelineMask, NexusState, RbdCoupling},
+    rapier::prelude::{ColliderBuilder, FixedJointBuilder, RigidBodyBuilder},
+    rbd::{math::Pose, pipeline::RbdResizePolicy},
+};
+
+mod observation;
+mod presentation;
+
+pub use nexus2d::{
+    mpm::solver::{Particle, ParticleModel},
+    rapier::prelude::{CoefficientCombineRule, Group, InteractionGroups, InteractionTestMode},
+};
+pub use observation::SurgeFront;
+pub use presentation::NexusVisual;
+
+#[derive(Component, Clone, Copy, Debug)]
+#[component(immutable)]
+#[require(Transform)]
+pub enum NexusRigidBody {
+    Fixed,
+    Dynamic,
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+#[component(immutable)]
+pub struct NexusCollider {
+    pub half_extents: Vec2,
+    pub density: f32,
+    pub friction: f32,
+    pub friction_combine_rule: CoefficientCombineRule,
+    pub collision_groups: InteractionGroups,
+}
+
+impl NexusCollider {
+    pub fn rectangle(half_extents: Vec2) -> Self {
+        Self {
+            half_extents,
+            density: 1.0,
+            friction: 0.5,
+            friction_combine_rule: CoefficientCombineRule::Average,
+            collision_groups: InteractionGroups::all(),
+        }
+    }
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+#[component(immutable)]
+pub struct NexusMpmBoundary {
+    pub friction: f32,
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+#[component(immutable)]
+pub struct NexusFixedJoint {
+    #[entities]
+    pub first: Entity,
+    #[entities]
+    pub second: Entity,
+    pub anchor_first: Vec2,
+    pub anchor_second: Vec2,
+}
+
+#[derive(Component)]
+pub struct NexusParticleEmitter;
+
+#[derive(Message)]
+pub struct NexusParticleBatch {
+    pub emitter: Entity,
+    pub particles: Vec<Particle>,
+}
+
+#[derive(Clone, Debug)]
+pub struct NexusMpmSettings {
+    pub particle_capacity: u32,
+    pub grid_capacity: u32,
+    pub cell_width: f32,
+    pub substeps: u32,
+    pub colors: Vec<Color>,
+    /// Range and resolution for the optional surge-front observation.
+    pub surge_histogram: Option<SurgeHistogram>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SurgeHistogram {
+    pub minimum_x: f32,
+    pub bin_width: f32,
+    pub bins: u32,
+}
+
+#[derive(Clone, Resource)]
+pub struct NexusPhysicsSettings {
+    pub body_capacity: u32,
+    pub joint_capacity: u32,
+    pub collision_pair_capacity: u32,
+    pub solver_colors: u32,
+    pub substeps: u32,
+    pub pending_ticks: usize,
+    pub gravity: Vec2,
+    pub deterministic: bool,
+    pub mpm: Option<NexusMpmSettings>,
+}
+
+impl Default for NexusPhysicsSettings {
+    fn default() -> Self {
+        Self {
+            body_capacity: 128,
+            joint_capacity: 128,
+            collision_pair_capacity: 8192,
+            solver_colors: 16,
+            substeps: 4,
+            pending_ticks: 32,
+            gravity: Vec2::new(0.0, -9.81),
+            deterministic: false,
+            mpm: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct NexusObservedPose {
+    pub entity: Entity,
+    pub translation: Vec2,
+    pub angle: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct NexusPhysicsObservation {
+    pub tick: u64,
+    pub poses: Vec<NexusObservedPose>,
+    pub missing: Vec<Entity>,
+    pub readback_bytes: u64,
+    pub peak_pairs: u32,
+    pub first_invalid_tick: Option<u32>,
+    pub surge: Option<SurgeFront>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct NexusPhysicsProgress {
+    pub shared_device: bool,
+    pub submitted_tick: u64,
+    pub active_bodies: usize,
+    pub impulse_joints: usize,
+    pub particles: usize,
+    pub deterministic: bool,
+    pub mapped_readback_bytes: u64,
+    pub encode_submit_cpu_ms: f64,
+    pub latest_observation: Option<NexusPhysicsObservation>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Default, Resource)]
+pub struct NexusPhysicsStatus(Arc<Mutex<Bridge>>);
+
+impl NexusPhysicsStatus {
+    pub fn progress(&self) -> NexusPhysicsProgress {
+        self.0.lock().expect("Nexus planar bridge").progress.clone()
+    }
+
+    pub fn observe(&self, entities: &[Entity]) -> Result<(), &'static str> {
+        validate_selection(entities)?;
+        let mut bridge = self.0.lock().expect("Nexus planar bridge");
+        bridge.selection = entities.to_vec();
+        bridge.inspect = true;
+        Ok(())
+    }
+
+    /// Reserve an observation before the render world claims the specified tick.
+    pub fn observe_at(&self, tick: u64, entities: &[Entity]) -> Result<(), &'static str> {
+        validate_selection(entities)?;
+        let mut bridge = self.0.lock().expect("Nexus planar bridge");
+        if bridge.progress.error.is_some() {
+            return Err("Nexus cannot observe a failed world");
+        }
+        bridge.exact.request(tick, entities.to_vec())
+    }
+
+    pub fn report_render_error(&self, error: &RenderError) {
+        self.fail(format!("wgpu {:?}: {}", error.ty, error.description));
+    }
+
+    fn fail(&self, error: impl Into<String>) {
+        self.0
+            .lock()
+            .expect("Nexus planar bridge")
+            .progress
+            .error
+            .get_or_insert_with(|| error.into());
+    }
+}
+
+fn validate_selection(entities: &[Entity]) -> Result<(), &'static str> {
+    if entities.len() > 4
+        || entities
+            .iter()
+            .enumerate()
+            .any(|(i, entity)| entities[..i].contains(entity))
+    {
+        Err("choose up to four distinct rigid-body entities")
+    } else {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Bridge {
+    progress: NexusPhysicsProgress,
+    deck: VecDeque<Tick>,
+    sealed: u64,
+    selection: Vec<Entity>,
+    inspect: bool,
+    presentation: Option<presentation::Binding>,
+    exact: bevy_nexus_shared::ExactObservation<Vec<Entity>>,
+}
+
+struct Tick {
+    number: u64,
+    duration: Duration,
+    scene: Option<Scene>,
+    batches: Vec<NexusParticleBatch>,
+}
+
+struct Scene {
+    bodies: Vec<Body>,
+    joints: Vec<NexusFixedJoint>,
+}
+
+struct Body {
+    entity: Entity,
+    kind: NexusRigidBody,
+    collider: NexusCollider,
+    transform: Transform,
+    parented: bool,
+    boundary: Option<NexusMpmBoundary>,
+}
+
+#[derive(Resource, Default)]
+struct ChangedTopology(bool);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, SystemSet)]
+pub struct NexusFixedInput;
+
+pub struct NexusPhysicsPlugin;
+
+impl Plugin for NexusPhysicsPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<NexusPhysicsSettings>()
+            .init_resource::<NexusPhysicsStatus>()
+            .init_resource::<ChangedTopology>()
+            .add_message::<NexusParticleBatch>()
+            .add_observer(topology_inserted::<NexusRigidBody>)
+            .add_observer(topology_removed::<NexusRigidBody>)
+            .add_observer(topology_inserted::<NexusCollider>)
+            .add_observer(topology_removed::<NexusCollider>)
+            .add_observer(topology_inserted::<NexusFixedJoint>)
+            .add_observer(topology_removed::<NexusFixedJoint>)
+            .add_observer(topology_inserted::<NexusMpmBoundary>)
+            .add_observer(topology_removed::<NexusMpmBoundary>)
+            .configure_sets(FixedUpdate, NexusFixedInput.run_if(can_author))
+            .add_systems(FixedPostUpdate, seal);
+        app.sub_app_mut(RenderApp)
+            .add_systems(RenderStartup, initialize)
+            .add_systems(Render, advance.in_set(RenderSystems::PrepareResources));
+        presentation::install(app);
+    }
+
+    fn finish(&self, app: &mut App) {
+        let settings = app.world().resource::<NexusPhysicsSettings>().clone();
+        let status = app.world().resource::<NexusPhysicsStatus>().clone();
+        app.sub_app_mut(RenderApp)
+            .insert_resource(settings)
+            .insert_resource(status);
+    }
+}
+
+pub fn nexus_wgpu_settings() -> WgpuSettings {
+    WgpuSettings {
+        priority: WgpuSettingsPriority::Functionality,
+        ..default()
+    }
+}
+
+fn topology_inserted<C: Component>(_: On<Insert<C>>, mut changed: ResMut<ChangedTopology>) {
+    changed.0 = true;
+}
+
+fn topology_removed<C: Component>(_: On<Remove<C>>, mut changed: ResMut<ChangedTopology>) {
+    changed.0 = true;
+}
+
+fn can_author(status: Res<NexusPhysicsStatus>, settings: Res<NexusPhysicsSettings>) -> bool {
+    let mut bridge = status.0.lock().expect("Nexus planar bridge");
+    check_capacity(&mut bridge, settings.pending_ticks)
+}
+
+fn check_capacity(bridge: &mut Bridge, limit: usize) -> bool {
+    if bridge.deck.len() >= limit {
+        let tick = bridge.sealed + 1;
+        bridge.progress.error.get_or_insert_with(|| {
+            format!("Nexus planar input backlog is full before tick {tick}")
+        });
+    }
+    bridge.progress.error.is_none()
+}
+
+type Bodies<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static NexusRigidBody,
+        &'static NexusCollider,
+        &'static Transform,
+        Has<ChildOf>,
+        Option<&'static NexusMpmBoundary>,
+    ),
+>;
+
+#[derive(SystemParam)]
+struct Authored<'w, 's> {
+    bodies: Bodies<'w, 's>,
+    joints: Query<'w, 's, &'static NexusFixedJoint>,
+    emitters: Query<'w, 's, (), With<NexusParticleEmitter>>,
+    batches: ResMut<'w, Messages<NexusParticleBatch>>,
+}
+
+fn seal(
+    time: Res<Time<Fixed>>,
+    status: Res<NexusPhysicsStatus>,
+    settings: Res<NexusPhysicsSettings>,
+    mut changed: ResMut<ChangedTopology>,
+    mut authored: Authored,
+) {
+    let mut bridge = status.0.lock().expect("Nexus planar bridge");
+    if !check_capacity(&mut bridge, settings.pending_ticks) {
+        return;
+    }
+    if bridge.sealed != 0 && changed.0 {
+        bridge.progress.error = Some("Nexus planar rigid topology is sealed after tick 1".into());
+        return;
+    }
+    let scene = (bridge.sealed == 0).then(|| Scene {
+        bodies: authored
+            .bodies
+            .iter()
+            .map(
+                |(entity, kind, collider, transform, parented, boundary)| Body {
+                    entity,
+                    kind: *kind,
+                    collider: *collider,
+                    transform: *transform,
+                    parented,
+                    boundary: boundary.copied(),
+                },
+            )
+            .collect(),
+        joints: authored.joints.iter().copied().collect(),
+    });
+    let batches: Vec<_> = authored.batches.drain().collect();
+    if let Some(batch) = batches
+        .iter()
+        .find(|batch| !authored.emitters.contains(batch.emitter))
+    {
+        bridge.progress.error = Some(format!(
+            "particle batch references absent emitter {}",
+            batch.emitter
+        ));
+        return;
+    }
+    bridge.sealed += 1;
+    let number = bridge.sealed;
+    bridge.deck.push_back(Tick {
+        number,
+        duration: time.timestep(),
+        scene,
+        batches,
+    });
+    changed.0 = false;
+}
+
+#[derive(Resource)]
+struct Runtime {
+    backend: GpuBackend,
+    pipeline: NexusPipeline,
+    state: NexusState,
+    slots: EntityHashMap<u32>,
+    tick: u64,
+    joint_count: usize,
+    audit: Option<observation::Audit>,
+    presentation: Option<presentation::Particles>,
+}
+
+fn initialize(
+    mut commands: Commands,
+    settings: Res<NexusPhysicsSettings>,
+    status: Res<NexusPhysicsStatus>,
+    device: Res<RenderDevice>,
+    adapter: Res<RenderAdapter>,
+    instance: Res<RenderInstance>,
+    queue: Res<RenderQueue>,
+) {
+    if settings.body_capacity == 0
+        || settings.collision_pair_capacity == 0
+        || settings.substeps == 0
+        || !(1..=63).contains(&settings.solver_colors)
+        || settings.pending_ticks == 0
+        || !settings.gravity.is_finite()
+    {
+        status.fail(
+            "Nexus planar physics requires finite gravity and positive reservations and substeps",
+        );
+        return;
+    }
+    let raw = device.wgpu_device();
+    let backend = WebGpu::from_device(
+        (**instance).clone(),
+        (**adapter).clone(),
+        raw.clone(),
+        (**queue).clone(),
+    );
+    if backend.device() != raw
+        || backend.queue() != &**queue
+        || adapter.get_info().device_type == wgpu::DeviceType::Cpu
+    {
+        status.fail("Nexus planar physics requires Bevy's hardware WebGPU device");
+        return;
+    }
+    let backend = GpuBackend::WebGpu(backend);
+    let mut pipeline = NexusPipeline::default();
+    if let Err(error) = pipeline.preload_pipelines(&backend, NexusPipelineMask::RBD) {
+        status.fail(error.to_string());
+        return;
+    }
+    let mut capacities = NexusCapacities::default()
+        .rbd_bodies(settings.body_capacity)
+        .rbd_collisions(settings.collision_pair_capacity)
+        .rbd_resize_policy(RbdResizePolicy::Fixed);
+    capacities.rbd.solver_colors_resize_policy = RbdResizePolicy::Fixed;
+    capacities.rbd.solver_colors = settings.solver_colors;
+    if let Some(mpm) = &settings.mpm {
+        if mpm.particle_capacity == 0
+            || mpm.grid_capacity == 0
+            || mpm.substeps == 0
+            || !mpm.cell_width.is_finite()
+            || mpm.cell_width <= 0.
+            || !observation::valid_histogram(mpm.surge_histogram)
+        {
+            status.fail("invalid Nexus planar MPM reservations or observation range");
+            return;
+        }
+        capacities = capacities
+            .mpm_particles(mpm.particle_capacity)
+            .mpm_grid_size(mpm.grid_capacity);
+    }
+    commands.insert_resource(Runtime {
+        backend,
+        pipeline,
+        state: NexusState::new(capacities),
+        slots: EntityHashMap::default(),
+        tick: 0,
+        joint_count: 0,
+        audit: None,
+        presentation: None,
+    });
+    let mut bridge = status.0.lock().expect("Nexus planar bridge");
+    bridge.progress.shared_device = true;
+    bridge.progress.deterministic = settings.deterministic;
+}
+
+impl Runtime {
+    fn build(
+        &mut self,
+        scene: Scene,
+        settings: &NexusPhysicsSettings,
+        device: &wgpu::Device,
+        dt: f32,
+    ) -> Result<presentation::Binding, String> {
+        if scene.bodies.len() > settings.body_capacity as usize
+            || scene.joints.len() > settings.joint_capacity as usize
+        {
+            return Err("Nexus planar rigid body or joint reservation exceeded".into());
+        }
+        let boundary_count = scene
+            .bodies
+            .iter()
+            .filter(|body| body.boundary.is_some())
+            .count();
+        if boundary_count > MAX_COLLISION_BODIES || (boundary_count > 0 && settings.mpm.is_none()) {
+            return Err("invalid Nexus planar MPM boundary reservation".into());
+        }
+        let mut ids = EntityHashMap::default();
+        for Body {
+            entity,
+            kind,
+            collider: shape,
+            transform,
+            parented,
+            boundary,
+        } in scene.bodies
+        {
+            let rotation = transform.rotation.to_scaled_axis();
+            if parented
+                || !rotation.is_finite()
+                || rotation.truncate().length_squared() > 1.0e-10
+                || !transform.translation.is_finite()
+                || !shape.half_extents.is_finite()
+                || shape.half_extents.min_element() <= 0.0
+                || !shape.friction.is_finite()
+                || shape.friction < 0.0
+                || !shape.density.is_finite()
+                || shape.density < 0.0
+            {
+                return Err(format!("invalid planar body {entity}"));
+            }
+            let builder = match kind {
+                NexusRigidBody::Fixed => RigidBodyBuilder::fixed(),
+                NexusRigidBody::Dynamic if shape.density > 0.0 => RigidBodyBuilder::dynamic(),
+                NexusRigidBody::Dynamic => {
+                    return Err(format!("dynamic body {entity} requires positive density"));
+                }
+            };
+            let coupling = match (kind, boundary) {
+                (NexusRigidBody::Fixed, Some(boundary))
+                    if boundary.friction.is_finite() && boundary.friction >= 0.0 =>
+                {
+                    RbdCoupling::MpmOneWay(BoundaryCondition::separate(boundary.friction))
+                }
+                (_, None) => RbdCoupling::None,
+                _ => return Err(format!("invalid MPM boundary {entity}")),
+            };
+            let body = builder
+                .translation(transform.translation.truncate())
+                .rotation(rotation.z)
+                .build();
+            let collider = ColliderBuilder::cuboid(shape.half_extents.x, shape.half_extents.y)
+                .density(shape.density)
+                .friction(shape.friction)
+                .friction_combine_rule(shape.friction_combine_rule)
+                .collision_groups(shape.collision_groups)
+                .build();
+            ids.insert(
+                entity,
+                self.state.insert_rigid_body(body, collider, coupling),
+            );
+        }
+        self.joint_count = scene.joints.len();
+        for joint in scene.joints {
+            let Some((&first, &second)) = ids
+                .get(&joint.first)
+                .zip(ids.get(&joint.second))
+                .filter(|(a, b)| a != b)
+            else {
+                return Err("Nexus planar fixed joint requires two distinct live bodies".into());
+            };
+            if !joint.anchor_first.is_finite() || !joint.anchor_second.is_finite() {
+                return Err("Nexus planar joint anchors must be finite".into());
+            }
+            self.state.insert_impulse_joint(
+                first,
+                second,
+                FixedJointBuilder::new()
+                    .local_anchor1(joint.anchor_first)
+                    .local_anchor2(joint.anchor_second),
+            );
+        }
+        self.state.set_rbd_timestep(dt, settings.substeps);
+        self.state
+            .set_deterministic(&self.backend, settings.deterministic);
+        self.state
+            .finalize_now(&self.backend)
+            .map_err(|error| error.to_string())?;
+        self.state
+            .set_rbd_gravity(&self.backend, [settings.gravity.x, settings.gravity.y, 0.0]);
+        for (entity, handle) in ids {
+            let slot = self
+                .state
+                .rigid_body_gpu_index(0, handle)
+                .ok_or_else(|| format!("missing planar body GPU slot for {entity}"))?;
+            self.slots.insert(entity, slot);
+        }
+        let rbd = self.state.rbd.as_ref();
+        if rbd.is_some_and(|state| {
+            state.collision_pairs_capacity() < settings.collision_pair_capacity
+        }) {
+            return Err("Nexus planar collision reservation exceeds device limits".into());
+        }
+        self.audit = Some(observation::Audit::new(device, rbd, settings)?);
+        let poses = rbd
+            .map(|state| raw(state.body_poses().buffer()))
+            .transpose()?
+            .cloned();
+        Ok(presentation::Binding {
+            slots: self.slots.clone(),
+            poses,
+        })
+    }
+
+    fn step(
+        &mut self,
+        packet: Tick,
+        settings: &NexusPhysicsSettings,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        status: &NexusPhysicsStatus,
+    ) -> Result<(), String> {
+        if packet.number != self.tick + 1 {
+            return Err(format!("expected Nexus planar tick {}", self.tick + 1));
+        }
+        let started = web_time::Instant::now();
+        let dt = packet.duration.as_secs_f32();
+        let active = self.state.mpm.as_ref().map_or(0, |mpm| mpm.particles.len());
+        let additions = packet
+            .batches
+            .iter()
+            .map(|batch| batch.particles.len())
+            .sum::<usize>();
+        if additions > 0
+            && settings
+                .mpm
+                .as_ref()
+                .is_none_or(|mpm| active + additions > mpm.particle_capacity as usize)
+        {
+            return Err(format!(
+                "Nexus planar MPM particle capacity exceeded at tick {}",
+                packet.number
+            ));
+        }
+        if packet
+            .batches
+            .iter()
+            .flat_map(|batch| &batch.particles)
+            .any(|particle| {
+                !particle.position.is_finite()
+                    || !particle.dynamics.velocity.is_finite()
+                    || !particle.dynamics.mass.is_finite()
+                    || particle.dynamics.mass <= 0.0
+            })
+        {
+            return Err("Nexus planar particle batch contains invalid coordinates or mass".into());
+        }
+        if let Some(scene) = packet.scene {
+            let binding = self.build(scene, settings, device, dt)?;
+            status.0.lock().expect("Nexus planar bridge").presentation = Some(binding);
+        }
+        if additions > 0 && self.state.mpm.is_none() {
+            let mpm = settings
+                .mpm
+                .as_ref()
+                .expect("particle configuration preflighted");
+            self.state
+                .set_mpm_params(
+                    &self.backend,
+                    SimulationParams {
+                        gravity: settings.gravity,
+                        padding: 0.0,
+                        dt,
+                    },
+                    mpm.cell_width,
+                )
+                .map_err(|error| error.to_string())?;
+            self.state.set_mpm_substeps(mpm.substeps);
+        }
+        for batch in packet
+            .batches
+            .into_iter()
+            .filter(|batch| !batch.particles.is_empty())
+        {
+            self.state
+                .add_particles(&self.backend, batch.particles)
+                .map_err(|error| error.to_string())?;
+        }
+        if let Some(rbd) = &mut self.state.rbd {
+            rbd.set_timestep(&self.backend, dt, settings.substeps);
+        }
+        if let Some(mpm) = &mut self.state.mpm {
+            mpm.base_dt = dt;
+        }
+        self.pipeline
+            .simulate_step(&self.backend, &mut self.state, None)
+            .map_err(|error| error.to_string())?;
+        self.tick = packet.number;
+        self.audit
+            .as_ref()
+            .expect("first tick builds audit")
+            .record(device, queue);
+        let mut bridge = status.0.lock().expect("Nexus planar bridge");
+        bridge.progress.submitted_tick = self.tick;
+        bridge.progress.active_bodies = self.slots.len();
+        bridge.progress.impulse_joints = self.joint_count;
+        bridge.progress.particles = active + additions;
+        bridge.progress.encode_submit_cpu_ms += started.elapsed().as_secs_f64() * 1_000.0;
+        Ok(())
+    }
+}
+
+fn sample_due(
+    runtime: &mut Runtime,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    status: &NexusPhysicsStatus,
+) -> Result<(), String> {
+    let Runtime {
+        audit,
+        slots,
+        state,
+        tick,
+        ..
+    } = runtime;
+    if let Some(audit) = audit
+        && !audit.busy()
+    {
+        let mut bridge = status.0.lock().expect("Nexus planar bridge");
+        let periodic = *tick == 1 || tick.is_multiple_of(60);
+        let selection = bridge.exact.take_due(*tick, false).or_else(|| {
+            (std::mem::take(&mut bridge.inspect) || (periodic && audit.last_tick() != *tick))
+                .then(|| bridge.selection.clone())
+        });
+        drop(bridge);
+        if let Some(selection) = selection {
+            audit.sample(device, queue, state, slots, *tick, &selection)?;
+        }
+    }
+    Ok(())
+}
+
+fn advance(
+    runtime: Option<ResMut<Runtime>>,
+    settings: Res<NexusPhysicsSettings>,
+    status: Res<NexusPhysicsStatus>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+) {
+    let Some(mut runtime) = runtime else { return };
+    let device = device.wgpu_device();
+    let result = (|| {
+        device
+            .poll(wgpu::PollType::Poll)
+            .map_err(|error| error.to_string())?;
+        if let Some(observation) = runtime
+            .audit
+            .as_mut()
+            .map(observation::Audit::poll)
+            .transpose()?
+            .flatten()
+        {
+            let invalid = observation.first_invalid_tick;
+            let mut bridge = status.0.lock().expect("Nexus planar bridge");
+            bridge.progress.mapped_readback_bytes += observation.readback_bytes;
+            bridge.progress.latest_observation = Some(observation);
+            if let Some(tick) = invalid {
+                return Err(format!("Nexus planar physics audit failed at tick {tick}"));
+            }
+        }
+        sample_due(&mut runtime, device, &queue, &status)?;
+        let pending = status.0.lock().expect("Nexus planar bridge").deck.len();
+        for _ in 0..pending {
+            let packet = {
+                let mut bridge = status.0.lock().expect("Nexus planar bridge");
+                if bridge.progress.error.is_some() {
+                    return Ok(());
+                }
+                if !bridge.exact.claim_step(runtime.tick + 1) {
+                    break;
+                }
+                bridge
+                    .deck
+                    .pop_front()
+                    .expect("render world owns planar consumption")
+            };
+            runtime.step(packet, &settings, device, &queue, &status)?;
+            sample_due(&mut runtime, device, &queue, &status)?;
+        }
+        Ok::<_, String>(())
+    })();
+    if let Err(error) = result {
+        status.fail(error);
+    }
+}
+
+fn raw<T: DeviceValue>(buffer: &GpuBuffer<T>) -> Result<&wgpu::Buffer, String> {
+    match buffer {
+        GpuBuffer::WebGpu(buffer) => Ok(buffer),
+        _ => Err("Nexus planar state supplied a non-WebGPU buffer".into()),
+    }
+}
+
+const _: () = assert!(size_of::<Pose>() == 16 && std::mem::offset_of!(Pose, translation) == 8);

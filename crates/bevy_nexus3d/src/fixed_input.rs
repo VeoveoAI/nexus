@@ -154,6 +154,7 @@ pub(crate) struct FixedQueue {
     pub sealed: u64,
     pub packets: VecDeque<FixedPacket>,
     pub error: Option<String>,
+    pub exact: bevy_nexus_shared::ExactObservation<Vec<Entity>>,
 }
 
 #[derive(Resource)]

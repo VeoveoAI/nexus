@@ -43,6 +43,7 @@ bevy = { version = "=0.20.1", default-features = false, features = [
     "bevy_image", "bevy_log", "bevy_render", "webgpu",
 ] }
 bytemuck.workspace = true
+bevy_nexus_shared.workspace = true
 khal = { workspace = true, features = ["webgpu"] }
 nexus_rbd3d = { workspace = true, features = ["dim3", "f32", "webgpu"] }
 nexus3d = { workspace = true, features = ["rbd", "webgpu"] }

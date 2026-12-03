@@ -16,7 +16,8 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use bevy_nexus3d::{
-    NexusPhysicsPlugin, NexusPhysicsSettings, NexusPhysicsStatus, nexus_wgpu_settings,
+    NexusFixedInput, NexusPhysicsPlugin, NexusPhysicsSettings, NexusPhysicsStatus,
+    nexus_wgpu_settings,
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -91,7 +92,7 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
     }))
     .init_resource::<Inspect>()
     .add_plugins(NexusPhysicsPlugin)
-    .add_systems(FixedLast, checkpoint)
+    .add_systems(FixedUpdate, checkpoint.after(NexusFixedInput))
     .add_systems(Update, (toggle_pause, report));
 
     let checkpoints = option("probe-ticks").map_or_else(Vec::new, |input| {
@@ -185,8 +186,8 @@ fn checkpoint(
         let overstep = fixed.overstep();
         fixed.discard_overstep(overstep);
         status
-            .observe(&inspect.0)
-            .expect("example selection has up to four bodies");
+            .observe_at(example.authored_tick, &inspect.0)
+            .expect("the example reserves its checkpoint before the tick is sealed");
         example.wait = Some((example.authored_tick, web_time::Instant::now()));
     }
 }

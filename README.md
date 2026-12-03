@@ -16,8 +16,10 @@ The goal of **nexus** is to essentially be "**rapier** on the GPU". It aims to b
 multiphysics engine, running compute shaders via WebGPU. Shaders are written in Rust using
 [Rust-GPU](https://github.com/Rust-GPU/rust-gpu) and compiled to SPIR-V.
 
-The Veoveo fork includes an optional 3D rigid-body adapter for **Bevy 0.20.1**.
-[Adapter setup and reference app](crates/bevy_nexus3d/README.md) · [Fork scope](VEOVEO_FORK.md)
+This fork integrates Nexus with **Bevy 0.20.1**. Use Bevy entities, fixed-update
+systems and material handles to author a scene. Nexus runs physics on Bevy's
+WebGPU device. The gallery covers rigid bodies, joints and particle materials.
+[3D crate and examples](crates/bevy_nexus3d/README.md) · [Planar crate](crates/bevy_nexus2d) · [Fork scope](VEOVEO_FORK.md)
 
 ## Physics modules
 
