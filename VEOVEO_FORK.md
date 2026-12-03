@@ -12,7 +12,9 @@ can project selected GPU state back to the CPU at a recorded physics tick.
 
 Bevy dependencies live in those two crates. The fork exposes Nexus's GPU
 coloring convergence flag for interval checks and accepts explicit local
-collider poses during incremental insertion. The simulation pipeline can
+collider poses during incremental insertion. Dense scenes can raise the
+Topo-GC round budget independently of the solver color reservation.
+The simulation pipeline can
 submit from a synchronous Bevy render system. Existing async callers and the
 Bevy runtime use the same submission implementation. Appending continuum
 particles preserves the live buffers for coupled rigid boundaries.

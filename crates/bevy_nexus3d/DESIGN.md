@@ -506,7 +506,9 @@ statistics.
 The Pyramid example follows the 50-layer upstream `rbd_pyramid3.rs`.
 It authors a fixed floor followed by 42,925 cuboids in ascending layer,
 row and column order. It reserves 42,926 bodies and 170,000 collision pairs
-and uses the ordinary single-collider path. Successive layers preserve
+and uses the ordinary single-collider path. It schedules up to 128 coloring
+rounds while keeping the existing 63-color reservation and solver palette.
+Successive layers preserve
 the upstream 2.5 m spacing and 1.25 m inset. One shared cube mesh and a
 small palette present the stack. The exact probes name cubes at
 `(layer, row, column)` coordinates `(0, 25, 25)`, `(1, 25, 25)`,

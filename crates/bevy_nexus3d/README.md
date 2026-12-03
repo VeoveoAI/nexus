@@ -143,8 +143,9 @@ matching the upstream viewer.
 
 [Pyramid](examples/pyramid.rs) uses the same friction sequence for the
 upstream 50-layer stack. It reserves 42,926 bodies including the floor and
-170,000 collision pairs. The exact probe records four cubes from base to
-apex and GPU body-origin bounds.
+170,000 collision pairs. It schedules up to 128 coloring rounds with the
+same 63-color reservation. The exact probe records four cubes from base
+to apex and GPU body-origin bounds.
 
 For a dense scene, `NexusPhysicsSettings::solver_coloring_round_floor`
 can raise the scheduled Topo-GC round budget without adding solver colors

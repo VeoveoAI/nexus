@@ -18,6 +18,7 @@ fn main() -> AppExit {
         NexusPhysicsSettings {
             body_capacity: 42_926,
             collision_pair_capacity: 170_000,
+            solver_coloring_round_floor: Some(128),
             observe_body_bounds: true,
             ..default()
         },
