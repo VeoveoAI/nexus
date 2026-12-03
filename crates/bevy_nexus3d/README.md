@@ -6,17 +6,19 @@ appearance, and drive gameplay in `FixedUpdate`. The plugin shares Bevy's
 WebGPU device and queue. Nexus owns the live poses used for drawing.
 [Adapter design](DESIGN.md)
 
-For an app outside the Nexus workspace, check out this fork and add the adapter
-to your app's `Cargo.toml`. Adjust the path for your checkout.
+Add the fork to your app's `Cargo.toml` with the exact Bevy 0.20.1 pin.
 
 ```toml
 [dependencies]
 bevy = "=0.20.1"
-bevy_nexus3d = { path = "../nexus/crates/bevy_nexus3d", features = ["mesh"] }
+bevy_nexus3d = { git = "https://github.com/VeoveoAI/nexus.git", rev = "9473b4fb2ef1754e596801ea28612d21ca6e90f7", features = ["mesh"] }
 ```
 
-The consuming app resolves its own lockfile. Its WebGPU dependencies are
-available from crates.io. Install the shader toolchain below before building.
+The app resolves its own `Cargo.lock` and uses the crates.io releases of
+`khal` and `vortx`. Before the first build, run the [shader toolchain installation
+commands](#native-reference) from the root of a Nexus checkout at this revision.
+For local development, replace `git` and `rev` with
+`path = "../nexus/crates/bevy_nexus3d"`, adjusted to your checkout.
 
 ## Composable rigid bodies
 
@@ -37,6 +39,7 @@ from the entity's root `Transform`. Its live pose stays on the GPU.
 
 ```rust
 use bevy::{
+    app::AppExit,
     prelude::*,
     render::{RenderPlugin, settings::RenderCreation},
 };
@@ -44,7 +47,7 @@ use bevy_nexus3d::{
     NexusCollider, NexusPhysicsPlugin, NexusRigidBody, NexusVisual, nexus_wgpu_settings,
 };
 
-fn main() {
+fn main() -> AppExit {
     App::new()
         .add_plugins(DefaultPlugins.set(RenderPlugin {
             render_creation: RenderCreation::Automatic(Box::new(nexus_wgpu_settings())),
@@ -53,7 +56,7 @@ fn main() {
         .add_plugins(NexusPhysicsPlugin)
         .insert_resource(Time::<Fixed>::from_hz(60.0))
         .add_systems(Startup, spawn_ball)
-        .run();
+        .run()
 }
 
 fn spawn_ball(

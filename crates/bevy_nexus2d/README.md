@@ -2,15 +2,21 @@
 
 The [Dam break](examples/dam_break.rs) uses 80,000 water particles and five
 rigid boundaries. The [Joint lattice](examples/joint_lattice.rs) connects
-4,096 rectangles with 8,064 welded joints. Install the
-[Nexus shader toolchain](../../README.md#prerequisites) before building.
-For a consuming app, set the local dependency path to your checkout.
+4,096 rectangles with 8,064 welded joints.
+
+Add the fork to your app's `Cargo.toml` with the exact Bevy 0.20.1 pin.
 
 ```toml
 [dependencies]
 bevy = "=0.20.1"
-bevy_nexus2d = { path = "../nexus/crates/bevy_nexus2d" }
+bevy_nexus2d = { git = "https://github.com/VeoveoAI/nexus.git", rev = "9473b4fb2ef1754e596801ea28612d21ca6e90f7" }
 ```
+
+The app resolves its own `Cargo.lock` and uses the crates.io releases of
+`khal` and `vortx`. Before the first build, follow the shader toolchain setup
+below from the root of a Nexus checkout at this revision. For local development,
+replace `git` and `rev` with `path = "../nexus/crates/bevy_nexus2d"`, adjusted to
+your checkout.
 
 Add `NexusPhysicsPlugin` after Bevy's render plugins and configure the device
 with `nexus_wgpu_settings()`. Use independent root entities carrying
@@ -26,7 +32,7 @@ use standard `ColorMaterial` or a custom material independently. Use
 `NexusPhysicsStatus::observe` for the latest pose selection or
 `observe_at` to request a future tick before submission.
 
-From the workspace root, install the Rust GPU compiler with
+From the Nexus checkout root, install the Rust GPU compiler with
 `cargo gpu install --shader-crate crates/nexus_rbd_shaders2d --auto-install-rust-toolchain`.
 See the [3D adapter prerequisites](../bevy_nexus3d/README.md) for the
 matching `cargo-gpu` and `wasm-bindgen-cli` versions.
