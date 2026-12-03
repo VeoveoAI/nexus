@@ -685,6 +685,12 @@ impl Runtime {
         joints: &[(Entity, Option<NexusJoint>)],
         seconds: f32,
     ) -> Result<(), String> {
+        for &(entity, joint) in joints {
+            if let Some(joint) = joint {
+                validate_joint_descriptor(&joint.data)
+                    .map_err(|error| format!("unsupported Nexus joint {entity}: {error}"))?;
+            }
+        }
         let coupled = bodies.iter().any(BodyDescription::is_coupled);
         self.sealed_topology = coupled || joints.iter().any(|(_, joint)| joint.is_some());
         if self.sealed_topology {
@@ -1000,6 +1006,19 @@ impl BodyDescription {
     }
 }
 
+fn validate_joint_descriptor(joint: &crate::GenericJoint) -> Result<(), &'static str> {
+    if !joint.is_enabled() {
+        return Err("disabled joints are unsupported");
+    }
+    if !joint.contacts_enabled() {
+        return Err("joint contact suppression is unsupported");
+    }
+    if joint.softness != crate::GenericJoint::default().softness {
+        return Err("custom joint softness is unsupported");
+    }
+    Ok(())
+}
+
 fn build_body(desc: &BodyDescription) -> Result<(RigidBody, Collider, Pose), String> {
     if desc.parented {
         return Err(format!(
@@ -1117,6 +1136,30 @@ mod tests {
             assert_eq!(selected.pending_ticks, 5);
             assert!(selected.deterministic);
         }
+    }
+
+    #[test]
+    fn accepts_default_joint_behavior_and_rejects_unsupported_solver_options() {
+        let supported = crate::FixedJointBuilder::new().build().data;
+        assert_eq!(validate_joint_descriptor(&supported), Ok(()));
+        let mut disabled = supported;
+        disabled.set_enabled(false);
+        assert_eq!(
+            validate_joint_descriptor(&disabled),
+            Err("disabled joints are unsupported")
+        );
+        let mut suppresses_contacts = supported;
+        suppresses_contacts.set_contacts_enabled(false);
+        assert_eq!(
+            validate_joint_descriptor(&suppresses_contacts),
+            Err("joint contact suppression is unsupported")
+        );
+        let mut custom_softness = supported;
+        custom_softness.softness.natural_frequency *= 2.0;
+        assert_eq!(
+            validate_joint_descriptor(&custom_softness),
+            Err("custom joint softness is unsupported")
+        );
     }
 
     fn description(world: &mut World) -> BodyDescription {

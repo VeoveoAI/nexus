@@ -7,7 +7,10 @@ use std::{
 };
 
 use bevy::{
-    ecs::{entity::EntityHashMap, system::SystemParam},
+    ecs::{
+        entity::{EntityHashMap, EntityHashSet},
+        system::SystemParam,
+    },
     prelude::*,
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
@@ -38,7 +41,7 @@ pub use nexus2d::{
 pub use observation::SurgeFront;
 pub use presentation::NexusVisual;
 
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 #[component(immutable)]
 #[require(Transform)]
 pub enum NexusRigidBody {
@@ -46,7 +49,7 @@ pub enum NexusRigidBody {
     Dynamic,
 }
 
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 #[component(immutable)]
 pub struct NexusCollider {
     pub half_extents: Vec2,
@@ -68,13 +71,13 @@ impl NexusCollider {
     }
 }
 
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 #[component(immutable)]
 pub struct NexusMpmBoundary {
     pub friction: f32,
 }
 
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 #[component(immutable)]
 pub struct NexusFixedJoint {
     #[entities]
@@ -256,15 +259,41 @@ struct Scene {
 
 struct Body {
     entity: Entity,
+    transform: Transform,
+    topology: BodyTopology,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct BodyTopology {
     kind: NexusRigidBody,
     collider: NexusCollider,
-    transform: Transform,
     parented: bool,
     boundary: Option<NexusMpmBoundary>,
 }
 
+impl BodyTopology {
+    fn capture(
+        kind: &NexusRigidBody,
+        collider: &NexusCollider,
+        parented: bool,
+        boundary: Option<&NexusMpmBoundary>,
+    ) -> Self {
+        Self {
+            kind: *kind,
+            collider: *collider,
+            parented,
+            boundary: boundary.copied(),
+        }
+    }
+}
+
 #[derive(Resource, Default)]
-struct ChangedTopology(bool);
+struct AuthoredTopology {
+    dirty_bodies: EntityHashSet,
+    dirty_joints: EntityHashSet,
+    bodies: EntityHashMap<BodyTopology>,
+    joints: EntityHashMap<NexusFixedJoint>,
+}
 
 #[derive(Resource)]
 struct PendingTicks(usize);
@@ -296,17 +325,28 @@ impl Plugin for NexusPhysicsPlugin {
 
 fn install_input(app: &mut App) {
     app.init_resource::<NexusPhysicsStatus>()
-        .init_resource::<ChangedTopology>()
+        .init_resource::<AuthoredTopology>()
         .add_message::<NexusParticleBatch>()
-        .add_observer(topology_inserted::<NexusRigidBody>)
-        .add_observer(topology_removed::<NexusRigidBody>)
-        .add_observer(topology_inserted::<NexusCollider>)
-        .add_observer(topology_removed::<NexusCollider>)
-        .add_observer(topology_inserted::<NexusFixedJoint>)
-        .add_observer(topology_removed::<NexusFixedJoint>)
-        .add_observer(topology_inserted::<NexusMpmBoundary>)
-        .add_observer(topology_removed::<NexusMpmBoundary>)
-        .add_observer(body_parented)
+        .add_observer(body_inserted::<NexusRigidBody>)
+        .add_observer(body_removed::<NexusRigidBody>)
+        .add_observer(body_inserted::<NexusCollider>)
+        .add_observer(body_removed::<NexusCollider>)
+        .add_observer(body_inserted::<NexusMpmBoundary>)
+        .add_observer(body_removed::<NexusMpmBoundary>)
+        .add_observer(body_inserted::<ChildOf>)
+        .add_observer(body_removed::<ChildOf>)
+        .add_observer(body_inserted::<Transform>)
+        .add_observer(body_removed::<Transform>)
+        .add_observer(
+            |event: On<Insert<NexusFixedJoint>>, mut topology: ResMut<AuthoredTopology>| {
+                topology.dirty_joints.insert(event.entity);
+            },
+        )
+        .add_observer(
+            |event: On<Remove<NexusFixedJoint>>, mut topology: ResMut<AuthoredTopology>| {
+                topology.dirty_joints.insert(event.entity);
+            },
+        )
         .configure_sets(FixedUpdate, NexusFixedInput.run_if(can_author))
         .add_systems(FixedPostUpdate, seal);
 }
@@ -318,21 +358,25 @@ pub fn nexus_wgpu_settings() -> WgpuSettings {
     }
 }
 
-fn topology_inserted<C: Component>(_: On<Insert<C>>, mut changed: ResMut<ChangedTopology>) {
-    changed.0 = true;
-}
-
-fn topology_removed<C: Component>(_: On<Remove<C>>, mut changed: ResMut<ChangedTopology>) {
-    changed.0 = true;
-}
-
-fn body_parented(
-    event: On<Insert<ChildOf>>,
+fn body_inserted<C: Component>(
+    event: On<Insert<C>>,
     bodies: Query<(), With<NexusRigidBody>>,
-    mut changed: ResMut<ChangedTopology>,
+    mut topology: ResMut<AuthoredTopology>,
 ) {
     if bodies.contains(event.entity) {
-        changed.0 = true;
+        topology.dirty_bodies.insert(event.entity);
+    }
+}
+
+fn body_removed<C: Component>(
+    event: On<Remove<C>>,
+    bodies: Query<(), With<NexusRigidBody>>,
+    mut topology: ResMut<AuthoredTopology>,
+) {
+    // Removal notifications precede component removal. The snapshot check also
+    // catches a sealed body when several required components are removed together.
+    if bodies.contains(event.entity) || topology.bodies.contains_key(&event.entity) {
+        topology.dirty_bodies.insert(event.entity);
     }
 }
 
@@ -367,7 +411,7 @@ type Bodies<'w, 's> = Query<
 #[derive(SystemParam)]
 struct Authored<'w, 's> {
     bodies: Bodies<'w, 's>,
-    joints: Query<'w, 's, &'static NexusFixedJoint>,
+    joints: Query<'w, 's, (Entity, &'static NexusFixedJoint)>,
     emitters: Query<'w, 's, (), With<NexusParticleEmitter>>,
     batches: ResMut<'w, Messages<NexusParticleBatch>>,
 }
@@ -376,34 +420,61 @@ fn seal(
     time: Res<Time<Fixed>>,
     status: Res<NexusPhysicsStatus>,
     limit: Res<PendingTicks>,
-    mut changed: ResMut<ChangedTopology>,
+    mut topology: ResMut<AuthoredTopology>,
     mut authored: Authored,
 ) {
     let mut bridge = status.0.lock().expect("Nexus planar bridge");
     if !check_capacity(&mut bridge, limit.0) {
         return;
     }
-    if bridge.sealed != 0 && changed.0 {
-        bridge.progress.error = Some("Nexus planar rigid topology is sealed after tick 1".into());
-        return;
-    }
-    let scene = (bridge.sealed == 0).then(|| Scene {
-        bodies: authored
+    let scene = if bridge.sealed == 0 {
+        let bodies: Vec<_> = authored
             .bodies
             .iter()
             .map(
                 |(entity, kind, collider, transform, parented, boundary)| Body {
                     entity,
-                    kind: *kind,
-                    collider: *collider,
                     transform: *transform,
-                    parented,
-                    boundary: boundary.copied(),
+                    topology: BodyTopology::capture(kind, collider, parented, boundary),
                 },
             )
-            .collect(),
-        joints: authored.joints.iter().copied().collect(),
-    });
+            .collect();
+        topology
+            .bodies
+            .extend(bodies.iter().map(|body| (body.entity, body.topology)));
+        let joints = authored
+            .joints
+            .iter()
+            .map(|(entity, joint)| {
+                topology.joints.insert(entity, *joint);
+                *joint
+            })
+            .collect();
+        Some(Scene { bodies, joints })
+    } else {
+        let changed_body = topology.dirty_bodies.iter().copied().find(|&entity| {
+            let current = authored.bodies.get(entity).ok().map(
+                |(_, kind, collider, _, parented, boundary)| {
+                    BodyTopology::capture(kind, collider, parented, boundary)
+                },
+            );
+            topology.bodies.get(&entity).copied() != current
+        });
+        let changed_joint = topology.dirty_joints.iter().copied().find(|&entity| {
+            let current = authored.joints.get(entity).ok().map(|(_, joint)| joint);
+            topology.joints.get(&entity) != current
+        });
+        if let Some((entity, kind)) = changed_body
+            .map(|entity| (entity, "body"))
+            .or_else(|| changed_joint.map(|entity| (entity, "joint")))
+        {
+            bridge.progress.error = Some(format!(
+                "Nexus planar rigid topology is sealed after tick 1 (changed {kind} {entity})"
+            ));
+            return;
+        }
+        None
+    };
     let batches: Vec<_> = authored.batches.drain().collect();
     if let Some(batch) = batches
         .iter()
@@ -423,7 +494,8 @@ fn seal(
         scene,
         batches,
     });
-    changed.0 = false;
+    topology.dirty_bodies.clear();
+    topology.dirty_joints.clear();
 }
 
 #[derive(Resource)]
@@ -545,7 +617,7 @@ impl Runtime {
         let boundary_count = scene
             .bodies
             .iter()
-            .filter(|body| body.boundary.is_some())
+            .filter(|body| body.topology.boundary.is_some())
             .count();
         if boundary_count > MAX_COLLISION_BODIES || (boundary_count > 0 && settings.mpm.is_none()) {
             return Err("invalid Nexus planar MPM boundary reservation".into());
@@ -553,11 +625,14 @@ impl Runtime {
         let mut ids = EntityHashMap::default();
         for Body {
             entity,
-            kind,
-            collider: shape,
             transform,
-            parented,
-            boundary,
+            topology:
+                BodyTopology {
+                    kind,
+                    collider: shape,
+                    parented,
+                    boundary,
+                },
         } in scene.bodies
         {
             let rotation = transform.rotation.to_scaled_axis();
@@ -916,5 +991,89 @@ mod tests {
         assert_eq!(bridge.sealed, 3);
         let elapsed: Vec<_> = bridge.deck.iter().map(|tick| tick.duration).collect();
         assert_eq!(elapsed, [20, 10, 10].map(Duration::from_millis));
+    }
+
+    #[test]
+    fn unchanged_effective_topology_allows_helper_and_transient_entities() {
+        let mut app = app(10, 10);
+        let collider = NexusCollider::rectangle(Vec2::ONE);
+        let body = app
+            .world_mut()
+            .spawn((NexusRigidBody::Fixed, collider))
+            .id();
+        let other = app
+            .world_mut()
+            .spawn((NexusRigidBody::Dynamic, collider))
+            .id();
+        let joint = NexusFixedJoint {
+            first: body,
+            second: other,
+            anchor_first: Vec2::ZERO,
+            anchor_second: Vec2::Y,
+        };
+        app.world_mut().spawn(joint);
+        app.update();
+
+        app.add_systems(
+            FixedUpdate,
+            (move |mut commands: Commands| {
+                commands.spawn(collider);
+                commands
+                    .spawn((NexusRigidBody::Dynamic, collider))
+                    .despawn();
+                commands.spawn(joint).despawn();
+                commands
+                    .entity(body)
+                    .remove::<NexusCollider>()
+                    .insert(collider);
+            })
+            .in_set(NexusFixedInput),
+        );
+        app.update();
+
+        let bridge = app
+            .world()
+            .resource::<NexusPhysicsStatus>()
+            .0
+            .lock()
+            .unwrap();
+        assert!(bridge.progress.error.is_none());
+        assert_eq!(bridge.sealed, 2);
+        assert!(bridge.deck[1].scene.is_none());
+    }
+
+    #[test]
+    fn removing_a_required_component_from_a_sealed_body_is_rejected() {
+        fn check<B: Bundle>() {
+            let mut app = app(10, 10);
+            let entity = app
+                .world_mut()
+                .spawn((NexusRigidBody::Fixed, NexusCollider::rectangle(Vec2::ONE)))
+                .id();
+            app.update();
+            app.world_mut().entity_mut(entity).remove::<B>();
+            app.update();
+
+            let bridge = app
+                .world()
+                .resource::<NexusPhysicsStatus>()
+                .0
+                .lock()
+                .unwrap();
+            assert_eq!(bridge.sealed, 1);
+            assert_eq!(
+                bridge.progress.error.as_deref(),
+                Some(
+                    format!(
+                        "Nexus planar rigid topology is sealed after tick 1 (changed body {entity})"
+                    )
+                    .as_str()
+                )
+            );
+        }
+
+        check::<Transform>();
+        check::<NexusCollider>();
+        check::<NexusRigidBody>();
     }
 }

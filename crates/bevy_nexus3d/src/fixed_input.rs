@@ -2,7 +2,10 @@ use std::{collections::VecDeque, sync::Mutex, time::Duration};
 
 use bevy::{
     camera::visibility::NoFrustumCulling,
-    ecs::{entity::EntityHashSet, system::SystemParam},
+    ecs::{
+        entity::{EntityHashMap, EntityHashSet},
+        system::SystemParam,
+    },
     prelude::*,
 };
 use nexus_rbd3d::rapier::dynamics::GenericJoint;
@@ -104,6 +107,8 @@ pub enum NexusJointKind {
 }
 
 /// Joint authored between two rigid-body entities before the first physics tick.
+/// The descriptor must use enabled joints, default contact behavior and
+/// default joint softness. Custom metadata belongs in an ECS component.
 #[derive(Clone, Copy, Component, Debug, PartialEq)]
 #[component(immutable)]
 pub struct NexusJoint {
@@ -166,7 +171,10 @@ struct DirtyBodies {
 }
 
 #[derive(Default, Resource)]
-struct DirtyJoints(DirtyBodies);
+struct DirtyJoints {
+    dirty: DirtyBodies,
+    sealed: EntityHashMap<NexusJoint>,
+}
 
 impl DirtyBodies {
     fn mark(&mut self, entity: Entity) {
@@ -191,13 +199,31 @@ pub(crate) fn install(app: &mut App, shared: std::sync::Arc<Mutex<FixedQueue>>, 
         .add_observer(on_insert::<ChildOf>)
         .add_observer(on_remove::<ChildOf>)
         .add_observer(
+            |event: On<Insert<Transform>>,
+             bodies: Query<(), With<NexusRigidBody>>,
+             mut dirty: ResMut<DirtyBodies>| {
+                if bodies.contains(event.entity) {
+                    dirty.mark(event.entity);
+                }
+            },
+        )
+        .add_observer(
+            |event: On<Remove<Transform>>,
+             bodies: Query<(), With<NexusRigidBody>>,
+             mut dirty: ResMut<DirtyBodies>| {
+                if bodies.contains(event.entity) {
+                    dirty.mark(event.entity);
+                }
+            },
+        )
+        .add_observer(
             |event: On<Insert<NexusJoint>>, mut dirty: ResMut<DirtyJoints>| {
-                dirty.0.mark(event.entity)
+                dirty.dirty.mark(event.entity)
             },
         )
         .add_observer(
             |event: On<Remove<NexusJoint>>, mut dirty: ResMut<DirtyJoints>| {
-                dirty.0.mark(event.entity)
+                dirty.dirty.mark(event.entity)
             },
         )
         .configure_sets(FixedUpdate, NexusFixedInput.run_if(can_author))
@@ -283,13 +309,14 @@ fn seal_tick(
         return;
     }
 
-    if !dirty.initial {
+    let initial = !dirty.initial;
+    if initial {
         for (entity, ..) in &bodies {
             dirty.mark(entity);
         }
         dirty.initial = true;
         for (joint, _) in &joints {
-            dirty_joints.0.mark(joint);
+            dirty_joints.dirty.mark(joint);
         }
     }
 
@@ -314,13 +341,22 @@ fn seal_tick(
         }
     }
     dirty.marked.clear();
-    let joints = dirty_joints
-        .0
+    let DirtyJoints { dirty, sealed } = &mut *dirty_joints;
+    let joints = dirty
         .order
         .drain(..)
-        .map(|entity| (entity, joints.get(entity).ok().map(|(_, joint)| *joint)))
+        .filter_map(|entity| {
+            let current = joints.get(entity).ok().map(|(_, joint)| *joint);
+            if current == sealed.get(&entity).copied() {
+                return None;
+            }
+            if initial && let Some(joint) = current {
+                sealed.insert(entity, joint);
+            }
+            Some((entity, current))
+        })
         .collect();
-    dirty_joints.0.marked.clear();
+    dirty.marked.clear();
     #[cfg(feature = "mpm")]
     let particles: Vec<_> = particles.drain().collect();
     #[cfg(feature = "mpm")]
@@ -430,6 +466,64 @@ mod tests {
         assert_eq!(shared.sealed, 3);
         let elapsed: Vec<_> = shared.packets.iter().map(|tick| tick.duration).collect();
         assert_eq!(elapsed, [20, 10, 10].map(Duration::from_millis));
+    }
+
+    #[test]
+    fn removing_transform_retires_body_and_restoring_it_captures_new_pose() {
+        let (mut app, shared) = app(8);
+        let entity = app
+            .world_mut()
+            .spawn((NexusRigidBody::Dynamic, NexusCollider::ball(0.5)))
+            .id();
+        app.update();
+        app.world_mut().entity_mut(entity).remove::<Transform>();
+        app.update();
+        let pose = Transform::from_xyz(2.0, 3.0, 4.0);
+        app.world_mut().entity_mut(entity).insert(pose);
+        app.update();
+
+        let shared = shared.lock().unwrap();
+        assert_eq!(shared.packets[0].captures[0].entity, entity);
+        assert_eq!(shared.packets[1].removals, [entity]);
+        assert!(shared.packets[1].captures.is_empty());
+        assert_eq!(shared.packets[2].captures[0].initial_pose, pose);
+    }
+
+    #[test]
+    fn coalesces_joint_replacement_and_temporary_joint_at_seal() {
+        let (mut app, shared) = app(8);
+        let parent = app.world_mut().spawn_empty().id();
+        let child = app.world_mut().spawn_empty().id();
+        let description = NexusJoint {
+            parent,
+            child,
+            kind: NexusJointKind::Impulse,
+            data: GenericJoint::default(),
+        };
+        let joint = app.world_mut().spawn(description).id();
+        app.update();
+        app.add_systems(
+            FixedUpdate,
+            (move |mut commands: Commands, mut once: Local<bool>| {
+                if std::mem::replace(&mut *once, true) {
+                    return;
+                }
+                commands.spawn(description).despawn();
+                commands
+                    .entity(joint)
+                    .remove::<NexusJoint>()
+                    .insert(description);
+            })
+            .in_set(NexusFixedInput),
+        );
+        app.update();
+        app.world_mut().entity_mut(joint).remove::<NexusJoint>();
+        app.update();
+
+        let shared = shared.lock().unwrap();
+        assert_eq!(shared.packets[0].joints, [(joint, Some(description))]);
+        assert!(shared.packets[1].joints.is_empty());
+        assert_eq!(shared.packets[2].joints, [(joint, None)]);
     }
 
     #[test]
