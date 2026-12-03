@@ -93,7 +93,7 @@ impl Snapshot {
         let frame = &self.bevy;
         let physics = &self.physics;
         let rate = match (frame.wall_fps, frame.mean_wall_ms) {
-            (Some(fps), Some(ms)) => format!("{fps:.1} FPS  ·  {ms:.2} ms/frame"),
+            (Some(fps), Some(ms)) => format!("{fps:.1} FPS | {ms:.2} ms/frame"),
             _ => "Wall frame timing warming up".into(),
         };
         let execution = if physics.error.is_some() {
@@ -101,7 +101,7 @@ impl Snapshot {
         } else if physics.shared_device && physics.observation.is_some() {
             "Shared GPU"
         } else if physics.shared_device && physics.submitted_tick > 0 {
-            "Shared GPU · awaiting observation"
+            "Shared GPU | awaiting observation"
         } else if physics.shared_device {
             "Shared device ready"
         } else {
@@ -110,9 +110,9 @@ impl Snapshot {
         let device = self.device.as_ref().map_or_else(
             || "Adapter pending".into(),
             |device| match &device.adapter {
-                Some(name) => format!("{} · {name} ({})", device.wgpu_backend, device.device_type),
+                Some(name) => format!("{} | {name} ({})", device.wgpu_backend, device.device_type),
                 None => format!(
-                    "{} · {} · name unavailable",
+                    "{} | {} | name unavailable",
                     device.wgpu_backend, device.device_type
                 ),
             },
@@ -126,13 +126,13 @@ impl Snapshot {
             None if physics.error.is_some() => "unavailable after failure".into(),
             None => "awaiting sampled tick".into(),
         };
-        let paused = if physics.paused { " · paused" } else { "" };
+        let paused = if physics.paused { " | paused" } else { "" };
         let joint_count = physics.impulse_joints + physics.articulated_joints;
         let update = ms(frame.previous_update_wall_ms);
         let render = ms(frame.render.extract_commands_to_post_cleanup_wall_ms);
         let tick = physics.submitted_tick;
         let mut text = format!(
-            "{rate}\n{execution} · {device}\nTick {tick} · {:.0} Hz fixed{paused}\nBodies {} · joints {joint_count} · particles {}\nNexus CPU step {cpu} · GPU {gpu}\nBevy Update {update} · Render {render}\nH HUD · D details · Space pause · N step",
+            "{rate}\n{execution} | {device}\nTick {tick} | {:.0} Hz fixed{paused}\nBodies {} | joints {joint_count} | particles {}\nNexus CPU step {cpu} | GPU {gpu}\nBevy Update {update} | Render {render}\nH HUD | D details | Space pause | N step",
             physics.fixed_hz, physics.bodies, physics.particles,
         );
         if detail {
@@ -144,7 +144,7 @@ impl Snapshot {
                 .map_or_else(|| "pending".into(), |ticks| ticks.to_string());
             let _ = write!(
                 text,
-                "\nBevy frames {} · render frames {} · entities {entities}\nFixedUpdate iterations {} · FixedPostUpdate backlog {} ticks\nObservation age {age} ticks · mapped {} B",
+                "\nBevy frames {} | render frames {} | entities {entities}\nFixedUpdate {} | FixedPostUpdate backlog {} ticks\nObservation age {age} ticks | mapped {} B",
                 frame.main_frames,
                 frame.render.completed_frames,
                 frame.fixed_update_iterations,
@@ -158,11 +158,11 @@ impl Snapshot {
             );
             let _ = write!(
                 text,
-                "\nReserved {} bodies · configured {} pairs",
+                "\nReserved {} bodies | configured {} pairs",
                 physics.body_reservation, physics.configured_pair_capacity
             );
             if let Some(particles) = physics.particle_reservation {
-                let _ = write!(text, " · {particles} particles");
+                let _ = write!(text, " | {particles} particles");
             }
             let _ = write!(
                 text,
@@ -170,7 +170,7 @@ impl Snapshot {
                 physics.rigid_solver_substeps
             );
             if let Some(substeps) = physics.mpm_solver_substeps {
-                let _ = write!(text, " · MPM substeps {substeps}");
+                let _ = write!(text, " | MPM substeps {substeps}");
             }
             if let Some(observation) = &physics.observation {
                 let capacity = observation
@@ -181,7 +181,7 @@ impl Snapshot {
                     .map_or_else(|| "healthy".into(), |tick| format!("invalid at {tick}"));
                 let _ = write!(
                     text,
-                    "\nSample {} · peak pairs {}{capacity} · {health}",
+                    "\nSample {} | peak pairs {}{capacity} | {health}",
                     observation.tick, observation.peak_pairs
                 );
             }
@@ -430,7 +430,7 @@ fn spawn_hud(mut commands: Commands) {
                 position_type: PositionType::Absolute,
                 top: px(10),
                 left: px(10),
-                width: px(440),
+                width: px(460),
                 max_width: percent(94),
                 max_height: percent(96),
                 padding: UiRect::axes(px(12), px(8)),
