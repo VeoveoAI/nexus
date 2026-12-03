@@ -37,6 +37,11 @@ name = "compound-colliders"
 path = "examples/compound_colliders.rs"
 required-features = ["gallery"]
 
+[[example]]
+name = "pyramid"
+path = "examples/pyramid.rs"
+required-features = ["gallery"]
+
 [[bin]]
 name = "nexus-bevy-reference"
 path = "src/bin/reference.rs"

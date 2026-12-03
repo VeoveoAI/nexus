@@ -470,6 +470,18 @@ examples under one local index. Each entry uses the same standalone page
 and its own generated Wasm bundle. The in-canvas diagnostics supply the live
 statistics.
 
+The Pyramid example follows the 50-layer upstream `rbd_pyramid3.rs`.
+It authors a fixed floor followed by 42,925 cuboids in ascending layer,
+row and column order. It reserves 42,926 bodies and 170,000 collision pairs
+and uses the ordinary single-collider path. Successive layers preserve
+the upstream 2.5 m spacing and 1.25 m inset. One shared cube mesh and a
+small palette present the stack. The exact probes name cubes at
+`(layer, row, column)` coordinates `(0, 25, 25)`, `(1, 25, 25)`,
+`(25, 37, 37)` and `(49, 49, 49)` and request GPU body-origin bounds.
+The example preserves the viewer's Coulomb first tick and Simplified
+friction from the second tick. The standard gallery diagnostics and
+controls apply to both native and WASM builds.
+
 Before expanding the gallery, run each example from the public crate API on
 Bevy `=0.20.1`. Compare authored settings and named measurements against an
 upstream reference run, recording numerical tolerances and native and Chrome

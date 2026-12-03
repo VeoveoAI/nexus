@@ -141,6 +141,15 @@ change rigid contact friction for that iteration. Box pile and Compound
 colliders begin with Coulomb and switch to Simplified before tick 2,
 matching the upstream viewer.
 
+[Pyramid](examples/pyramid.rs) uses the same friction sequence for the
+upstream 50-layer stack. It reserves 42,926 bodies including the floor and
+170,000 collision pairs. The exact probe records four cubes from base to
+apex and GPU body-origin bounds.
+
+```sh
+cargo run --locked --release -p bevy_nexus3d --features gallery --example pyramid -- --probe-ticks 1,60,240,600
+```
+
 Use `-- --probe-ticks 1,2,3,999,1000 --fixed-per-frame 4 --screenshot /tmp/dynamic.png`
 for a finite native Dynamic insertion run. The examples emit a
 `NEXUS_GALLERY_REPORT` with actual checkpoint receipts, selected poses,
