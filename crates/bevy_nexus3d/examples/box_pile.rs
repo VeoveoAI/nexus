@@ -5,7 +5,8 @@ mod common;
 use bevy::prelude::*;
 use bevy_nexus3d::{
     CoefficientCombineRule, FrictionModel, Group, InteractionGroups, InteractionTestMode,
-    NexusCollider, NexusPhysicsSettings, NexusPhysicsStatus, NexusRigidBody, NexusVisual,
+    NexusCollider, NexusFixedInput, NexusPhysicsSettings, NexusPhysicsStatus, NexusRigidBody,
+    NexusVisual,
 };
 
 fn main() -> AppExit {
@@ -14,14 +15,23 @@ fn main() -> AppExit {
         NexusPhysicsSettings {
             body_capacity: 4_001,
             collision_pair_capacity: 130_000,
-            friction_model: FrictionModel::Simplified,
+            friction_model: FrictionModel::Coulomb,
             observe_body_bounds: true,
             gravity: Vec3::new(0.0, 0.0, -10.0),
             ..default()
         },
     )
     .add_systems(Startup, setup)
+    .add_systems(FixedUpdate, match_upstream_friction.in_set(NexusFixedInput))
     .run()
+}
+
+fn match_upstream_friction(mut tick: Local<u64>, mut settings: ResMut<NexusPhysicsSettings>) {
+    *tick += 1;
+    if *tick == 2 {
+        // The upstream viewer switches friction during sync after its first step.
+        settings.friction_model = FrictionModel::Simplified;
+    }
 }
 
 fn setup(

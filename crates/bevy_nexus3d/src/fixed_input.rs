@@ -9,6 +9,8 @@ use bevy::{
     prelude::*,
 };
 use nexus_rbd3d::rapier::dynamics::GenericJoint;
+
+use crate::{FrictionModel, NexusPhysicsSettings};
 use nexus_rbd3d::rapier::{dynamics::CoefficientCombineRule, geometry::InteractionGroups};
 
 #[cfg(feature = "mpm")]
@@ -142,6 +144,7 @@ pub(crate) struct BodyDescription {
 pub(crate) struct FixedPacket {
     pub tick: u64,
     pub duration: Duration,
+    pub friction_model: FrictionModel,
     pub captures: Vec<BodyDescription>,
     pub removals: Vec<Entity>,
     pub joints: Vec<(Entity, Option<NexusJoint>)>,
@@ -185,7 +188,8 @@ impl DirtyBodies {
 }
 
 pub(crate) fn install(app: &mut App, shared: std::sync::Arc<Mutex<FixedQueue>>, capacity: usize) {
-    app.insert_resource(InputQueue { shared, capacity })
+    app.init_resource::<NexusPhysicsSettings>()
+        .insert_resource(InputQueue { shared, capacity })
         .init_resource::<DirtyBodies>()
         .init_resource::<DirtyJoints>()
         .add_observer(on_insert::<NexusRigidBody>)
@@ -289,6 +293,7 @@ struct AuthoredInputs<'w, 's> {
 
 fn seal_tick(
     time: Res<Time<Fixed>>,
+    settings: Res<NexusPhysicsSettings>,
     input: Res<InputQueue>,
     mut dirty: ResMut<DirtyBodies>,
     mut dirty_joints: ResMut<DirtyJoints>,
@@ -374,6 +379,7 @@ fn seal_tick(
     shared.packets.push_back(FixedPacket {
         tick,
         duration: time.delta(),
+        friction_model: settings.friction_model,
         captures,
         removals,
         joints,
@@ -466,6 +472,41 @@ mod tests {
         assert_eq!(shared.sealed, 3);
         let elapsed: Vec<_> = shared.packets.iter().map(|tick| tick.duration).collect();
         assert_eq!(elapsed, [20, 10, 10].map(Duration::from_millis));
+    }
+
+    #[test]
+    fn catch_up_preserves_the_requested_friction_model_on_each_tick() {
+        let (mut app, shared) = app(8);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            30,
+        )));
+        app.add_systems(
+            FixedUpdate,
+            (|mut tick: Local<u64>, mut settings: ResMut<NexusPhysicsSettings>| {
+                *tick += 1;
+                if *tick == 2 {
+                    settings.friction_model = FrictionModel::Simplified;
+                }
+            })
+            .in_set(NexusFixedInput),
+        );
+
+        app.update();
+
+        let shared = shared.lock().unwrap();
+        let models: Vec<_> = shared
+            .packets
+            .iter()
+            .map(|tick| tick.friction_model)
+            .collect();
+        assert_eq!(
+            models,
+            [
+                FrictionModel::Coulomb,
+                FrictionModel::Simplified,
+                FrictionModel::Simplified,
+            ]
+        );
     }
 
     #[test]

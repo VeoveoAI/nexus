@@ -50,8 +50,9 @@ mod particle_draw;
 #[path = "physics/visual.rs"]
 mod visual;
 
-/// Startup reservations and solver settings for one Nexus world.
+/// Configuration for one Nexus world.
 /// Insert before the app starts, either before or after plugin registration.
+/// Friction mode is the only field sampled on every fixed tick.
 #[derive(Clone, Resource)]
 pub struct NexusPhysicsSettings {
     pub body_capacity: u32,
@@ -60,6 +61,7 @@ pub struct NexusPhysicsSettings {
     pub substeps: u32,
     pub pending_ticks: usize,
     pub gravity: Vec3,
+    /// Rigid contact mode for the next fixed packet sealed by the adapter.
     pub friction_model: FrictionModel,
     /// Include GPU-reduced body-origin bounds in each asynchronous observation.
     pub observe_body_bounds: bool,
@@ -98,6 +100,8 @@ pub struct NexusPhysicsProgress {
     pub moved_slots: u64,
     pub shared_device: bool,
     pub deterministic: bool,
+    /// Rigid contact mode recorded for the latest submitted tick.
+    pub friction_model: Option<FrictionModel>,
     pub impulse_joints: usize,
     pub multibody_joints: usize,
     pub multibodies: usize,
@@ -546,7 +550,13 @@ impl BodySlots {
 }
 
 impl Runtime {
-    fn step(&mut self, tick: u64, seconds: f32, substeps: u32) -> Result<(), String> {
+    fn step(
+        &mut self,
+        tick: u64,
+        seconds: f32,
+        substeps: u32,
+        friction_model: FrictionModel,
+    ) -> Result<(), String> {
         #[cfg(feature = "mpm")]
         let has_mpm = self.scene.mpm.is_some();
         #[cfg(not(feature = "mpm"))]
@@ -554,11 +564,13 @@ impl Runtime {
         if self.slots.in_slot.is_empty() && !has_mpm {
             return Ok(());
         }
-        self.scene
-            .rbd
-            .as_mut()
-            .expect("Nexus rigid-body state")
-            .set_timestep(&self.backend, seconds, substeps);
+        let rbd = self.scene.rbd.as_mut().expect("Nexus rigid-body state");
+        rbd.set_timestep(&self.backend, seconds, substeps);
+        if rbd.friction_model() != friction_model {
+            rbd.set_friction_model(&self.backend, friction_model);
+            // Coupled steps call finalize_now, which reapplies this model.
+            self.scene.set_rbd_friction_model(friction_model);
+        }
         let timestamps = self.timing.begin(tick);
         let timed = timestamps.is_some();
         if has_mpm {
@@ -695,7 +707,6 @@ impl Runtime {
         self.sealed_topology = coupled || joints.iter().any(|(_, joint)| joint.is_some());
         if self.sealed_topology {
             self.scene.set_rbd_timestep(seconds, settings.substeps);
-            self.scene.set_rbd_friction_model(settings.friction_model);
             let mut handles = EntityHashMap::default();
             for (description, (body, collider, local_pose)) in bodies.iter().zip(pairs) {
                 let mut collider = collider.clone();
@@ -762,7 +773,6 @@ impl Runtime {
             ));
         }
         state.set_gravity(&self.backend, settings.gravity.to_array());
-        state.set_friction_model(&self.backend, settings.friction_model);
         self.scene
             .set_deterministic(&self.backend, settings.deterministic);
         self.audit = Some(audit::Audit::new(
@@ -817,6 +827,7 @@ impl Runtime {
         }
         let seconds = packet.duration.as_secs_f32();
         if packet.tick == 1 {
+            self.scene.set_rbd_friction_model(packet.friction_model);
             self.begin_world(
                 settings,
                 device,
@@ -878,7 +889,12 @@ impl Runtime {
         }
         #[cfg(feature = "mpm")]
         self.add_particle_batches(packet.particles, settings.mpm.as_ref(), seconds)?;
-        self.step(packet.tick, seconds, settings.substeps)?;
+        self.step(
+            packet.tick,
+            seconds,
+            settings.substeps,
+            packet.friction_model,
+        )?;
         self.audit.as_ref().expect("Nexus tick audit").record(
             device,
             queue,
@@ -892,6 +908,7 @@ impl Runtime {
 
         let mut progress = status.progress.lock().expect("Nexus progress lock");
         progress.submitted_tick = packet.tick;
+        progress.friction_model = Some(packet.friction_model);
         progress.active_bodies = self.slots.in_slot.len();
         progress.additions += pairs.len() as u64;
         if packet.tick == 1 && self.sealed_topology {

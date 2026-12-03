@@ -20,7 +20,7 @@ use bevy_nexus_shared::{
     navigation::{GalleryNavigationPlugin, GalleryPlayback, orbit_camera},
 };
 use bevy_nexus3d::{
-    NexusFixedInput, NexusPhysicsPlugin, NexusPhysicsSettings, NexusPhysicsStatus,
+    FrictionModel, NexusFixedInput, NexusPhysicsPlugin, NexusPhysicsSettings, NexusPhysicsStatus,
     nexus_wgpu_settings,
 };
 
@@ -229,6 +229,13 @@ fn report(
         "tick": sample.tick, "pass_count": sample.pass_count, "pass_capacity": sample.pass_capacity,
         "pass_sum_ms": sample.pass_sum_ms, "unavailable": sample.unavailable,
     }));
+    let friction_model = progress.friction_model.map(|model| {
+        if model == FrictionModel::Simplified {
+            "simplified"
+        } else {
+            "coulomb"
+        }
+    });
     let observation = progress.latest_observation.as_ref().map(|sample| serde_json::json!({
         "tick": sample.tick,
         "poses": sample.poses.iter().map(|p| serde_json::json!({
@@ -303,7 +310,7 @@ fn report(
                 "multibodies": progress.multibodies, "multibody_dofs": progress.multibody_dofs,
                 "gpu_rigid_impulse_joints": progress.gpu_rigid_impulse_joints,
                 "gpu_multibody_dof_slots_per_batch": progress.gpu_multibody_dof_slots_per_batch,
-                "particles": progress.particles,
+                "particles": progress.particles, "friction_model": friction_model,
                 "wall_frame_delta_ms": wall_frame_delta_ms,
                 "clock_frame_delta_ms": clock_frame_delta_ms,
                 "gpu_step_timing": gpu_step,
@@ -365,7 +372,7 @@ fn report(
         "particles": progress.particles,
         "removals": progress.removals, "moved_slots": progress.moved_slots,
         "shared_device": progress.shared_device, "ready": progress.ready, "error": failure,
-        "deterministic": progress.deterministic,
+        "deterministic": progress.deterministic, "friction_model": friction_model,
         "mapped_readback_bytes": progress.mapped_readback_bytes,
         "encode_submit_cpu_ms": progress.encode_submit_cpu_ms,
         "gpu_step_timing": gpu_step,
