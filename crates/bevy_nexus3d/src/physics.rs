@@ -28,9 +28,8 @@ const AUDIT_INTERVAL: u64 = 60;
 use crate::{
     WORKGROUP_STORAGE_BYTES,
     fixed_input::{
-        self, BodyDescription, BodyEdit, FixedPacket, FixedQueue, NexusCollider,
-        NexusColliderShape, NexusInitialVelocity, NexusJoint, NexusJointKind, NexusRigidBody,
-        NexusVisual,
+        self, BodyDescription, FixedPacket, FixedQueue, NexusCollider, NexusColliderShape,
+        NexusInitialVelocity, NexusJoint, NexusJointKind, NexusRigidBody, NexusVisual,
     },
 };
 
@@ -464,40 +463,39 @@ struct Edits {
 }
 
 impl BodySlots {
-    fn plan(&self, edits: Vec<BodyEdit>, capacity: u32) -> Result<Edits, String> {
-        let mut plan = Edits::default();
-        for edit in edits {
-            match edit {
-                BodyEdit::Capture(body) => {
-                    if let Some(existing) = self.by_entity.get(&body.entity) {
-                        let physical_changed = existing.body != body.body
-                            || existing.collider != body.collider
-                            || existing.velocity != body.velocity;
-                        let physical_changed = physical_changed || body.parented;
-                        #[cfg(feature = "mpm")]
-                        let physical_changed =
-                            physical_changed || existing.boundary != body.boundary;
-                        if physical_changed {
-                            return Err(format!(
-                                "live body or collider edit is unsupported for {}",
-                                body.entity
-                            ));
-                        }
-                        if existing.visual != body.visual
-                            || existing.scale != body.initial_pose.scale
-                        {
-                            plan.visuals
-                                .push((body.entity, body.visual, body.initial_pose.scale));
-                        }
-                    } else {
-                        plan.append.push(body);
-                    }
-                }
-                BodyEdit::Remove(entity) => {
-                    if let Some(existing) = self.by_entity.get(&entity) {
-                        plan.remove.push((entity, existing.index));
-                    }
-                }
+    fn plan(
+        &self,
+        captures: Vec<BodyDescription>,
+        removals: &[Entity],
+        capacity: u32,
+    ) -> Result<Edits, String> {
+        let mut plan = Edits {
+            remove: removals
+                .iter()
+                .filter_map(|&entity| self.by_entity.get(&entity).map(|slot| (entity, slot.index)))
+                .collect(),
+            ..Edits::default()
+        };
+        for body in captures {
+            let Some(existing) = self.by_entity.get(&body.entity) else {
+                plan.append.push(body);
+                continue;
+            };
+            let physical_changed = existing.body != body.body
+                || existing.collider != body.collider
+                || existing.velocity != body.velocity
+                || body.parented;
+            #[cfg(feature = "mpm")]
+            let physical_changed = physical_changed || existing.boundary != body.boundary;
+            if physical_changed {
+                return Err(format!(
+                    "live body or collider edit is unsupported for {}",
+                    body.entity
+                ));
+            }
+            if existing.visual != body.visual || existing.scale != body.initial_pose.scale {
+                plan.visuals
+                    .push((body.entity, body.visual, body.initial_pose.scale));
             }
         }
         let count = self.in_slot.len() - plan.remove.len() + plan.append.len();
@@ -788,7 +786,9 @@ impl Runtime {
         if packet.tick != self.next_tick {
             return Err(format!("expected input for tick {}", self.next_tick));
         }
-        let plan = self.slots.plan(packet.edits, settings.body_capacity)?;
+        let plan = self
+            .slots
+            .plan(packet.captures, &packet.removals, settings.body_capacity)?;
         let pairs: Vec<_> = plan
             .append
             .iter()
@@ -1156,19 +1156,13 @@ mod tests {
         slots.add(second.clone(), 1);
         slots.add(third.clone(), 2);
 
-        let rejected = slots.plan(vec![BodyEdit::Capture(fourth.clone())], 3);
+        let rejected = slots.plan(vec![fourth.clone()], &[], 3);
         assert!(rejected.is_err());
         assert_eq!(slots.by_entity[&third.entity].index, 2);
         assert_eq!(slots.in_slot.len(), 3);
 
         let plan = slots
-            .plan(
-                vec![
-                    BodyEdit::Remove(first.entity),
-                    BodyEdit::Capture(fourth.clone()),
-                ],
-                3,
-            )
+            .plan(vec![fourth.clone()], &[first.entity], 3)
             .unwrap();
         slots.remove(&plan.remove, &[(2, 0)]);
         slots.add(fourth.clone(), 2);

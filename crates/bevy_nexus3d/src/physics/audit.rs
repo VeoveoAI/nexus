@@ -203,7 +203,7 @@ impl Audit {
         let particles = scene
             .mpm
             .as_ref()
-            .filter(|mpm| self.observe_particles && mpm.particles.len() > 0);
+            .filter(|mpm| self.observe_particles && !mpm.particles.is_empty());
         #[cfg(feature = "mpm")]
         let particle_slots = particles.map(|mpm| {
             let last = (mpm.particles.len() - 1) as u32;

@@ -133,17 +133,12 @@ pub(crate) struct BodyDescription {
     pub boundary: Option<NexusMpmBoundary>,
 }
 
-#[derive(Debug, PartialEq)]
-pub(crate) enum BodyEdit {
-    Capture(BodyDescription),
-    Remove(Entity),
-}
-
 #[derive(Debug)]
 pub(crate) struct FixedPacket {
     pub tick: u64,
     pub duration: Duration,
-    pub edits: Vec<BodyEdit>,
+    pub captures: Vec<BodyDescription>,
+    pub removals: Vec<Entity>,
     pub joints: Vec<(Entity, Option<NexusJoint>)>,
     #[cfg(feature = "mpm")]
     pub particles: Vec<NexusParticleBatch>,
@@ -298,12 +293,12 @@ fn seal_tick(
         }
     }
 
-    let edits = dirty
-        .order
-        .drain(..)
-        .map(|entity| match bodies.get(entity) {
+    let mut captures = Vec::new();
+    let mut removals = Vec::new();
+    for entity in dirty.order.drain(..) {
+        match bodies.get(entity) {
             Ok((_, body, collider, initial_pose, visual, velocity, parented)) => {
-                BodyEdit::Capture(BodyDescription {
+                captures.push(BodyDescription {
                     entity,
                     body: *body,
                     collider: *collider,
@@ -313,11 +308,11 @@ fn seal_tick(
                     parented,
                     #[cfg(feature = "mpm")]
                     boundary: boundaries.get(entity).ok().copied(),
-                })
+                });
             }
-            Err(_) => BodyEdit::Remove(entity),
-        })
-        .collect();
+            Err(_) => removals.push(entity),
+        }
+    }
     dirty.marked.clear();
     let joints = dirty_joints
         .0
@@ -343,7 +338,8 @@ fn seal_tick(
     shared.packets.push_back(FixedPacket {
         tick,
         duration: time.timestep(),
-        edits,
+        captures,
+        removals,
         joints,
         #[cfg(feature = "mpm")]
         particles,
@@ -395,21 +391,15 @@ mod tests {
             .iter()
             .map(|packet| {
                 assert_eq!(packet.duration, Duration::from_millis(10));
-                match packet.edits.last().unwrap() {
-                    BodyEdit::Capture(body) => body.entity,
-                    BodyEdit::Remove(_) => panic!("missing spawned body"),
-                }
+                assert_eq!(packet.captures.len(), 1);
+                packet.captures[0].entity
             })
             .collect();
         assert_eq!(shared.packets.len(), 3);
-        assert_eq!(shared.packets[0].edits.len(), 1);
+        assert!(shared.packets[0].removals.is_empty());
         for index in 1..3 {
             assert_eq!(shared.packets[index].tick, index as u64 + 1);
-            assert_eq!(shared.packets[index].edits.len(), 2);
-            assert_eq!(
-                shared.packets[index].edits[0],
-                BodyEdit::Remove(packet_entities[index - 1])
-            );
+            assert_eq!(shared.packets[index].removals, [packet_entities[index - 1]]);
             assert_ne!(packet_entities[index], packet_entities[index - 1]);
         }
     }
