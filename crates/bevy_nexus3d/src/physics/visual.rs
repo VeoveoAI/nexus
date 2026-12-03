@@ -5,21 +5,23 @@ use std::{
 
 use bevy::{
     camera::visibility::ViewVisibility,
+    core_pipeline::schedule::camera_driver,
     ecs::entity::{EntityHashMap, EntityHashSet},
     ecs::system::SystemParam,
     pbr::{MeshInputUniform, MeshUniform, RenderMeshInstances},
     prelude::*,
     render::{
-        Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
+        Extract, ExtractSchedule, RenderApp,
         batching::gpu_preprocessing::{BatchedInstanceBuffers, GpuPreprocessingSupport},
-        renderer::{RenderDevice, RenderQueue},
+        render_resource::update_sparse_buffers,
+        renderer::{RenderContext, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue},
         sync_world::MainEntity,
     },
 };
 use bytemuck::{Pod, Zeroable};
 
 use super::{NexusPhysicsSettings, NexusPhysicsStatus, NexusVisual, Runtime, Slot};
-use crate::graphics::{compute, raw, storage_group, submit_compute};
+use crate::graphics::{compute, raw, storage_group};
 
 // Raw WGSL mirrors the prefix and stride of Bevy 0.20.1's storage record.
 const _: () = assert!(size_of::<MeshInputUniform>() == 112);
@@ -87,10 +89,11 @@ pub(super) fn install(app: &mut App) {
         .init_resource::<ExtractedChanges>()
         .add_systems(ExtractSchedule, extract_mesh_changes)
         .add_systems(
-            Render,
+            RenderGraph,
             present
-                .after(RenderSystems::PrepareResourcesFlush)
-                .before(RenderSystems::Render),
+                .in_set(RenderGraphSystems::Begin)
+                .after(update_sparse_buffers)
+                .before(camera_driver),
         );
 }
 
@@ -116,6 +119,7 @@ fn present(
     settings: Res<NexusPhysicsSettings>,
     status: Res<NexusPhysicsStatus>,
     mut state: Local<Option<Presentation>>,
+    mut context: RenderContext,
 ) {
     let Some(mut runtime) = runtime else { return };
     if status.failed() {
@@ -262,15 +266,19 @@ fn present(
         );
         state.binding = Some((destination.clone(), binding));
     }
-    submit_compute(
-        device,
-        &queue,
-        &state.pipeline,
-        &state.binding.as_ref().expect("mesh binding").1,
-        "Nexus standard mesh pose update",
-        count.div_ceil(64),
-        None,
-    );
+    // Sparse uploads scatter complete mesh records in the same render graph.
+    // Encoding here keeps their GPU writes before this pass and both before
+    // the first mesh-preprocessing consumer. A separate queue submission from
+    // this system would run before Bevy submits its pending graph buffers.
+    let mut pass = context
+        .command_encoder()
+        .begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("Nexus standard mesh pose update"),
+            timestamp_writes: None,
+        });
+    pass.set_pipeline(&state.pipeline);
+    pass.set_bind_group(0, &state.binding.as_ref().expect("mesh binding").1, &[]);
+    pass.dispatch_workgroups(count.div_ceil(64), 1, 1);
 }
 
 fn assign(

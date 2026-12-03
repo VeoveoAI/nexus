@@ -2,13 +2,14 @@ use std::collections::HashMap;
 
 use bevy::{
     asset::embedded_asset,
-    camera::visibility::NoFrustumCulling,
+    camera::{Viewport, visibility::NoFrustumCulling},
     core_pipeline::{Core2d, Core2dSystems, core_2d::CORE_2D_DEPTH_FORMAT},
     ecs::{entity::EntityHashMap, system::SystemParam},
     mesh::MeshTag,
     prelude::*,
     render::{
         Render, RenderApp, RenderSystems,
+        camera::ExtractedCamera,
         render_resource::{AsBindGroup, Buffer},
         renderer::{RenderContext, RenderDevice, ViewQuery},
         view::{ViewDepthStencilTexture, ViewTarget, ViewUniformOffset, ViewUniforms},
@@ -390,6 +391,7 @@ fn draw_particles(
     device: Res<RenderDevice>,
     uniforms: Res<ViewUniforms>,
     view: ViewQuery<(
+        &ExtractedCamera,
         &ViewTarget,
         &ViewDepthStencilTexture,
         &ViewUniformOffset,
@@ -407,7 +409,7 @@ fn draw_particles(
     let Some(uniform) = uniforms.uniforms.buffer() else {
         return;
     };
-    let (target, depth, offset, samples) = view.into_inner();
+    let (camera, target, depth, offset, samples) = view.into_inner();
     let device = device.wgpu_device();
     if particles
         .view_binding
@@ -450,6 +452,21 @@ fn draw_particles(
             occlusion_query_set: None,
             multiview_mask: None,
         });
+    if let Some(Viewport {
+        physical_position,
+        physical_size,
+        depth,
+    }) = &camera.viewport
+    {
+        pass.set_viewport(
+            physical_position.x as f32,
+            physical_position.y as f32,
+            physical_size.x as f32,
+            physical_size.y as f32,
+            depth.start,
+            depth.end,
+        );
+    }
     pass.set_pipeline(&pipeline);
     pass.set_bind_group(
         0,
