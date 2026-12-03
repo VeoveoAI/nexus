@@ -463,7 +463,7 @@ first platform's origin to the second platform's local (0, 0, -6) anchor.
 Their world-space anchor distances and the two signed angles qualify the
 authored limits of ±0.2 radians.
 
-The gallery packages the two dimensional adapters' six standalone WASM
+The gallery packages the two dimensional adapters' standalone WASM
 examples under one local index. Each entry uses the same standalone page
 and its own generated Wasm bundle. The in-canvas diagnostics supply the live
 statistics.

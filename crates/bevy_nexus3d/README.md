@@ -121,6 +121,26 @@ cargo run --locked --release -p bevy_nexus3d --features gallery --example joints
 cargo run --locked --release -p bevy_nexus3d --features gallery --example sand-emitter
 ```
 
+[Compound colliders](examples/compound_colliders.rs) gives each U-shaped
+body three collider children. Attach ordinary direct `ChildOf` entities
+with a `NexusCollider` and a unit-scale local `Transform`. A root may also
+have an inline collider. Set the optional `collider_capacity` separately
+from `body_capacity` for a compound scene, then author its topology before
+the first fixed tick. One shared Bevy mesh presents each U on the GPU.
+
+```sh
+cargo run --locked --release -p bevy_nexus3d --features gallery --example compound-colliders
+```
+
+The scene reserves 10,005 bodies, 30,005 colliders and 280,000 collision
+pairs. A finite probe can sample four named U bodies with
+`-- --probe-ticks 1,60,240,600`. Add `--sample walls` to observe four
+of the fixed body origins instead. The browser uses the same parameters.
+Set `NexusPhysicsSettings::friction_model` in `NexusFixedInput` to
+change rigid contact friction for that iteration. Box pile and Compound
+colliders begin with Coulomb and switch to Simplified before tick 2,
+matching the upstream viewer.
+
 Use `-- --probe-ticks 1,2,3,999,1000 --fixed-per-frame 4 --screenshot /tmp/dynamic.png`
 for a finite native Dynamic insertion run. The examples emit a
 `NEXUS_GALLERY_REPORT` with actual checkpoint receipts, selected poses,
@@ -151,7 +171,7 @@ The browser can request the same checkpoints using
 `window.nexusGallery.status()`. The one-time final framebuffer capture is
 reported separately from the selective physics readback.
 
-### Package the six-example gallery
+### Package the gallery
 
 Install the shader toolchain below, the `wasm32-unknown-unknown` target,
 and `wasm-bindgen-cli` 0.2.129. From the workspace root, package both

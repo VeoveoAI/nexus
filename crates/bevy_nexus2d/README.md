@@ -2,7 +2,9 @@
 
 The [Dam break](examples/dam_break.rs) uses 80,000 water particles and five
 rigid boundaries. The [Joint lattice](examples/joint_lattice.rs) connects
-4,096 rectangles with 8,064 welded joints.
+4,096 rectangles with 8,064 welded joints. [Dynamic insertion
+(2D)](examples/dynamic_insertion_2d.rs) adds up to 20,000 balls and squares
+to a running scene in fixed-tick batches.
 
 Add the fork to your app's `Cargo.toml` with the exact Bevy 0.20.1 pin.
 
@@ -21,8 +23,12 @@ your checkout.
 Add `NexusPhysicsPlugin` after Bevy's render plugins and configure the device
 with `nexus_wgpu_settings()`. Use independent root entities carrying
 `NexusRigidBody`, a planar `NexusCollider`, and their initial `Transform`.
-Author `NexusFixedJoint` entities with planar local anchor positions. The
-first fixed tick seals rigid topology. Place particle emission systems in
+Create colliders with `NexusCollider::rectangle(half_extents)` or
+`NexusCollider::ball(radius)`. `NexusCollider::shape` stores the dimensions.
+The optional `local_translation` and `local_angle` are relative to the body
+origin. Free scenes support deterministic packet order for reserved
+body additions and removals. The first fixed tick seals scenes with
+`NexusFixedJoint` entities or rigid MPM boundaries. Place particle emission systems in
 `NexusFixedInput` within `FixedUpdate` and send `NexusParticleBatch` messages
 addressed by emitter entity.
 
@@ -45,6 +51,7 @@ matching `cargo-gpu` and `wasm-bindgen-cli` versions.
 ```sh
 cargo run --locked --release -p bevy_nexus2d --features gallery --example dam-break
 cargo run --locked --release -p bevy_nexus2d --features gallery --example joint-lattice
+cargo run --locked --release -p bevy_nexus2d --features gallery --example dynamic-insertion-2d
 ```
 
 Add `-- --probe-ticks 1,60,120 --fixed-per-frame 4 --screenshot /tmp/nexus-2d.png`
@@ -52,7 +59,12 @@ to run the same app at finite checkpoints. The probes emit
 `NEXUS_GALLERY_REPORT` JSON with exact ticks, a shared-device check, draw capture,
 and bounded observation bytes. The dam reports the extrema and the 99th
 percentile bin of the particle front. The lattice reports two fixed pins
-and the poses of a named pair of neighboring bodies.
+and the poses of a named pair of neighboring bodies. Dynamic insertion
+reports body counts and named pose samples at `--probe-ticks 1,2,3,799,800`.
+Add `--sample walls` or `sample=walls` on the web to sample the three
+fixed body origins. The example reserves 20,016 body slots and 160,000
+collision pairs up front. The upstream viewer can grow its pair reservation
+on demand.
 
 Browser build and checkout instructions use the same gallery page.
 
@@ -70,5 +82,5 @@ Use `?probe-ticks=1,60,120&fixed-per-frame=4` to obtain identical checkpoint
 requests from a WebGPU-capable browser. The page provides
 `window.nexusGallery.status()`.
 
-The [six-example gallery](../bevy_nexus3d/README.md#package-the-six-example-gallery)
-packages these two examples and the four 3D examples under one local index.
+The [gallery packager](../bevy_nexus3d/README.md#package-the-gallery)
+builds all planar and 3D examples under one local index.

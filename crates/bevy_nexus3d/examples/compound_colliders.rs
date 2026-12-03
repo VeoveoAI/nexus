@@ -79,14 +79,16 @@ fn setup(
         }
     }
 
-    let mut pieces = U_PARTS.map(|(offset, half_extents)| {
+    let [mut combined, left, right] = U_PARTS.map(|(offset, half_extents)| {
         let size = half_extents * 2.0;
         Mesh::from(Cuboid::new(size.x, size.y, size.z)).translated_by(offset)
     });
-    let [ref mut base, ref left, ref right] = pieces;
-    base.merge(left).expect("matching cuboid mesh attributes");
-    base.merge(right).expect("matching cuboid mesh attributes");
-    let [combined, ..] = pieces;
+    combined
+        .merge(&left)
+        .expect("matching cuboid mesh attributes");
+    combined
+        .merge(&right)
+        .expect("matching cuboid mesh attributes");
     let u_mesh = meshes.add(combined);
     let colors = [
         Color::srgb(0.23, 0.58, 0.81),
