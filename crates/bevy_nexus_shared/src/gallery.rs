@@ -37,12 +37,21 @@ pub struct PhysicsStats {
     pub mpm_solver_substeps: Option<u32>,
     pub body_reservation: u32,
     pub configured_pair_capacity: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coloring: Option<ColoringStats>,
     pub particle_reservation: Option<u32>,
     pub last_cpu_step_ms: Option<f64>,
     pub encode_submit_cpu_total_ms: Option<f64>,
     pub gpu_solver_sample: Option<NexusGpuStepTiming>,
     pub mapped_readback_bytes: u64,
     pub observation: Option<ObservationStats>,
+}
+
+#[derive(Serialize)]
+pub struct ColoringStats {
+    pub color_reservation: u32,
+    pub round_floor: Option<u32>,
+    pub scheduled_round_budget: u32,
 }
 
 #[derive(Serialize)]
@@ -182,6 +191,13 @@ impl Snapshot {
             );
             if let Some(substeps) = physics.mpm_solver_substeps {
                 let _ = write!(text, " | MPM substeps {substeps}");
+            }
+            if let Some(coloring) = &physics.coloring {
+                let _ = write!(
+                    text,
+                    "\nContact colors reserved {} | round budget {}",
+                    coloring.color_reservation, coloring.scheduled_round_budget
+                );
             }
             if let Some(observation) = &physics.observation {
                 let capacity = observation

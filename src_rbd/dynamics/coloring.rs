@@ -368,7 +368,7 @@ impl GpuColoring {
         &self,
         pass: &mut GpuPass,
         mut args: ColoringArgs<'a>,
-        max_colors: u32,
+        round_budget: u32,
     ) -> Result<(), GpuBackendError> {
         // The first fix-conflicts pass must validate the seeded colors even when the first step
         // colors nothing, so it starts from a cleared ("not converged") flag and a full grid. At
@@ -380,7 +380,7 @@ impl GpuColoring {
             args.contacts_len_indirect,
             &mut *args.coloring_indirect,
         )?;
-        for i in 0..max_colors.max(2) {
+        for i in 0..round_budget.max(2) {
             if i > 0 {
                 self.reset_completion_flag_topo_gc.call(
                     pass,

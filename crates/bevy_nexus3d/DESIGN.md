@@ -339,6 +339,18 @@ Applications can enable body-origin bounds on observations. A compute
 reduction inspects every active pose and adds 32 bytes of bounds and validity
 data to the same observation. It leaves the full pose buffer GPU-resident.
 
+`solver_coloring_round_floor` can raise the bounded Topo-GC round budget
+at startup. It leaves the solved color palette, bucket allocation, and
+constraint solve schedule unchanged. Without a floor, the solver keeps its
+existing round budget based on the current color reservation. The round
+budget is the maximum of two, the current color reservation and the floor.
+Once the existing early-exit flag confirms a completed coloring, remaining
+candidate dispatches use an empty grid. The effective budget is part of the
+RBD graph key. Fixed scenes keep their existing health check and queue
+submissions. The gallery reports the scheduled round budget from the host
+without extra GPU reads. It does not report the number of completed rounds
+or imply convergence from the scheduled budget.
+
 For reduced-coordinate multibodies, `multibody_contact_capacity` requests
 the startup contact-constraint slab size. Nexus can raise the actual slab
 to meet its per-assembly reserve. The adapter uses the finalized capacity

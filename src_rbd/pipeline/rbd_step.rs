@@ -458,6 +458,8 @@ impl RbdPipeline {
                 stats.num_colors = state.max_colors + 1;
                 drop(pass);
             } else {
+                let coloring_round_budget = state.coloring_round_budget();
+                stats.coloring_round_budget = Some(coloring_round_budget);
                 drop(pass);
                 let mut pass = encoder.begin_pass("[RBD] prep/coloring", timestamps.as_deref_mut());
 
@@ -515,7 +517,7 @@ impl RbdPipeline {
                 self.coloring.dispatch_topo_gc_iterations(
                     &mut pass,
                     coloring_args,
-                    state.max_colors,
+                    coloring_round_budget,
                 )?;
 
                 // Bucket-sort the constraint ids by color so each colored solver

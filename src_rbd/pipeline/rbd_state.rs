@@ -76,6 +76,9 @@ pub struct RunStats {
     pub num_colors: u32,
     /// Number of iterations the coloring algorithm took to converge.
     pub coloring_iterations: u32,
+    /// Scheduled Topo-GC round budget for this step, if coloring ran.
+    /// Early convergence can leave later rounds with empty dispatch grids.
+    pub coloring_round_budget: Option<u32>,
     /// Total command encoding time.
     pub encoding_time: Duration,
     /// Per-pass GPU timestamp durations (label, milliseconds).
@@ -118,15 +121,17 @@ pub struct RbdCapacities {
     /// GPU->CPU buffer readback, resulting in a larger performance gain than just setting
     /// only one of them to `Fixed`.
     pub collisions_resize_policy: RbdResizePolicy,
-    /// Initial/minimum coloring budget. Large adaptive scenes start with additional
+    /// Initial/minimum solver color reservation. Large adaptive scenes start with additional
     /// convergence margin; sparse contact graphs can shrink back to this minimum.
     pub solver_colors: u32,
+    /// Optional minimum number of scheduled Topo-GC rounds. The default uses
+    /// the current solver color reservation, with at least two rounds.
+    /// This does not change the number of available colors or the color buckets.
+    pub solver_coloring_round_floor: Option<u32>,
     /// How internal constraints coloring gets automatically adjusted (or not).
     ///
-    /// While this doesn’t change any buffer allocation, this affects the number of
-    /// iterations the constraints coloring step applies, which has a computational cost.
-    ///
-    /// Adaptive policies grow on failed convergence and shrink above the minimum budget.
+    /// Adaptive policies resize the color buckets and change the default round
+    /// budget. They grow on failed convergence and shrink above the minimum reservation.
     ///
     /// Note that setting both [`Self::collisions_resize_policy`] and
     /// [`Self::solver_colors_resize_policy`] to [`RbdResizePolicy::Fixed`] eliminates a
@@ -144,12 +149,19 @@ impl Default for RbdCapacities {
             mb_contact_constraints_capacity: 256,
             collisions_resize_policy: RbdResizePolicy::Grow,
             solver_colors: 8,
+            solver_coloring_round_floor: None,
             solver_colors_resize_policy: RbdResizePolicy::Grow,
         }
     }
 }
 
 impl RbdCapacities {
+    fn coloring_round_budget(&self, max_colors: u32) -> u32 {
+        max_colors
+            .max(self.solver_coloring_round_floor.unwrap_or(0))
+            .max(2)
+    }
+
     pub(super) fn minimum_solver_colors(
         &self,
         active_colliders: u32,
@@ -569,6 +581,11 @@ impl RbdState {
     /// Returns the configured max color count.
     pub fn max_colors(&self) -> u32 {
         self.max_colors
+    }
+
+    /// Scheduled round limit for Topo-GC when the step uses rigid contact coloring.
+    pub fn coloring_round_budget(&self) -> u32 {
+        self.capacities.coloring_round_budget(self.max_colors)
     }
 
     /// Makes two runs of the same scene give identical results (same machine and build).
@@ -1497,6 +1514,8 @@ pub struct RbdGraphKey {
     pub num_colliders_per_batch: u32,
     /// Maximum number of graph colors the solver iterates over.
     pub max_colors: u32,
+    /// Topo-GC round budget recorded in the graph.
+    pub coloring_round_budget: u32,
     /// Number of per-color uniform buffers.
     pub num_color_uniforms: usize,
     /// Capacity of the contact buffer.
@@ -1536,6 +1555,7 @@ impl RbdState {
             num_active_colliders: self.num_active_colliders(),
             num_colliders_per_batch: self.num_colliders_per_batch(),
             max_colors: self.max_colors,
+            coloring_round_budget: self.coloring_round_budget(),
             num_color_uniforms: self.color_uniforms.len(),
             contacts_capacity: self.contacts_capacity_cpu,
             collision_pairs_capacity: self.collision_pairs_capacity_cpu,
@@ -1554,5 +1574,52 @@ impl RbdState {
             mb_imp_joint_num_colors: self.multibodies.mb_imp_joint_num_colors(),
             fused_color_dispatches: crate::pipeline::RbdPipeline::fused_color_dispatches(self),
         }
+    }
+}
+
+#[cfg(test)]
+mod coloring_round_tests {
+    use super::*;
+
+    #[test]
+    fn round_floor_preserves_the_previous_limit_by_default() {
+        let mut capacities = RbdCapacities::default();
+        for max_colors in [0, 1, 2, 8, 63, 94] {
+            assert_eq!(
+                capacities.coloring_round_budget(max_colors),
+                max_colors.max(2)
+            );
+        }
+        capacities.solver_coloring_round_floor = Some(128);
+        assert_eq!(capacities.coloring_round_budget(63), 128);
+        assert_eq!(capacities.coloring_round_budget(180), 180);
+    }
+
+    #[cfg(feature = "cpu")]
+    #[test]
+    fn graph_key_changes_only_when_the_effective_round_budget_changes() {
+        let capacities = RbdCapacities {
+            body_capacity: 1,
+            collisions_capacity: 4,
+            solver_colors: 8,
+            ..Default::default()
+        };
+        let mut state = RbdState::empty(&GpuBackend::Cpu, capacities);
+        let baseline = state.graph_key(1);
+        assert_eq!(baseline.coloring_round_budget, 8);
+        state.capacities.solver_coloring_round_floor = Some(4);
+        assert_eq!(state.graph_key(1), baseline);
+
+        state.capacities.solver_coloring_round_floor = Some(128);
+        let extended = state.graph_key(1);
+        assert_ne!(extended, baseline);
+        assert_eq!(
+            extended,
+            RbdGraphKey {
+                coloring_round_budget: 128,
+                ..baseline
+            }
+        );
+        assert_eq!(state.max_colors(), 8);
     }
 }

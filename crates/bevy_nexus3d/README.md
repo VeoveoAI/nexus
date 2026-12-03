@@ -146,6 +146,12 @@ upstream 50-layer stack. It reserves 42,926 bodies including the floor and
 170,000 collision pairs. The exact probe records four cubes from base to
 apex and GPU body-origin bounds.
 
+For a dense scene, `NexusPhysicsSettings::solver_coloring_round_floor`
+can raise the scheduled Topo-GC round budget without adding solver colors
+or changing the contact solve order. The detailed diagnostics report the
+color reservation and scheduled round budget. The contact coloring health
+check still reports an error if convergence is unconfirmed.
+
 ```sh
 cargo run --locked --release -p bevy_nexus3d --features gallery --example pyramid -- --probe-ticks 1,60,240,600
 ```

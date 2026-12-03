@@ -64,6 +64,8 @@ pub struct NexusPhysicsSettings {
     /// Nexus may increase the slab to satisfy its minimum per-assembly reserve.
     pub multibody_contact_capacity: u32,
     pub solver_colors: u32,
+    /// Optional minimum Topo-GC round budget, independent of the color reservation.
+    pub solver_coloring_round_floor: Option<u32>,
     pub substeps: u32,
     pub pending_ticks: usize,
     pub gravity: Vec3,
@@ -85,6 +87,7 @@ impl Default for NexusPhysicsSettings {
             collision_pair_capacity: 8_192,
             multibody_contact_capacity: RbdCapacities::default().mb_contact_constraints_capacity,
             solver_colors: 63,
+            solver_coloring_round_floor: None,
             substeps: 4,
             pending_ticks: 32,
             gravity: Vec3::new(0.0, -9.81, 0.0),
@@ -111,6 +114,8 @@ pub struct NexusPhysicsProgress {
     pub deterministic: bool,
     /// Rigid contact mode recorded for the latest submitted tick.
     pub friction_model: Option<FrictionModel>,
+    /// Scheduled Topo-GC rounds for the latest tick, if it used rigid contact coloring.
+    pub coloring_round_budget: Option<u32>,
     pub impulse_joints: usize,
     pub multibody_joints: usize,
     pub multibodies: usize,
@@ -367,6 +372,7 @@ fn initialize(
             collisions_resize_policy: RbdResizePolicy::Fixed,
             mb_contact_constraints_capacity: settings.multibody_contact_capacity,
             solver_colors: settings.solver_colors,
+            solver_coloring_round_floor: settings.solver_coloring_round_floor,
             solver_colors_resize_policy: RbdResizePolicy::Fixed,
             ..Default::default()
         },
@@ -974,6 +980,11 @@ impl Runtime {
         let mut progress = status.progress.lock().expect("Nexus progress lock");
         progress.submitted_tick = packet.tick;
         progress.friction_model = Some(packet.friction_model);
+        progress.coloring_round_budget = if self.slots.in_slot.is_empty() {
+            None
+        } else {
+            self.scene.run_stats.coloring_round_budget
+        };
         progress.active_bodies = self.slots.in_slot.len();
         progress.active_colliders = self
             .scene
