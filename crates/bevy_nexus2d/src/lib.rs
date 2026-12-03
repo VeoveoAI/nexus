@@ -54,15 +54,17 @@ pub enum NexusRigidBody {
 
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 #[component(immutable)]
+/// A planar shape on its body root or a direct collider child.
+/// Child entities supply a unit-scale XY `Transform` and use the sealed startup layout.
 pub struct NexusCollider {
     pub shape: NexusColliderShape,
     pub density: f32,
     pub friction: f32,
     pub friction_combine_rule: CoefficientCombineRule,
     pub collision_groups: InteractionGroups,
-    /// Translation relative to the body origin.
+    /// Translation in the body frame, or in the local frame of a collider child.
     pub local_translation: Vec2,
-    /// Counterclockwise rotation in radians, relative to the body.
+    /// Counterclockwise rotation in radians in the same frame as `local_translation`.
     pub local_angle: f32,
 }
 
@@ -141,6 +143,8 @@ pub struct SurgeHistogram {
 #[derive(Clone, Resource)]
 pub struct NexusPhysicsSettings {
     pub body_capacity: u32,
+    /// Maximum authored collider count. Defaults to the body reservation.
+    pub collider_capacity: Option<u32>,
     pub joint_capacity: u32,
     pub collision_pair_capacity: u32,
     pub solver_colors: u32,
@@ -155,6 +159,7 @@ impl Default for NexusPhysicsSettings {
     fn default() -> Self {
         Self {
             body_capacity: 128,
+            collider_capacity: None,
             joint_capacity: 128,
             collision_pair_capacity: 8192,
             solver_colors: 16,
@@ -301,26 +306,28 @@ struct Body {
 }
 
 #[derive(Clone, Copy, PartialEq)]
+struct ChildCollider {
+    entity: Entity,
+    collider: NexusCollider,
+    transform: Transform,
+}
+
+#[derive(Clone, PartialEq)]
 struct BodyTopology {
     kind: NexusRigidBody,
-    collider: NexusCollider,
+    collider: Option<NexusCollider>,
+    children: Vec<ChildCollider>,
     parented: bool,
     boundary: Option<NexusMpmBoundary>,
 }
 
 impl BodyTopology {
-    fn capture(
-        kind: &NexusRigidBody,
-        collider: &NexusCollider,
-        parented: bool,
-        boundary: Option<&NexusMpmBoundary>,
-    ) -> Self {
-        Self {
-            kind: *kind,
-            collider: *collider,
-            parented,
-            boundary: boundary.copied(),
-        }
+    fn collider_count(&self) -> usize {
+        usize::from(self.collider.is_some()) + self.children.len()
+    }
+
+    fn requires_sealed_world(&self) -> bool {
+        self.boundary.is_some() || !self.children.is_empty()
     }
 }
 
@@ -328,6 +335,9 @@ impl BodyTopology {
 struct AuthoredTopology {
     dirty_body_order: Vec<Entity>,
     dirty_bodies: EntityHashSet,
+    dirty_collider_children: EntityHashSet,
+    replaced_child_transforms: EntityHashSet,
+    collider_children: EntityHashMap<(Entity, ChildCollider)>,
     dirty_joints: EntityHashSet,
     bodies: EntityHashMap<BodyTopology>,
     joints: EntityHashMap<NexusFixedJoint>,
@@ -374,16 +384,16 @@ fn install_input(app: &mut App) {
     app.init_resource::<NexusPhysicsStatus>()
         .init_resource::<AuthoredTopology>()
         .add_message::<NexusParticleBatch>()
-        .add_observer(body_inserted::<NexusRigidBody>)
-        .add_observer(body_removed::<NexusRigidBody>)
-        .add_observer(body_inserted::<NexusCollider>)
-        .add_observer(body_removed::<NexusCollider>)
+        .add_observer(collider_inserted::<NexusRigidBody>)
+        .add_observer(collider_removed::<NexusRigidBody>)
+        .add_observer(collider_inserted::<NexusCollider>)
+        .add_observer(collider_removed::<NexusCollider>)
         .add_observer(body_inserted::<NexusMpmBoundary>)
         .add_observer(body_removed::<NexusMpmBoundary>)
-        .add_observer(body_inserted::<ChildOf>)
-        .add_observer(body_removed::<ChildOf>)
-        .add_observer(body_inserted::<Transform>)
-        .add_observer(body_removed::<Transform>)
+        .add_observer(collider_inserted::<ChildOf>)
+        .add_observer(collider_removed::<ChildOf>)
+        .add_observer(collider_inserted::<Transform>)
+        .add_observer(collider_removed::<Transform>)
         .add_observer(
             |event: On<Insert<NexusFixedJoint>>, mut topology: ResMut<AuthoredTopology>| {
                 topology.dirty_joints.insert(event.entity);
@@ -427,6 +437,42 @@ fn body_removed<C: Component>(
     }
 }
 
+type ColliderEntities<'w, 's> =
+    Query<'w, 's, (Has<NexusRigidBody>, Has<NexusCollider>, Has<ChildOf>)>;
+
+fn collider_inserted<C: Component>(
+    event: On<Insert<C>>,
+    collider_entities: ColliderEntities,
+    mut topology: ResMut<AuthoredTopology>,
+) {
+    mark_collider_event::<C>(event.entity, &collider_entities, &mut topology);
+}
+
+fn collider_removed<C: Component>(
+    event: On<Remove<C>>,
+    collider_entities: ColliderEntities,
+    mut topology: ResMut<AuthoredTopology>,
+) {
+    mark_collider_event::<C>(event.entity, &collider_entities, &mut topology);
+}
+
+fn mark_collider_event<C: Component>(
+    entity: Entity,
+    entities: &ColliderEntities,
+    topology: &mut AuthoredTopology,
+) {
+    let (body, collider, child) = entities.get(entity).unwrap_or_default();
+    if body || topology.bodies.contains_key(&entity) {
+        topology.mark_body(entity);
+    }
+    if (collider && child) || topology.collider_children.contains_key(&entity) {
+        topology.dirty_collider_children.insert(entity);
+        if std::any::TypeId::of::<C>() == std::any::TypeId::of::<Transform>() {
+            topology.replaced_child_transforms.insert(entity);
+        }
+    }
+}
+
 fn can_author(status: Res<NexusPhysicsStatus>, limit: Res<PendingTicks>) -> bool {
     let mut bridge = status.0.lock().expect("Nexus planar bridge");
     check_capacity(&mut bridge, limit.0)
@@ -448,19 +494,107 @@ type Bodies<'w, 's> = Query<
     (
         Entity,
         &'static NexusRigidBody,
-        &'static NexusCollider,
+        Option<&'static NexusCollider>,
         &'static Transform,
         Has<ChildOf>,
         Option<&'static NexusMpmBoundary>,
+        Option<&'static Children>,
     ),
+>;
+
+type ColliderChildren<'w, 's> = Query<
+    'w,
+    's,
+    (&'static NexusCollider, &'static Transform, &'static ChildOf),
+    Without<NexusRigidBody>,
 >;
 
 #[derive(SystemParam)]
 struct Authored<'w, 's> {
     bodies: Bodies<'w, 's>,
+    children: ColliderChildren<'w, 's>,
     joints: Query<'w, 's, (Entity, &'static NexusFixedJoint)>,
     emitters: Query<'w, 's, (), With<NexusParticleEmitter>>,
     batches: ResMut<'w, Messages<NexusParticleBatch>>,
+}
+
+impl Authored<'_, '_> {
+    fn child(&self, entity: Entity) -> Option<(Entity, ChildCollider)> {
+        let (collider, transform, relation) = self.children.get(entity).ok()?;
+        Some((
+            relation.parent(),
+            ChildCollider {
+                entity,
+                collider: *collider,
+                transform: *transform,
+            },
+        ))
+    }
+
+    fn capture_body(
+        &self,
+        entity: Entity,
+        cached: &mut EntityHashMap<(Entity, ChildCollider)>,
+    ) -> Option<Body> {
+        let (_, kind, inline, transform, parented, boundary, children) =
+            self.bodies.get(entity).ok()?;
+        let children: Vec<_> = children
+            .into_iter()
+            .flat_map(|children| children.iter())
+            .filter_map(|child| {
+                if let Some((owner, descriptor)) = cached.get(&child)
+                    && *owner == entity
+                {
+                    return Some(*descriptor);
+                }
+                let (owner, descriptor) = self.child(child)?;
+                cached.insert(child, (owner, descriptor));
+                Some(descriptor)
+            })
+            .collect();
+        if inline.is_none() && children.is_empty() {
+            return None;
+        }
+        Some(Body {
+            entity,
+            transform: *transform,
+            topology: BodyTopology {
+                kind: *kind,
+                collider: inline.copied(),
+                children,
+                parented,
+                boundary: boundary.copied(),
+            },
+        })
+    }
+}
+
+fn refresh_collider_children(topology: &mut AuthoredTopology, authored: &Authored) {
+    let mut dirty = std::mem::take(&mut topology.dirty_collider_children);
+    for child in dirty.drain() {
+        let previous = topology.collider_children.remove(&child);
+        if let Some((owner, _)) = previous {
+            topology.mark_body(owner);
+        }
+        if let Some((owner, mut descriptor)) = authored.child(child)
+            && authored.bodies.contains(owner)
+        {
+            // Ordinary writes are initial-only. Only explicit transform
+            // replacement or movement to another root refreshes the local pose.
+            if let Some((old_owner, old_descriptor)) = previous
+                && old_owner == owner
+                && !topology.replaced_child_transforms.contains(&child)
+            {
+                descriptor.transform = old_descriptor.transform;
+            }
+            topology
+                .collider_children
+                .insert(child, (owner, descriptor));
+            topology.mark_body(owner);
+        }
+    }
+    topology.dirty_collider_children = dirty;
+    topology.replaced_child_transforms.clear();
 }
 
 fn seal(
@@ -474,22 +608,21 @@ fn seal(
     if !check_capacity(&mut bridge, limit.0) {
         return;
     }
+    refresh_collider_children(&mut topology, &authored);
     let mut edits = BodyEdits::default();
     let scene = if bridge.sealed == 0 {
         let bodies: Vec<_> = authored
             .bodies
             .iter()
-            .map(
-                |(entity, kind, collider, transform, parented, boundary)| Body {
-                    entity,
-                    transform: *transform,
-                    topology: BodyTopology::capture(kind, collider, parented, boundary),
-                },
-            )
+            .filter_map(|(entity, ..)| {
+                authored.capture_body(entity, &mut topology.collider_children)
+            })
             .collect();
-        topology
-            .bodies
-            .extend(bodies.iter().map(|body| (body.entity, body.topology)));
+        topology.bodies.extend(
+            bodies
+                .iter()
+                .map(|body| (body.entity, body.topology.clone())),
+        );
         let joints: Vec<_> = authored
             .joints
             .iter()
@@ -498,11 +631,13 @@ fn seal(
                 *joint
             })
             .collect();
-        topology.sealed =
-            !joints.is_empty() || bodies.iter().any(|body| body.topology.boundary.is_some());
+        topology.sealed = !joints.is_empty()
+            || bodies
+                .iter()
+                .any(|body| body.topology.requires_sealed_world());
         Some(Scene { bodies, joints })
     } else {
-        match collect_body_edits(&topology, &authored) {
+        match collect_body_edits(&mut topology, &authored) {
             Ok(next) => edits = next,
             Err(error) => {
                 bridge.progress.error = Some(error);
@@ -529,7 +664,7 @@ fn seal(
         edits
             .additions
             .iter()
-            .map(|body| (body.entity, body.topology)),
+            .map(|body| (body.entity, body.topology.clone())),
     );
     bridge.sealed += 1;
     let number = bridge.sealed;
@@ -546,7 +681,7 @@ fn seal(
 }
 
 fn collect_body_edits(
-    topology: &AuthoredTopology,
+    topology: &mut AuthoredTopology,
     authored: &Authored,
 ) -> Result<BodyEdits, String> {
     if let Some(entity) = topology.dirty_joints.iter().copied().find(|&entity| {
@@ -561,20 +696,14 @@ fn collect_body_edits(
     let mut edits = BodyEdits::default();
     for &entity in &topology.dirty_body_order {
         let previous = topology.bodies.get(&entity);
-        let current = authored.bodies.get(entity).ok().map(
-            |(entity, kind, collider, transform, parented, boundary)| Body {
-                entity,
-                transform: *transform,
-                topology: BodyTopology::capture(kind, collider, parented, boundary),
-            },
-        );
+        let current = authored.capture_body(entity, &mut topology.collider_children);
         if previous == current.as_ref().map(|body| &body.topology) {
             continue;
         }
         if topology.sealed
             || current
                 .as_ref()
-                .is_some_and(|body| body.topology.boundary.is_some())
+                .is_some_and(|body| body.topology.requires_sealed_world())
         {
             return Err(format!(
                 "Nexus planar rigid topology is sealed after tick 1 (changed body {entity})"
@@ -746,45 +875,66 @@ fn initialize(
     bridge.progress.deterministic = settings.deterministic;
 }
 
-fn prepare_body(body: &Body) -> Result<(RigidBody, Collider, RbdCoupling), String> {
+fn planar_pose(transform: Transform) -> Option<Pose> {
+    if !transform.rotation.is_normalized() || !transform.translation.is_finite() {
+        return None;
+    }
+    let rotation = transform.rotation.to_scaled_axis();
+    (rotation.is_finite() && rotation.truncate().length_squared() <= 1.0e-10)
+        .then(|| Pose::new(transform.translation.truncate(), rotation.z))
+}
+
+fn build_body(body: &Body) -> Result<(RigidBody, RbdCoupling), String> {
     let entity = body.entity;
-    let BodyTopology {
-        kind,
-        collider: shape,
-        parented,
-        boundary,
-    } = body.topology;
-    let rotation = body.transform.rotation.to_scaled_axis();
-    if parented
-        || !body.transform.rotation.is_normalized()
-        || !rotation.is_finite()
-        || rotation.truncate().length_squared() > 1.0e-10
-        || !body.transform.translation.is_finite()
-        || !shape.friction.is_finite()
+    let topology = &body.topology;
+    let Some(pose) = planar_pose(body.transform).filter(|_| !topology.parented) else {
+        return Err(format!("invalid planar body {entity}"));
+    };
+    let has_mass = topology
+        .collider
+        .is_some_and(|collider| collider.density > 0.0)
+        || topology
+            .children
+            .iter()
+            .any(|child| child.collider.density > 0.0);
+    let builder = match topology.kind {
+        NexusRigidBody::Fixed => RigidBodyBuilder::fixed(),
+        NexusRigidBody::Dynamic if has_mass => RigidBodyBuilder::dynamic(),
+        NexusRigidBody::Dynamic => {
+            return Err(format!(
+                "dynamic body {entity} requires a positive-density collider"
+            ));
+        }
+    };
+    let coupling = match (topology.kind, topology.boundary) {
+        (NexusRigidBody::Fixed, Some(boundary))
+            if topology.collider.is_some()
+                && topology.children.is_empty()
+                && boundary.friction.is_finite()
+                && boundary.friction >= 0.0 =>
+        {
+            RbdCoupling::MpmOneWay(BoundaryCondition::separate(boundary.friction))
+        }
+        (_, None) => RbdCoupling::None,
+        _ => {
+            return Err(format!(
+                "planar MPM boundary {entity} requires a fixed body with one inline collider and finite nonnegative friction"
+            ));
+        }
+    };
+    Ok((builder.pose(pose).build(), coupling))
+}
+
+fn build_collider(entity: Entity, shape: NexusCollider) -> Result<Collider, String> {
+    if !shape.friction.is_finite()
         || shape.friction < 0.0
         || !shape.density.is_finite()
         || shape.density < 0.0
         || !shape.local_translation.is_finite()
         || !shape.local_angle.is_finite()
     {
-        return Err(format!("invalid planar body {entity}"));
+        return Err(format!("invalid planar collider {entity}"));
     }
-    let builder = match kind {
-        NexusRigidBody::Fixed => RigidBodyBuilder::fixed(),
-        NexusRigidBody::Dynamic if shape.density > 0.0 => RigidBodyBuilder::dynamic(),
-        NexusRigidBody::Dynamic => {
-            return Err(format!("dynamic body {entity} requires positive density"));
-        }
-    };
-    let coupling = match (kind, boundary) {
-        (NexusRigidBody::Fixed, Some(boundary))
-            if boundary.friction.is_finite() && boundary.friction >= 0.0 =>
-        {
-            RbdCoupling::MpmOneWay(BoundaryCondition::separate(boundary.friction))
-        }
-        (_, None) => RbdCoupling::None,
-        _ => return Err(format!("invalid MPM boundary {entity}")),
-    };
     let collider = match shape.shape {
         NexusColliderShape::Rectangle { half_extents }
             if half_extents.is_finite() && half_extents.min_element() > 0.0 =>
@@ -803,17 +953,71 @@ fn prepare_body(body: &Body) -> Result<(RigidBody, Collider, RbdCoupling), Strin
     .translation(shape.local_translation)
     .rotation(shape.local_angle)
     .build();
-    let rigid_body = builder
-        .translation(body.transform.translation.truncate())
-        .rotation(rotation.z)
-        .build();
-    Ok((rigid_body, collider, coupling))
+    Ok(collider)
 }
 
 fn prepare_free_body(body: &Body) -> Result<(RigidBody, Collider, Pose), String> {
-    let (rigid_body, collider, _) = prepare_body(body)?;
+    let (rigid_body, _) = build_body(body)?;
+    let collider = build_collider(
+        body.entity,
+        body.topology
+            .collider
+            .expect("free body needs an inline collider"),
+    )?;
     let local_pose = *collider.position();
     Ok((rigid_body, collider, local_pose))
+}
+
+struct PreparedBody {
+    rigid: RigidBody,
+    colliders: Vec<Collider>,
+    coupling: RbdCoupling,
+}
+
+fn prepare_sealed_body(body: &Body) -> Result<PreparedBody, String> {
+    let (rigid, coupling) = build_body(body)?;
+    let mut colliders = Vec::with_capacity(body.topology.collider_count());
+    if let Some(shape) = body.topology.collider {
+        colliders.push(build_collider(body.entity, shape)?);
+    }
+    for child in &body.topology.children {
+        let Some(local) = planar_pose(child.transform)
+            .filter(|_| child.transform.scale == Vec3::ONE && child.transform.translation.z == 0.0)
+        else {
+            return Err(format!(
+                "planar collider child {} requires a rigid local XY transform with unit scale",
+                child.entity
+            ));
+        };
+        let mut collider = build_collider(child.entity, child.collider)?;
+        collider.set_position(local * *collider.position());
+        colliders.push(collider);
+    }
+    Ok(PreparedBody {
+        rigid,
+        colliders,
+        coupling,
+    })
+}
+
+fn validate_reservations(
+    bodies: usize,
+    colliders: usize,
+    settings: &NexusPhysicsSettings,
+) -> Result<(), String> {
+    if bodies > settings.body_capacity as usize {
+        return Err(format!(
+            "Nexus planar body reservation exceeded ({bodies} bodies, capacity {})",
+            settings.body_capacity,
+        ));
+    }
+    let capacity = settings.collider_capacity.unwrap_or(settings.body_capacity);
+    if colliders > capacity as usize {
+        return Err(format!(
+            "Nexus planar collider reservation exceeded ({colliders} colliders, capacity {capacity})",
+        ));
+    }
+    Ok(())
 }
 
 impl Runtime {
@@ -824,10 +1028,14 @@ impl Runtime {
         device: &wgpu::Device,
         dt: f32,
     ) -> Result<presentation::Binding, String> {
-        if scene.bodies.len() > settings.body_capacity as usize
-            || scene.joints.len() > settings.joint_capacity as usize
-        {
-            return Err("Nexus planar rigid body or joint reservation exceeded".into());
+        let collider_count: usize = scene
+            .bodies
+            .iter()
+            .map(|body| body.topology.collider_count())
+            .sum();
+        validate_reservations(scene.bodies.len(), collider_count, settings)?;
+        if scene.joints.len() > settings.joint_capacity as usize {
+            return Err("Nexus planar joint reservation exceeded".into());
         }
         let boundary_count = scene
             .bodies
@@ -837,7 +1045,12 @@ impl Runtime {
         if boundary_count > MAX_COLLISION_BODIES || (boundary_count > 0 && settings.mpm.is_none()) {
             return Err("invalid Nexus planar MPM boundary reservation".into());
         }
-        if boundary_count != 0 || !scene.joints.is_empty() {
+        if !scene.joints.is_empty()
+            || scene
+                .bodies
+                .iter()
+                .any(|body| body.topology.requires_sealed_world())
+        {
             self.build_sealed(scene, dt, settings)?;
         } else {
             let pairs = scene
@@ -857,6 +1070,12 @@ impl Runtime {
             .rbd
             .as_ref()
             .expect("planar world has rigid-body slots");
+        if rbd.num_active_colliders() as usize != collider_count {
+            return Err(format!(
+                "Nexus planar collider allocation mismatch: authored {collider_count}, GPU {}",
+                rbd.num_active_colliders(),
+            ));
+        }
         if rbd.collision_pairs_capacity() < settings.collision_pair_capacity {
             return Err("Nexus planar collision reservation exceeds device limits".into());
         }
@@ -878,13 +1097,18 @@ impl Runtime {
         dt: f32,
         settings: &NexusPhysicsSettings,
     ) -> Result<(), String> {
+        let prepared = scene
+            .bodies
+            .iter()
+            .map(prepare_sealed_body)
+            .collect::<Result<Vec<_>, _>>()?;
         let mut ids = EntityHashMap::default();
-        for body in &scene.bodies {
-            let (rigid_body, collider, coupling) = prepare_body(body)?;
-            ids.insert(
-                body.entity,
-                self.state.insert_rigid_body(rigid_body, collider, coupling),
-            );
+        for (body, prepared) in scene.bodies.iter().zip(prepared) {
+            let handle = self.state.insert_body(prepared.rigid, prepared.coupling);
+            for collider in prepared.colliders {
+                self.state.insert_collider_in(0, collider, Some(handle));
+            }
+            ids.insert(body.entity, handle);
         }
         let authored_joints = scene.joints.len();
         for joint in scene.joints {
@@ -967,18 +1191,14 @@ impl Runtime {
         &mut self,
         edits: BodyEdits,
         tick: u64,
+        settings: &NexusPhysicsSettings,
         visual_deltas: &mut EntityHashMap<Option<u32>>,
     ) -> Result<u64, String> {
         if edits.additions.is_empty() && edits.removals.is_empty() {
             return Ok(0);
         }
         let count = self.slots.entities.len() - edits.removals.len() + edits.additions.len();
-        if count > self.capacities.body_capacity as usize {
-            return Err(format!(
-                "Nexus planar body reservation exceeded ({count} bodies, capacity {})",
-                self.capacities.body_capacity,
-            ));
-        }
+        validate_reservations(count, count, settings)?;
         let pairs = edits
             .additions
             .iter()
@@ -1063,7 +1283,7 @@ impl Runtime {
         } else {
             (
                 None,
-                self.apply_body_edits(packet.edits, packet.number, &mut visual_deltas)?,
+                self.apply_body_edits(packet.edits, packet.number, settings, &mut visual_deltas)?,
             )
         };
         if additions > 0 && self.state.mpm.is_none() {
@@ -1394,7 +1614,6 @@ mod tests {
     #[test]
     fn collider_local_pose_does_not_shift_the_body_origin() {
         let entity = World::new().spawn_empty().id();
-        let kind = NexusRigidBody::Fixed;
         let collider = NexusCollider {
             local_translation: Vec2::new(2.0, 3.0),
             local_angle: std::f32::consts::FRAC_PI_2,
@@ -1403,7 +1622,13 @@ mod tests {
         let body = Body {
             entity,
             transform: Transform::from_xyz(4.0, 5.0, 0.0),
-            topology: BodyTopology::capture(&kind, &collider, false, None),
+            topology: BodyTopology {
+                kind: NexusRigidBody::Fixed,
+                collider: Some(collider),
+                children: Vec::new(),
+                parented: false,
+                boundary: None,
+            },
         };
 
         let (rigid, shape, local_pose) = prepare_free_body(&body).unwrap();
@@ -1411,6 +1636,144 @@ mod tests {
         assert_eq!(shape.position(), &local_pose);
         assert_eq!(local_pose.translation, collider.local_translation);
         assert!((local_pose.rotation.angle() - collider.local_angle).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn captures_child_only_and_inline_compounds_with_independent_reservations() {
+        let mut app = app(10, 10);
+        let inline = NexusCollider::rectangle(Vec2::ONE);
+        let mixed = app.world_mut().spawn((NexusRigidBody::Fixed, inline)).id();
+        let child_only = app
+            .world_mut()
+            .spawn((NexusRigidBody::Dynamic, Transform::from_xyz(7.0, 9.0, 0.0)))
+            .id();
+        for root in [mixed, child_only] {
+            app.world_mut().spawn((
+                NexusCollider {
+                    local_translation: Vec2::X,
+                    local_angle: -std::f32::consts::FRAC_PI_4,
+                    ..NexusCollider::ball(0.5)
+                },
+                Transform::from_xyz(3.0, 4.0, 0.0)
+                    .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+                ChildOf(root),
+            ));
+        }
+        app.update();
+
+        let bridge = app
+            .world()
+            .resource::<NexusPhysicsStatus>()
+            .0
+            .lock()
+            .unwrap();
+        let scene = bridge.deck[0].scene.as_ref().unwrap();
+        let collider_count = scene
+            .bodies
+            .iter()
+            .map(|body| body.topology.collider_count())
+            .sum();
+        assert_eq!(scene.bodies.len(), 2);
+        assert_eq!(collider_count, 3);
+        let mut settings = NexusPhysicsSettings {
+            body_capacity: 2,
+            ..default()
+        };
+        assert!(
+            validate_reservations(2, collider_count, &settings)
+                .unwrap_err()
+                .contains("collider reservation")
+        );
+        settings.collider_capacity = Some(3);
+        assert!(validate_reservations(2, collider_count, &settings).is_ok());
+        assert!(
+            validate_reservations(3, collider_count, &settings)
+                .unwrap_err()
+                .contains("body reservation")
+        );
+        let prepare = |entity| {
+            prepare_sealed_body(
+                scene
+                    .bodies
+                    .iter()
+                    .find(|body| body.entity == entity)
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        let mixed = prepare(mixed);
+        assert_eq!(mixed.colliders.len(), 2);
+        assert_eq!(mixed.colliders[0].position(), &Pose::IDENTITY);
+        let only = prepare(child_only);
+        assert_eq!(only.rigid.position().translation, Vec2::new(7.0, 9.0));
+        assert_eq!(only.colliders.len(), 1);
+        let pose = only.colliders[0].position();
+        assert!(pose.translation.abs_diff_eq(Vec2::new(3.0, 5.0), 1.0e-6));
+        assert!((pose.rotation.angle() - std::f32::consts::FRAC_PI_4).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn sealed_compounds_ignore_mutable_transforms_and_reject_child_reparenting() {
+        let mut app = app(10, 10);
+        let original = app.world_mut().spawn(NexusRigidBody::Fixed).id();
+        let target = app
+            .world_mut()
+            .spawn((NexusRigidBody::Fixed, NexusCollider::ball(0.5)))
+            .id();
+        let child = app
+            .world_mut()
+            .spawn((
+                NexusCollider::ball(0.5),
+                Transform::IDENTITY,
+                ChildOf(original),
+            ))
+            .id();
+        app.update();
+        app.world_mut()
+            .get_mut::<Transform>(child)
+            .unwrap()
+            .translation
+            .x = 7.0;
+        app.world_mut()
+            .entity_mut(original)
+            .insert(Transform::IDENTITY);
+        app.update();
+        app.add_systems(
+            FixedUpdate,
+            (move |mut commands: Commands| {
+                commands.entity(child).insert(ChildOf(target));
+            })
+            .in_set(NexusFixedInput),
+        );
+        app.update();
+
+        let bridge = app
+            .world()
+            .resource::<NexusPhysicsStatus>()
+            .0
+            .lock()
+            .unwrap();
+        assert_eq!(bridge.sealed, 2);
+        let first_body = bridge.deck[0]
+            .scene
+            .as_ref()
+            .unwrap()
+            .bodies
+            .iter()
+            .find(|body| body.entity == original)
+            .unwrap();
+        assert_eq!(
+            first_body.topology.children[0].transform,
+            Transform::IDENTITY
+        );
+        assert!(
+            bridge
+                .progress
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("sealed after tick 1")
+        );
     }
 
     #[test]

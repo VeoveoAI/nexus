@@ -25,6 +25,11 @@ name = "dynamic-insertion-2d"
 path = "examples/dynamic_insertion_2d.rs"
 required-features = ["gallery"]
 
+[[example]]
+name = "compound-colliders-2d"
+path = "examples/compound_colliders_2d.rs"
+required-features = ["gallery"]
+
 [dependencies]
 bevy = { version = "=0.20.1", default-features = false, features = [
     "std", "async_executor", "bevy_asset", "bevy_camera", "bevy_core_pipeline",

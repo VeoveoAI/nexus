@@ -10,11 +10,16 @@ Free rigid-body scenes reserve one slot per body and use one rectangle
 or ball collider on each body root. The `NexusCollider::rectangle` and
 `NexusCollider::ball` constructors select a `NexusColliderShape`.
 Collider dimensions are in world units and independent of visual scale.
-The optional planar collider-local translation and angle compose with the
-body origin. Both start at zero. Mesh geometry or visual scale do not
-change that collider-local pose. The Dynamic insertion example bakes the
-static collider offsets into its wall meshes so mesh and collision geometry
-share a body origin.
+Collider-local translation and angle start at zero. Inline colliders compose
+that pose with the body origin. A compound root may also own direct
+`ChildOf` entities with `NexusCollider` and a local unit-scale planar
+`Transform`. The child transform composes before the collider-local pose.
+A root can use an inline collider, collider children, or both. A compound
+has one body pose and independent authored collider slots. A dynamic root
+needs at least one positive-density collider. The Dynamic insertion example
+bakes its static collider offsets into the meshes. The Compound colliders
+example merges three rectangles into a shared Mesh2d and uses the GPU
+body origin for all three parts.
 Adding or removing a complete body at a fixed boundary updates the reserved
 GPU state in place. The adapter checks the whole packet before mutation.
 Replacing live physical properties is rejected. A removed collider or
@@ -22,13 +27,20 @@ Transform ends that physical incarnation. Reattaching it in a later
 tick adds a new body. An exact observation reports the body incarnation
 sampled at its tagged tick even if the entity is edited during mapping.
 
-A scene with startup joints or MPM boundaries seals its rigid topology
-on the first tick. A changed body or joint is checked against the sealed
-descriptors. Incomplete unrelated helpers and transient edits that leave
-the same effective topology are allowed. Particle append is capacity
+A scene with startup joints, collider children or MPM boundaries seals its
+rigid topology on the first tick. The adapter checks child removal,
+reparenting or component replacement against the sealed descriptors before
+submitting that tick. Mutable writes to a child `Transform` do not resync
+its physics; only explicit `Transform` replacement refreshes its authored
+local pose. Incomplete unrelated helpers and transient edits that leave
+the same effective topology are allowed. Roots remain unparented. One-way
+MPM boundaries retain one fixed inline collider. Particle append is capacity
 checked before mutation. A particle population remains live when its
 emitter entity disappears.
-Reservations are captured once at plugin startup.
+Body and collider reservations are checked separately before GPU mutation.
+`collider_capacity` defaults to `body_capacity`. Reservations are captured
+once at plugin startup. Free-body updates remain proportional to changed
+entities, and unchanged fixed ticks do not traverse collider hierarchies.
 
 Use ordinary Mesh2d entities. The Nexus presentation material reads the
 solver's pose buffer using stable MeshTag slots. It leaves standard
@@ -62,3 +74,10 @@ observation still occupies the staging buffer.
 Planar gallery apps use the same optional diagnostics HUD and sampled GPU
 solver timing as the 3D gallery. The shared design specifies the clock,
 status fields, and HUD-free qualification capture. [Gallery diagnostics](../bevy_nexus3d/DESIGN.md#next-milestone-for-the-bevy-api)
+
+The Compound colliders example follows `rbd_compound2.rs`. It inserts the
+floor and right and left walls, then authors 200 rows of 20 U-shaped bodies
+with an inline base and two direct collider children in upstream order.
+The reservations are 4,003 bodies, 12,003 colliders and 40,000 pairs. Exact
+probes name the bodies at `(column, row)` coordinates `(10, 0)`, `(10, 1)`,
+`(10, 100)` and `(10, 199)`.
