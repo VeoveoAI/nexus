@@ -319,7 +319,8 @@ mod tests {
         let body = Slot {
             index: 7,
             body: NexusRigidBody::Dynamic,
-            collider: NexusCollider::ball(0.5),
+            collider: Some(NexusCollider::ball(0.5)),
+            child_colliders: Vec::new(),
             visual: Some(NexusVisual::default()),
             scale: Vec3::ONE,
             velocity: default(),

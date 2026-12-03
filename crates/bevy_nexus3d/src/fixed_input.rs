@@ -35,8 +35,9 @@ pub enum NexusColliderShape {
     CapsuleZ { half_height: f32, radius: f32 },
 }
 
-/// Collider geometry and material. Dimensions and body-local pose do not
-/// inherit visual scale.
+/// Collider geometry and material. Dimensions do not inherit visual scale.
+/// On a body root, the local pose is relative to the body. On a collider
+/// child, it is relative to that child's initial local Transform.
 #[derive(Clone, Copy, Component, Debug, PartialEq)]
 #[component(immutable)]
 pub struct NexusCollider {
@@ -127,17 +128,35 @@ pub struct NexusJoint {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, SystemSet)]
 pub struct NexusFixedInput;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ChildCollider {
+    pub entity: Entity,
+    pub collider: NexusCollider,
+    pub local_pose: Transform,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BodyDescription {
     pub entity: Entity,
     pub body: NexusRigidBody,
-    pub collider: NexusCollider,
+    pub collider: Option<NexusCollider>,
+    pub child_colliders: Vec<ChildCollider>,
     pub initial_pose: Transform,
     pub visual: Option<NexusVisual>,
     pub velocity: NexusInitialVelocity,
     pub parented: bool,
     #[cfg(feature = "mpm")]
     pub boundary: Option<NexusMpmBoundary>,
+}
+
+impl BodyDescription {
+    pub fn collider_count(&self) -> usize {
+        usize::from(self.collider.is_some()) + self.child_colliders.len()
+    }
+
+    pub fn has_collider_children(&self) -> bool {
+        !self.child_colliders.is_empty()
+    }
 }
 
 #[derive(Debug)]
@@ -171,6 +190,7 @@ struct DirtyBodies {
     initial: bool,
     order: Vec<Entity>,
     marked: EntityHashSet,
+    collider_owners: EntityHashMap<Entity>,
 }
 
 #[derive(Default, Resource)]
@@ -204,7 +224,7 @@ pub(crate) fn install(app: &mut App, shared: std::sync::Arc<Mutex<FixedQueue>>, 
         .add_observer(on_remove::<ChildOf>)
         .add_observer(
             |event: On<Insert<Transform>>,
-             bodies: Query<(), With<NexusRigidBody>>,
+             bodies: Query<(), Or<(With<NexusRigidBody>, With<NexusCollider>)>>,
              mut dirty: ResMut<DirtyBodies>| {
                 if bodies.contains(event.entity) {
                     dirty.mark(event.entity);
@@ -213,7 +233,7 @@ pub(crate) fn install(app: &mut App, shared: std::sync::Arc<Mutex<FixedQueue>>, 
         )
         .add_observer(
             |event: On<Remove<Transform>>,
-             bodies: Query<(), With<NexusRigidBody>>,
+             bodies: Query<(), Or<(With<NexusRigidBody>, With<NexusCollider>)>>,
              mut dirty: ResMut<DirtyBodies>| {
                 if bodies.contains(event.entity) {
                     dirty.mark(event.entity);
@@ -271,17 +291,26 @@ type AuthoredBodyQuery<'w, 's> = Query<
     (
         Entity,
         &'static NexusRigidBody,
-        &'static NexusCollider,
+        Option<&'static NexusCollider>,
         &'static Transform,
         Option<&'static NexusVisual>,
         Option<&'static NexusInitialVelocity>,
         Has<ChildOf>,
+        Option<&'static Children>,
     ),
+>;
+
+type ColliderChildQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static NexusCollider, &'static Transform, &'static ChildOf),
+    Without<NexusRigidBody>,
 >;
 
 #[derive(SystemParam)]
 struct AuthoredInputs<'w, 's> {
     bodies: AuthoredBodyQuery<'w, 's>,
+    collider_children: ColliderChildQuery<'w, 's>,
     joints: Query<'w, 's, (Entity, &'static NexusJoint)>,
     #[cfg(feature = "mpm")]
     particles: ResMut<'w, Messages<NexusParticleBatch>>,
@@ -301,6 +330,7 @@ fn seal_tick(
 ) {
     let AuthoredInputs {
         bodies,
+        collider_children,
         joints,
         #[cfg(feature = "mpm")]
         mut particles,
@@ -325,27 +355,67 @@ fn seal_tick(
         }
     }
 
-    let mut captures = Vec::new();
-    let mut removals = Vec::new();
-    for entity in dirty.order.drain(..) {
-        match bodies.get(entity) {
-            Ok((_, body, collider, initial_pose, visual, velocity, parented)) => {
-                captures.push(BodyDescription {
-                    entity,
-                    body: *body,
-                    collider: *collider,
-                    initial_pose: *initial_pose,
-                    visual: visual.copied(),
-                    velocity: velocity.copied().unwrap_or_default(),
-                    parented,
-                    #[cfg(feature = "mpm")]
-                    boundary: boundaries.get(entity).ok().copied(),
-                });
-            }
-            Err(_) => removals.push(entity),
+    // A collider child's insert, removal, or relation change dirties its
+    // previous and current owners. Roots without dirty inputs stay untouched.
+    let dirty_entities = dirty.order.len();
+    for index in 0..dirty_entities {
+        let entity = dirty.order[index];
+        if let Some(previous) = dirty.collider_owners.remove(&entity) {
+            dirty.mark(previous);
+        }
+        if let Ok((_, _, child_of)) = collider_children.get(entity)
+            && bodies.contains(child_of.parent())
+        {
+            dirty.mark(child_of.parent());
         }
     }
-    dirty.marked.clear();
+
+    let mut captures = Vec::new();
+    let mut removals = Vec::new();
+    let DirtyBodies {
+        order,
+        marked,
+        collider_owners,
+        ..
+    } = &mut *dirty;
+    for entity in order.drain(..) {
+        let Ok((_, body, collider, initial_pose, visual, velocity, parented, children)) =
+            bodies.get(entity)
+        else {
+            removals.push(entity);
+            continue;
+        };
+        let child_colliders: Vec<_> = children
+            .into_iter()
+            .flat_map(|children| children.iter())
+            .filter_map(|child| {
+                let (collider, local_pose, _) = collider_children.get(child).ok()?;
+                collider_owners.insert(child, entity);
+                Some(ChildCollider {
+                    entity: child,
+                    collider: *collider,
+                    local_pose: *local_pose,
+                })
+            })
+            .collect();
+        if collider.is_none() && child_colliders.is_empty() {
+            removals.push(entity);
+            continue;
+        }
+        captures.push(BodyDescription {
+            entity,
+            body: *body,
+            collider: collider.copied(),
+            child_colliders,
+            initial_pose: *initial_pose,
+            visual: visual.copied(),
+            velocity: velocity.copied().unwrap_or_default(),
+            parented,
+            #[cfg(feature = "mpm")]
+            boundary: boundaries.get(entity).ok().copied(),
+        });
+    }
+    marked.clear();
     let DirtyJoints { dirty, sealed } = &mut *dirty_joints;
     let joints = dirty
         .order
@@ -528,6 +598,43 @@ mod tests {
         assert_eq!(shared.packets[1].removals, [entity]);
         assert!(shared.packets[1].captures.is_empty());
         assert_eq!(shared.packets[2].captures[0].initial_pose, pose);
+    }
+
+    #[test]
+    fn a_collider_child_reparent_updates_both_owners_and_removal_retires_empty_root() {
+        let (mut app, shared) = app(8);
+        let inline = NexusCollider::ball(0.5);
+        let original = app
+            .world_mut()
+            .spawn((NexusRigidBody::Dynamic, inline))
+            .id();
+        let target = app.world_mut().spawn(NexusRigidBody::Dynamic).id();
+        let local = Transform::from_xyz(2.0, 0.0, 0.0);
+        let child = app
+            .world_mut()
+            .spawn((NexusCollider::cuboid(Vec3::ONE), local, ChildOf(original)))
+            .id();
+        app.update();
+        app.world_mut().entity_mut(child).insert(ChildOf(target));
+        app.update();
+        app.world_mut().entity_mut(child).remove::<Transform>();
+        app.update();
+
+        let shared = shared.lock().unwrap();
+        let find = |packet: usize, entity| {
+            shared.packets[packet]
+                .captures
+                .iter()
+                .find(|body| body.entity == entity)
+        };
+        let first = find(0, original).expect("original compound root");
+        assert_eq!(first.collider, Some(inline));
+        assert_eq!(first.child_colliders[0].entity, child);
+        assert_eq!(first.child_colliders[0].local_pose, local);
+        assert!(find(0, target).is_none());
+        assert!(find(1, original).unwrap().child_colliders.is_empty());
+        assert_eq!(find(1, target).unwrap().child_colliders[0].entity, child);
+        assert!(shared.packets[2].removals.contains(&target));
     }
 
     #[test]

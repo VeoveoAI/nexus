@@ -30,8 +30,9 @@ const AUDIT_INTERVAL: u64 = 60;
 use crate::{
     WORKGROUP_STORAGE_BYTES,
     fixed_input::{
-        self, BodyDescription, FixedPacket, FixedQueue, NexusCollider, NexusColliderShape,
-        NexusInitialVelocity, NexusJoint, NexusJointKind, NexusRigidBody, NexusVisual,
+        self, BodyDescription, ChildCollider, FixedPacket, FixedQueue, NexusCollider,
+        NexusColliderShape, NexusInitialVelocity, NexusJoint, NexusJointKind, NexusRigidBody,
+        NexusVisual,
     },
 };
 
@@ -56,6 +57,8 @@ mod visual;
 #[derive(Clone, Resource)]
 pub struct NexusPhysicsSettings {
     pub body_capacity: u32,
+    /// Maximum authored collider count. Defaults to the body reservation.
+    pub collider_capacity: Option<u32>,
     pub collision_pair_capacity: u32,
     pub solver_colors: u32,
     pub substeps: u32,
@@ -75,6 +78,7 @@ impl Default for NexusPhysicsSettings {
     fn default() -> Self {
         Self {
             body_capacity: 128,
+            collider_capacity: None,
             collision_pair_capacity: 8_192,
             solver_colors: 63,
             substeps: 4,
@@ -95,6 +99,7 @@ pub struct NexusPhysicsProgress {
     pub ready: bool,
     pub submitted_tick: u64,
     pub active_bodies: usize,
+    pub active_colliders: u32,
     pub additions: u64,
     pub removals: u64,
     pub moved_slots: u64,
@@ -284,7 +289,8 @@ struct BodySlots {
 struct Slot {
     index: u32,
     body: NexusRigidBody,
-    collider: NexusCollider,
+    collider: Option<NexusCollider>,
+    child_colliders: Vec<ChildCollider>,
     visual: Option<NexusVisual>,
     scale: Vec3,
     velocity: NexusInitialVelocity,
@@ -491,6 +497,7 @@ impl BodySlots {
             };
             let physical_changed = existing.body != body.body
                 || existing.collider != body.collider
+                || existing.child_colliders != body.child_colliders
                 || existing.velocity != body.velocity
                 || body.parented;
             #[cfg(feature = "mpm")]
@@ -539,6 +546,7 @@ impl BodySlots {
                 index,
                 body: body.body,
                 collider: body.collider,
+                child_colliders: body.child_colliders,
                 visual: body.visual,
                 scale: body.initial_pose.scale,
                 velocity: body.velocity,
@@ -693,7 +701,7 @@ impl Runtime {
         settings: &NexusPhysicsSettings,
         device: &wgpu::Device,
         bodies: &[BodyDescription],
-        pairs: &[(RigidBody, Collider, Pose)],
+        sealed: bool,
         joints: &[(Entity, Option<NexusJoint>)],
         seconds: f32,
     ) -> Result<(), String> {
@@ -703,17 +711,21 @@ impl Runtime {
                     .map_err(|error| format!("unsupported Nexus joint {entity}: {error}"))?;
             }
         }
-        let coupled = bodies.iter().any(BodyDescription::is_coupled);
-        self.sealed_topology = coupled || joints.iter().any(|(_, joint)| joint.is_some());
+        self.sealed_topology = sealed;
         if self.sealed_topology {
+            let prepared = bodies
+                .iter()
+                .map(prepare_sealed_body)
+                .collect::<Result<Vec<_>, _>>()?;
             self.scene.set_rbd_timestep(seconds, settings.substeps);
             let mut handles = EntityHashMap::default();
-            for (description, (body, collider, local_pose)) in bodies.iter().zip(pairs) {
-                let mut collider = collider.clone();
-                collider.set_position(*local_pose);
-                let handle =
-                    self.scene
-                        .insert_rigid_body(body.clone(), collider, description.coupling());
+            for (description, prepared) in bodies.iter().zip(prepared) {
+                let handle = self
+                    .scene
+                    .insert_body_in(0, prepared.body, description.coupling());
+                for collider in prepared.colliders {
+                    self.scene.insert_collider_in(0, collider, Some(handle));
+                }
                 handles.insert(description.entity, handle);
             }
             for &(entity, joint) in joints {
@@ -741,6 +753,21 @@ impl Runtime {
             self.scene
                 .finalize_now(&self.backend)
                 .map_err(|error| error.to_string())?;
+            let expected_colliders = bodies
+                .iter()
+                .map(BodyDescription::collider_count)
+                .sum::<usize>();
+            let active_colliders = self
+                .scene
+                .rbd
+                .as_ref()
+                .expect("sealed RBD")
+                .num_active_colliders() as usize;
+            if active_colliders != expected_colliders {
+                return Err(format!(
+                    "Nexus collider allocation mismatch: authored {expected_colliders}, GPU {active_colliders}",
+                ));
+            }
             let mut ordered = Vec::with_capacity(bodies.len());
             for body in bodies {
                 let index = self
@@ -798,21 +825,42 @@ impl Runtime {
         let plan = self
             .slots
             .plan(packet.captures, &packet.removals, settings.body_capacity)?;
-        let pairs: Vec<_> = plan
-            .append
-            .iter()
-            .map(build_body)
-            .collect::<Result<_, _>>()?;
+        let wants_sealed_layout = !packet.joints.is_empty()
+            || plan
+                .append
+                .iter()
+                .any(|body| body.is_coupled() || body.has_collider_children());
         if packet.tick != 1
-            && (!packet.joints.is_empty()
-                || plan.append.iter().any(BodyDescription::is_coupled)
+            && (wants_sealed_layout
                 || (self.sealed_topology && (!plan.append.is_empty() || !plan.remove.is_empty())))
         {
             return Err(
-                "live rigid-body topology edits are unsupported with joints or MPM boundaries"
-                    .into(),
+                "live rigid-body topology edits are unsupported with joints, compound colliders or MPM boundaries".into(),
             );
         }
+        let sealed = self.sealed_topology || wants_sealed_layout;
+        if packet.tick == 1 || !plan.append.is_empty() || !plan.remove.is_empty() {
+            let collider_count = self.slots.in_slot.len() - plan.remove.len()
+                + plan
+                    .append
+                    .iter()
+                    .map(BodyDescription::collider_count)
+                    .sum::<usize>();
+            let capacity = settings.collider_capacity.unwrap_or(settings.body_capacity) as usize;
+            if collider_count > capacity {
+                return Err(format!(
+                    "collider reservation exceeded ({collider_count} colliders, capacity {capacity})"
+                ));
+            }
+        }
+        let pairs = if sealed {
+            Vec::new()
+        } else {
+            plan.append
+                .iter()
+                .map(prepare_free_body)
+                .collect::<Result<Vec<_>, _>>()?
+        };
         #[cfg(feature = "mpm")]
         {
             if plan.append.iter().filter(|body| body.is_coupled()).count() > MAX_COLLISION_BODIES {
@@ -832,7 +880,7 @@ impl Runtime {
                 settings,
                 device,
                 &plan.append,
-                &pairs,
+                sealed,
                 &packet.joints,
                 seconds,
             )?;
@@ -910,7 +958,17 @@ impl Runtime {
         progress.submitted_tick = packet.tick;
         progress.friction_model = Some(packet.friction_model);
         progress.active_bodies = self.slots.in_slot.len();
-        progress.additions += pairs.len() as u64;
+        progress.active_colliders = self
+            .scene
+            .rbd
+            .as_ref()
+            .expect("active RBD")
+            .num_active_colliders();
+        progress.additions += if packet.tick == 1 && self.sealed_topology {
+            progress.active_bodies as u64
+        } else {
+            pairs.len() as u64
+        };
         if packet.tick == 1 && self.sealed_topology {
             let counts = self.scene.counts();
             let gpu = self.scene.rbd.as_ref().expect("finalized rigid topology");
@@ -1036,7 +1094,7 @@ fn validate_joint_descriptor(joint: &crate::GenericJoint) -> Result<(), &'static
     Ok(())
 }
 
-fn build_body(desc: &BodyDescription) -> Result<(RigidBody, Collider, Pose), String> {
+fn build_rigid_body(desc: &BodyDescription) -> Result<RigidBody, String> {
     if desc.parented {
         return Err(format!(
             "Nexus body {} must have a root world transform",
@@ -1044,34 +1102,64 @@ fn build_body(desc: &BodyDescription) -> Result<(RigidBody, Collider, Pose), Str
         ));
     }
     let pose = desc.initial_pose;
-    let material = desc.collider;
     if !pose.translation.is_finite()
         || !pose.rotation.is_normalized()
-        || !material.density.is_finite()
-        || material.density < 0.0
-        || (desc.body == NexusRigidBody::Dynamic && material.density == 0.0)
-        || !material.friction.is_finite()
-        || material.friction < 0.0
-        || !(0.0..=1.0).contains(&material.restitution)
-        || !material.local_translation.is_finite()
-        || !material.local_rotation.is_normalized()
         || !desc.velocity.linear.is_finite()
         || !desc.velocity.angular.is_finite()
     {
         return Err(format!(
-            "invalid body pose or collider material for {}",
+            "invalid initial rigid-body pose or velocity for {}",
             desc.entity
         ));
     }
     #[cfg(feature = "mpm")]
     if let Some(boundary) = desc.boundary
         && (desc.body != NexusRigidBody::Fixed
+            || desc.has_collider_children()
             || !boundary.friction.is_finite()
             || boundary.friction < 0.0)
     {
         return Err(format!(
-            "MPM boundary {} requires a fixed body and finite nonnegative friction",
+            "MPM boundary {} requires a fixed body, one inline collider and finite nonnegative friction",
             desc.entity
+        ));
+    }
+    let has_mass = desc.collider.iter().any(|collider| collider.density > 0.0)
+        || desc
+            .child_colliders
+            .iter()
+            .any(|child| child.collider.density > 0.0);
+    if desc.body == NexusRigidBody::Dynamic && !has_mass {
+        return Err(format!(
+            "dynamic body {} requires at least one collider with positive density",
+            desc.entity
+        ));
+    }
+    let body = match desc.body {
+        NexusRigidBody::Fixed => RigidBodyBuilder::fixed(),
+        NexusRigidBody::Dynamic => RigidBodyBuilder::dynamic(),
+    };
+    Ok(body
+        .pose(Pose::from_parts(
+            Vector::from_array(pose.translation.to_array()),
+            Rotation::from_array(pose.rotation.to_array()),
+        ))
+        .linvel(Vector::from_array(desc.velocity.linear.to_array()))
+        .angvel(Vector::from_array(desc.velocity.angular.to_array()))
+        .build())
+}
+
+fn build_collider(entity: Entity, material: NexusCollider) -> Result<(Collider, Pose), String> {
+    if !material.density.is_finite()
+        || material.density < 0.0
+        || !material.friction.is_finite()
+        || material.friction < 0.0
+        || !(0.0..=1.0).contains(&material.restitution)
+        || !material.local_translation.is_finite()
+        || !material.local_rotation.is_normalized()
+    {
+        return Err(format!(
+            "invalid collider local pose or material for {entity}"
         ));
     }
     let capsule = |half_height: f32, radius: f32| {
@@ -1094,20 +1182,9 @@ fn build_body(desc: &BodyDescription) -> Result<(RigidBody, Collider, Pose), Str
             half_height,
             radius,
         } if capsule(half_height, radius) => ColliderBuilder::capsule_z(half_height, radius),
-        _ => return Err(format!("invalid collider dimensions for {}", desc.entity)),
-    };
-    let body = match desc.body {
-        NexusRigidBody::Fixed => RigidBodyBuilder::fixed(),
-        NexusRigidBody::Dynamic => RigidBodyBuilder::dynamic(),
+        _ => return Err(format!("invalid collider dimensions for {entity}")),
     };
     Ok((
-        body.pose(Pose::from_parts(
-            Vector::from_array(pose.translation.to_array()),
-            Rotation::from_array(pose.rotation.to_array()),
-        ))
-        .linvel(Vector::from_array(desc.velocity.linear.to_array()))
-        .angvel(Vector::from_array(desc.velocity.angular.to_array()))
-        .build(),
         collider
             .density(material.density)
             .friction(material.friction)
@@ -1120,6 +1197,50 @@ fn build_body(desc: &BodyDescription) -> Result<(RigidBody, Collider, Pose), Str
             Rotation::from_array(material.local_rotation.to_array()),
         ),
     ))
+}
+
+fn prepare_free_body(desc: &BodyDescription) -> Result<(RigidBody, Collider, Pose), String> {
+    let body = build_rigid_body(desc)?;
+    let (collider, local_pose) = build_collider(
+        desc.entity,
+        desc.collider.expect("free body has one inline collider"),
+    )?;
+    Ok((body, collider, local_pose))
+}
+
+struct PreparedSealedBody {
+    body: RigidBody,
+    colliders: Vec<Collider>,
+}
+
+fn prepare_sealed_body(desc: &BodyDescription) -> Result<PreparedSealedBody, String> {
+    let body = build_rigid_body(desc)?;
+    let mut colliders = Vec::with_capacity(desc.collider_count());
+    if let Some(material) = desc.collider {
+        let (mut collider, pose) = build_collider(desc.entity, material)?;
+        collider.set_position(pose);
+        colliders.push(collider);
+    }
+    for child in &desc.child_colliders {
+        let local = child.local_pose;
+        if local.scale != Vec3::ONE
+            || !local.translation.is_finite()
+            || !local.rotation.is_normalized()
+        {
+            return Err(format!(
+                "collider child {} requires a finite rigid local Transform with unit scale",
+                child.entity
+            ));
+        }
+        let child_pose = Pose::from_parts(
+            Vector::from_array(local.translation.to_array()),
+            Rotation::from_array(local.rotation.to_array()),
+        );
+        let (mut collider, shape_pose) = build_collider(child.entity, child.collider)?;
+        collider.set_position(child_pose * shape_pose);
+        colliders.push(collider);
+    }
+    Ok(PreparedSealedBody { body, colliders })
 }
 
 #[cfg(test)]
@@ -1183,7 +1304,8 @@ mod tests {
         BodyDescription {
             entity: world.spawn_empty().id(),
             body: NexusRigidBody::Dynamic,
-            collider: NexusCollider::ball(0.5),
+            collider: Some(NexusCollider::ball(0.5)),
+            child_colliders: Vec::new(),
             initial_pose: Transform::IDENTITY,
             visual: None,
             velocity: NexusInitialVelocity::default(),
@@ -1191,6 +1313,38 @@ mod tests {
             #[cfg(feature = "mpm")]
             boundary: None,
         }
+    }
+
+    #[test]
+    fn compound_preflight_composes_child_pose_without_changing_root_origin() {
+        let mut world = World::new();
+        let mut root = description(&mut world);
+        root.initial_pose = Transform::from_xyz(7.0, 8.0, 9.0);
+        root.child_colliders.push(ChildCollider {
+            entity: world.spawn_empty().id(),
+            collider: NexusCollider {
+                local_translation: Vec3::X * 0.4,
+                ..NexusCollider::cuboid(Vec3::splat(0.5))
+            },
+            local_pose: Transform::from_xyz(1.0, 2.0, 0.0)
+                .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+        });
+
+        let prepared = prepare_sealed_body(&root).unwrap();
+        assert_eq!(
+            prepared.body.position().translation.to_array(),
+            [7.0, 8.0, 9.0]
+        );
+        assert_eq!(prepared.colliders.len(), 2);
+        let actual = Vec3::from_array(prepared.colliders[1].position().translation.to_array());
+        assert!(actual.abs_diff_eq(Vec3::new(1.0, 2.4, 0.0), 1.0e-6));
+
+        let mut slots = BodySlots::default();
+        slots.add(root.clone(), 0);
+        root.child_colliders[0].local_pose.scale = Vec3::splat(2.0);
+        assert!(prepare_sealed_body(&root).is_err());
+        assert!(slots.plan(vec![root], &[], 2).is_err());
+        assert_eq!(slots.in_slot.len(), 1);
     }
 
     #[test]
