@@ -88,19 +88,21 @@ type PendingVisuals<'w, 's> = Query<
     ),
 >;
 
+type AttachedVisuals<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static OwnedPoseTag,
+        Option<&'static MeshTag>,
+        Has<NexusVisual>,
+        Has<Mesh2d>,
+    ),
+>;
+
 #[derive(SystemParam)]
 struct VisualChanges<'w, 's> {
     pending: PendingVisuals<'w, 's>,
-    attached: Query<
-        'w,
-        's,
-        (
-            &'static OwnedPoseTag,
-            Option<&'static MeshTag>,
-            Has<NexusVisual>,
-            Has<Mesh2d>,
-        ),
-    >,
+    attached: AttachedVisuals<'w, 's>,
     removed_visuals: RemovedComponents<'w, 's, NexusVisual>,
     removed_meshes: RemovedComponents<'w, 's, Mesh2d>,
 }

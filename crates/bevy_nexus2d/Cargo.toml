@@ -7,7 +7,7 @@ description = "Shared WebGPU planar physics for Bevy 0.20.1"
 publish = false
 
 [features]
-gallery = ["bevy/bevy_winit", "bevy/x11", "dep:image", "dep:serde_json", "dep:wasm-bindgen", "dep:web-sys"]
+gallery = ["bevy/bevy_winit", "bevy/x11"]
 
 [[example]]
 name = "dam-break"
@@ -28,17 +28,21 @@ bytemuck.workspace = true
 bevy_nexus_shared.workspace = true
 khal = { workspace = true, features = ["webgpu"] }
 nexus2d = { workspace = true, features = ["rbd", "mpm", "webgpu"] }
-serde_json = { version = "1", optional = true }
 web-time.workspace = true
 wgpu = { version = "30", default-features = false, features = ["wgsl"] }
 
+[dev-dependencies]
+serde_json = "1"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom.workspace = true
-wasm-bindgen = { version = "=0.2.129", optional = true }
-web-sys = { version = "=0.3.106", features = ["Window", "Location", "UrlSearchParams"], optional = true }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-image = { version = "=0.25.10", default-features = false, features = ["png"], optional = true }
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = "=0.2.129"
+web-sys = { version = "=0.3.106", features = ["Window", "Location", "UrlSearchParams"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
 
 [lints]
 workspace = true
