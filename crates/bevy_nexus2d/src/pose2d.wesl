@@ -1,5 +1,5 @@
 import bevy_sprite_render::mesh2d::{
-    constants, functions as mesh_functions,
+    functions as mesh_functions,
     vertex_input::{Vertex, decompress_vertex},
 };
 @if(SRGB_OUTPUT)

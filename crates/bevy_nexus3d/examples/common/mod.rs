@@ -239,6 +239,10 @@ fn report(
         .replace(now)
         .map(|previous| now.duration_since(previous).as_secs_f64() * 1_000.0);
     let clock_frame_delta_ms = frame_time.delta_secs_f64() * 1_000.0;
+    let gpu_step = progress.gpu_step.map(|sample| serde_json::json!({
+        "tick": sample.tick, "pass_count": sample.pass_count, "pass_capacity": sample.pass_capacity,
+        "pass_sum_ms": sample.pass_sum_ms, "unavailable": sample.unavailable,
+    }));
     let observation = progress.latest_observation.as_ref().map(|sample| serde_json::json!({
         "tick": sample.tick,
         "poses": sample.poses.iter().map(|p| serde_json::json!({
@@ -278,6 +282,7 @@ fn report(
                 "particles": progress.particles,
                 "wall_frame_delta_ms": wall_frame_delta_ms,
                 "clock_frame_delta_ms": clock_frame_delta_ms,
+                "gpu_step_timing": gpu_step,
                 "observation": observation,
             }));
             example.wait = None;
@@ -329,7 +334,7 @@ fn report(
         "deterministic": progress.deterministic,
         "mapped_readback_bytes": progress.mapped_readback_bytes,
         "encode_submit_cpu_ms": progress.encode_submit_cpu_ms,
-        "gpu_step_tick_and_ms": progress.gpu_step,
+        "gpu_step_timing": gpu_step,
         "wall_frame_delta_ms": wall_frame_delta_ms,
         "clock_frame_delta_ms": clock_frame_delta_ms,
         "observation": observation,

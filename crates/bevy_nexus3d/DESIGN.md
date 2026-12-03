@@ -350,6 +350,12 @@ Render-world consumption can reach the reserved tick while a previous mapping
 is pending. It queues the exact copy before consuming any later tick. Once the
 copy is submitted, stepping can resume while that staging buffer maps.
 
+Physics timestamps report the sum of timed solver passes at their actual
+tick and the number of returned passes. The pass reservation is bounded by
+2048, as in the upstream viewer. If that reservation is reached, the sample
+reports the pass count and marks the complete sum unavailable. CPU submission
+time and example clock and wall-frame intervals are measured separately.
+
 Before expanding the gallery, run each example from the public crate API on
 Bevy `=0.20.1`. Compare authored settings and named measurements against an
 upstream reference run, recording numerical tolerances and native and Chrome
