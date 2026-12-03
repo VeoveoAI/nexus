@@ -29,6 +29,7 @@ pub struct PhysicsStats {
     pub shared_device: bool,
     pub error: Option<String>,
     pub bodies: usize,
+    pub colliders: u32,
     pub impulse_joints: usize,
     pub articulated_joints: usize,
     pub particles: usize,
@@ -132,8 +133,8 @@ impl Snapshot {
         let render = ms(frame.render.extract_commands_to_post_cleanup_wall_ms);
         let tick = physics.submitted_tick;
         let mut text = format!(
-            "{rate}\n{execution} | {device}\nTick {tick} | {:.0} Hz fixed{paused}\nBodies {} | joints {joint_count} | particles {}\nNexus CPU step {cpu} | GPU {gpu}\nBevy Update {update} | Render {render}\nH HUD | D details | Space pause | N step",
-            physics.fixed_hz, physics.bodies, physics.particles,
+            "{rate}\n{execution} | {device}\nTick {tick} | {:.0} Hz fixed{paused}\nBodies {} | colliders {}\nJoints {joint_count} | particles {}\nNexus CPU step {cpu} | GPU {gpu}\nBevy Update {update} | Render {render}\nH HUD | D details | Space pause | N step",
+            physics.fixed_hz, physics.bodies, physics.colliders, physics.particles,
         );
         if detail {
             let entities = frame

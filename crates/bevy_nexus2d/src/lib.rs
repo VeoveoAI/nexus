@@ -192,6 +192,7 @@ pub struct NexusPhysicsProgress {
     pub shared_device: bool,
     pub submitted_tick: u64,
     pub active_bodies: usize,
+    pub active_colliders: u32,
     pub additions: u64,
     pub removals: u64,
     pub moved_slots: u64,
@@ -1129,6 +1130,12 @@ impl Runtime {
         bridge.visual_slots.extend(visual_deltas);
         bridge.progress.submitted_tick = self.tick;
         bridge.progress.active_bodies = self.slots.entities.len();
+        bridge.progress.active_colliders = self
+            .state
+            .rbd
+            .as_ref()
+            .expect("active planar RBD")
+            .num_active_colliders();
         bridge.progress.additions += body_additions as u64;
         bridge.progress.removals += body_removals as u64;
         bridge.progress.moved_slots += moved_slots;

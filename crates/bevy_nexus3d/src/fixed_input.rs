@@ -214,6 +214,9 @@ impl DirtyBodies {
     }
 }
 
+type PhysicsTransformEntities<'w, 's> =
+    Query<'w, 's, (), Or<(With<NexusRigidBody>, With<NexusCollider>)>>;
+
 pub(crate) fn install(app: &mut App, shared: std::sync::Arc<Mutex<FixedQueue>>, capacity: usize) {
     app.init_resource::<NexusPhysicsSettings>()
         .insert_resource(InputQueue { shared, capacity })
@@ -231,7 +234,7 @@ pub(crate) fn install(app: &mut App, shared: std::sync::Arc<Mutex<FixedQueue>>, 
         .add_observer(collider_removed::<ChildOf>)
         .add_observer(
             |event: On<Insert<Transform>>,
-             bodies: Query<(), Or<(With<NexusRigidBody>, With<NexusCollider>)>>,
+             bodies: PhysicsTransformEntities,
              mut dirty: ResMut<DirtyBodies>| {
                 if bodies.contains(event.entity) {
                     dirty.replaced_child_transforms.insert(event.entity);
@@ -241,7 +244,7 @@ pub(crate) fn install(app: &mut App, shared: std::sync::Arc<Mutex<FixedQueue>>, 
         )
         .add_observer(
             |event: On<Remove<Transform>>,
-             bodies: Query<(), Or<(With<NexusRigidBody>, With<NexusCollider>)>>,
+             bodies: PhysicsTransformEntities,
              mut dirty: ResMut<DirtyBodies>| {
                 if bodies.contains(event.entity) {
                     dirty.replaced_child_transforms.insert(event.entity);

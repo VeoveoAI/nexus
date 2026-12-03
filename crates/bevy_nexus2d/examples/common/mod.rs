@@ -226,6 +226,7 @@ fn report(
         shared_device: progress.shared_device,
         error: error.clone(),
         bodies: progress.active_bodies,
+        colliders: progress.active_colliders,
         impulse_joints: progress.impulse_joints,
         articulated_joints: 0,
         particles: progress.particles,
@@ -269,7 +270,7 @@ fn report(
             .is_some_and(|sample| sample.tick == tick && sample.first_invalid_tick.is_none())
         {
             run.receipts.push(json!({
-                "tick": tick, "active_bodies": progress.active_bodies, "impulse_joints": progress.impulse_joints,
+                "tick": tick, "active_bodies": progress.active_bodies, "active_colliders": progress.active_colliders, "impulse_joints": progress.impulse_joints,
                 "gpu_rigid_impulse_joints": progress.gpu_rigid_impulse_joints,
                 "additions": progress.additions, "removals": progress.removals, "moved_slots": progress.moved_slots,
                 "particles": progress.particles, "observation": observation,
@@ -329,7 +330,7 @@ fn report(
     }
     let report = json!({
         "example": run.name, "target_tick": run.targets.last(), "authored_tick": run.authored,
-        "submitted_tick": progress.submitted_tick, "active_bodies": progress.active_bodies,
+        "submitted_tick": progress.submitted_tick, "active_bodies": progress.active_bodies, "active_colliders": progress.active_colliders,
         "impulse_joints": progress.impulse_joints, "particles": progress.particles,
         "gpu_rigid_impulse_joints": progress.gpu_rigid_impulse_joints,
         "additions": progress.additions, "removals": progress.removals, "moved_slots": progress.moved_slots,

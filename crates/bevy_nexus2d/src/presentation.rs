@@ -234,10 +234,12 @@ fn visual_inserted<C: Component>(
     }
 }
 
+type ManagedVisuals<'w, 's> = Query<'w, 's, (), Or<(With<NexusVisual>, With<OwnedPoseTag>)>>;
+
 fn visual_removed<C: Component>(
     event: On<Remove<C>>,
     mut changes: ResMut<PendingVisuals>,
-    visuals: Query<(), Or<(With<NexusVisual>, With<OwnedPoseTag>)>>,
+    visuals: ManagedVisuals,
 ) {
     if visuals.contains(event.entity) {
         changes.0.insert(event.entity);
