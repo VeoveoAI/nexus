@@ -286,6 +286,14 @@ registration. Later insertions do not walk all surviving bodies. If the consumer
 falls behind the declared packet capacity, the producer enters an explicit error
 state, preserving the already-sealed packets and rejecting further physics
 authoring through the plugin's input set. The app still owns its clock.
+The contact friction model is sampled per packet. A system in
+`FixedUpdate` can set `NexusPhysicsSettings::friction_model` for that
+iteration. Other settings remain startup configuration. The runtime
+applies the request before stepping rigid contacts, including in coupled
+scenes, without replacing live body state. The core resets contact storage
+and warmstarts when the model changes. Multibody contacts continue using
+Coulomb. Box pile matches the upstream viewer by stepping tick 1 with
+Coulomb and changing to Simplified before tick 2.
 
 Initially a fixed or dynamic body has one ball or cuboid collider and an optional
 visual. Its initial world pose comes from its authored root `Transform`; body
