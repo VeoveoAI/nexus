@@ -116,6 +116,12 @@ health, timing, and the final captured window size. The probe pauses at each
 checkpoint and resumes after receiving the corresponding asynchronous observation.
 Box pile additionally reduces body-origin bounds on the GPU.
 
+For the joints example, add `--joint-probe revolute` to sample the fixed base
+and both ±0.2 rad platforms. The browser equivalent is
+`?joint-probe=revolute&probe-ticks=1,60,120,300`. The three named poses let
+you compute each platform's signed local-Z rotation and its anchor separation
+from the [authored joint frames](DESIGN.md).
+
 To run a gallery example in a browser, set `example` to its Cargo example name.
 
 ```sh

@@ -356,6 +356,16 @@ tick and the number of returned passes. The pass reservation is bounded by
 reports the pass count and marks the complete sum unavailable. CPU submission
 time and example clock and wall-frame intervals are measured separately.
 
+The joints example can select its limited revolute assembly for observation.
+It samples the fixed base and both platforms, with no changes to authored
+bodies or joints. For each consecutive pair, compute the relative rotation
+in the parent's frame and wrap twice the arctangent of its Z and W
+quaternion components to a signed angle. The first joint joins the base's
+local (0, 0, 6) anchor to the first platform's origin. The second joins the
+first platform's origin to the second platform's local (0, 0, -6) anchor.
+Their world-space anchor distances and the two signed angles qualify the
+authored limits of ±0.2 radians.
+
 Before expanding the gallery, run each example from the public crate API on
 Bevy `=0.20.1`. Compare authored settings and named measurements against an
 upstream reference run, recording numerical tolerances and native and Chrome

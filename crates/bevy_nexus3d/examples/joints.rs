@@ -192,7 +192,7 @@ impl Assembly<'_, '_, '_> {
         }
     }
 
-    fn limited_revolute(&mut self, origin: Vec3) {
+    fn limited_revolute(&mut self, origin: Vec3) -> [Entity; 3] {
         let shift = Vec3::Z * 6.0;
         let base = self.cube(origin, true, 0.1);
         let platform = NexusCollider::cuboid(Vec3::new(4.0, 0.2, 2.0));
@@ -222,6 +222,7 @@ impl Assembly<'_, '_, '_> {
             false,
             falling,
         );
+        [base, first, second]
     }
 
     fn fixed_grid(&mut self, origin: Vec3) {
@@ -395,7 +396,7 @@ fn setup(
     scene.prismatic(Vec3::new(20.0, 5.0, 0.0), false);
     let sliders = scene.prismatic(Vec3::new(25.0, 5.0, 0.0), true);
     scene.revolute(Vec3::new(20.0, 0.0, 0.0));
-    scene.limited_revolute(Vec3::new(34.0, 0.0, 0.0));
+    let revolute = scene.limited_revolute(Vec3::new(34.0, 0.0, 0.0));
     scene.color = 1;
     scene.fixed_grid(Vec3::new(0.0, 10.0, 0.0));
     scene.actuated_revolute(Vec3::new(20.0, 10.0, 0.0));
@@ -403,10 +404,20 @@ fn setup(
     scene.color = 2;
     scene.spherical_grid();
     let limited = scene.limited_spherical(Vec3::new(-5.0, 0.0, 0.0));
-    inspect.name(sliders[0], "actuated prismatic base");
-    inspect.name(sliders[1], "actuated prismatic first link");
-    inspect.name(limited[0], "limited spherical base");
-    inspect.name(limited[1], "limited spherical first link");
+    match common::option("joint-probe").as_deref() {
+        None => {
+            inspect.name(sliders[0], "actuated prismatic base");
+            inspect.name(sliders[1], "actuated prismatic first link");
+            inspect.name(limited[0], "limited spherical base");
+            inspect.name(limited[1], "limited spherical first link");
+        }
+        Some("revolute") => {
+            inspect.name(revolute[0], "limited revolute base");
+            inspect.name(revolute[1], "limited revolute first platform");
+            inspect.name(revolute[2], "limited revolute second platform");
+        }
+        Some(value) => panic!("invalid joint probe {value:?}; expected revolute"),
+    }
     status.observe(&inspect.0).expect("joint sample selection");
     common::camera(
         &mut commands,

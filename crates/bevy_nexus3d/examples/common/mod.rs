@@ -127,7 +127,7 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
     app
 }
 
-fn option(name: &str) -> Option<String> {
+pub fn option(name: &str) -> Option<String> {
     #[cfg(not(target_arch = "wasm32"))]
     return std::env::args()
         .skip_while(|argument| argument.strip_prefix("--") != Some(name))
