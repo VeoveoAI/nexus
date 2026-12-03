@@ -52,6 +52,16 @@ pub struct ObservationStats {
     pub effective_pair_capacity: Option<u32>,
     pub first_invalid_tick: Option<u64>,
     pub readback_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub multibody_contacts: Option<MultibodyContactStats>,
+}
+
+#[derive(Serialize)]
+pub struct MultibodyContactStats {
+    pub requested_capacity: u32,
+    pub effective_capacity: u32,
+    pub peak_demand: u32,
+    pub first_overflow_tick: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -185,6 +195,16 @@ impl Snapshot {
                     "\nSample {} | peak pairs {}{capacity} | {health}",
                     observation.tick, observation.peak_pairs
                 );
+                if let Some(slots) = &observation.multibody_contacts {
+                    let _ = write!(
+                        text,
+                        "\nMultibody slots | peak {}/{} | requested {}",
+                        slots.peak_demand, slots.effective_capacity, slots.requested_capacity
+                    );
+                    if let Some(tick) = slots.first_overflow_tick {
+                        let _ = write!(text, "\nFirst multibody overflow at tick {tick}");
+                    }
+                }
             }
             if let Some(timing) = physics
                 .gpu_solver_sample

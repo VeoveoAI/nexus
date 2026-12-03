@@ -1,6 +1,8 @@
 //! The upstream 3D joints scene, including open chains and mixed joint grids.
 
 mod common;
+#[path = "joints/contact_capacity.rs"]
+mod contact_capacity;
 
 use std::{collections::HashMap, f32::consts::FRAC_PI_2};
 
@@ -13,6 +15,13 @@ use bevy_nexus3d::{
 };
 
 fn main() -> AppExit {
+    if let Some(slots) = common::option("multibody-contact-capacity") {
+        return contact_capacity::run(
+            slots
+                .parse()
+                .expect("multibody contact slots must be a u32"),
+        );
+    }
     common::app(
         "Joints (multibody)",
         NexusPhysicsSettings {

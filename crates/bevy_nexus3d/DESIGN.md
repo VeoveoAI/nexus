@@ -339,6 +339,27 @@ Applications can enable body-origin bounds on observations. A compute
 reduction inspects every active pose and adds 32 bytes of bounds and validity
 data to the same observation. It leaves the full pose buffer GPU-resident.
 
+For reduced-coordinate multibodies, `multibody_contact_capacity` requests
+the startup contact-constraint slab size. Nexus can raise the actual slab
+to meet its per-assembly reserve. The adapter uses the finalized capacity
+and does not resize it in the fixed-tick path. Each rigid solver step lays
+out multibody contact constraints once before its substeps. The scan
+publishes the total required slots from the unclamped counts, and every
+substep reuses the same layout. An observation reports peak required slots
+over all recorded ticks, the actual slab size, and the first tick whose
+demand exceeded it. The demand includes the normal and friction slots for
+each point. It is independent of the number of constraints left after
+clamping. Overflow marks the physical interval invalid through the usual
+asynchronous audit. The existing post-step dispatch accumulates these values
+only for active multibodies and adds 12 bytes to a bounded observation.
+Plain rigid worlds and impulse joints keep the existing audit dispatch and
+readback size. The contact audit fixture compares a small slab and an
+adequate slab against the same reduced-coordinate link and box contacts.
+The detailed gallery HUD and its status snapshot show the requested and
+effective capacities, sampled peak demand and first overflow tick when
+the active world has an articulated contact audit. The same observation
+supplies these values on native and WASM without another GPU readback.
+
 The composable runtime owns one NexusState per Bevy world. Its rigid-body
 sub-state supports reserved incremental ball, box and capsule operations in
 free, single-collider scenes. A scene with initial joints, one-way MPM

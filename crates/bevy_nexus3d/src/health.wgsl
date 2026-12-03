@@ -12,30 +12,55 @@ struct Health {
 @group(0) @binding(1) var<storage, read> coloring_converged: array<u32>;
 @group(0) @binding(2) var<storage, read_write> health: Health;
 
-@compute @workgroup_size(1)
-fn audit_tick() {
-    health.ticks += 1u;
-    health.last_pairs = collision_pairs[0];
-    health.max_pairs = max(health.max_pairs, health.last_pairs);
-    if (health.first_invalid_tick == 0u) {
-        if (health.last_pairs >= health.pair_capacity) {
-            health.first_invalid_tick = health.ticks;
-            health.invalid_code = 1u;
-        } else if (health.coloring_inert == 0u && coloring_converged[0] == 0u) {
-            health.first_invalid_tick = health.ticks;
-            health.invalid_code = 2u;
-        }
-    }
+struct MultibodyHealth {
+    capacity: u32,
+    peak_demand: u32,
+    first_overflow_tick: u32,
 }
 
-@compute @workgroup_size(1)
-fn audit_pairs_only() {
+@group(0) @binding(3) var<storage, read> multibody_demand: array<u32>;
+@group(0) @binding(4) var<storage, read_write> multibody_health: MultibodyHealth;
+
+fn record_pairs() {
     health.ticks += 1u;
     health.last_pairs = collision_pairs[0];
     health.max_pairs = max(health.max_pairs, health.last_pairs);
     if (health.first_invalid_tick == 0u && health.last_pairs >= health.pair_capacity) {
         health.first_invalid_tick = health.ticks;
         health.invalid_code = 1u;
+    }
+}
+
+fn check_coloring() {
+    if (health.first_invalid_tick == 0u && health.coloring_inert == 0u && coloring_converged[0] == 0u) {
+        health.first_invalid_tick = health.ticks;
+        health.invalid_code = 2u;
+    }
+}
+
+@compute @workgroup_size(1)
+fn audit_tick() {
+    record_pairs();
+    check_coloring();
+}
+
+@compute @workgroup_size(1)
+fn audit_pairs_only() {
+    record_pairs();
+}
+
+@compute @workgroup_size(1)
+fn audit_multibody_tick() {
+    record_pairs();
+    check_coloring();
+    let demand = multibody_demand[0];
+    multibody_health.peak_demand = max(multibody_health.peak_demand, demand);
+    if (demand > multibody_health.capacity && multibody_health.first_overflow_tick == 0u) {
+        multibody_health.first_overflow_tick = health.ticks;
+        if (health.first_invalid_tick == 0u) {
+            health.first_invalid_tick = health.ticks;
+            health.invalid_code = 3u;
+        }
     }
 }
 

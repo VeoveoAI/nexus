@@ -217,6 +217,7 @@ fn report(
             effective_pair_capacity: None,
             first_invalid_tick: sample.first_invalid_tick.map(u64::from),
             readback_bytes: sample.readback_bytes,
+            multibody_contacts: None,
         });
     ui.diagnostics.record(PhysicsStats {
         authored_tick: run.authored,

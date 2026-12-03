@@ -60,6 +60,9 @@ pub struct NexusPhysicsSettings {
     /// Maximum authored collider count. Defaults to the body reservation.
     pub collider_capacity: Option<u32>,
     pub collision_pair_capacity: u32,
+    /// Requested contact-constraint slots for reduced-coordinate multibodies.
+    /// Nexus may increase the slab to satisfy its minimum per-assembly reserve.
+    pub multibody_contact_capacity: u32,
     pub solver_colors: u32,
     pub substeps: u32,
     pub pending_ticks: usize,
@@ -80,6 +83,7 @@ impl Default for NexusPhysicsSettings {
             body_capacity: 128,
             collider_capacity: None,
             collision_pair_capacity: 8_192,
+            multibody_contact_capacity: RbdCapacities::default().mb_contact_constraints_capacity,
             solver_colors: 63,
             substeps: 4,
             pending_ticks: 32,
@@ -131,6 +135,16 @@ pub struct NexusObservedPose {
     pub rotation: Quat,
 }
 
+/// Demand for reduced-coordinate contact-constraint slots through the observation tick.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct NexusMultibodyContactAudit {
+    /// Actual slab capacity after Nexus applies the minimum per-assembly reserve.
+    pub capacity: u32,
+    /// Largest unclamped demand, including normal and friction slots.
+    pub peak_demand: u32,
+    pub first_overflow_tick: Option<u64>,
+}
+
 #[derive(Clone, Debug)]
 pub struct NexusPhysicsObservation {
     pub tick: u64,
@@ -143,6 +157,8 @@ pub struct NexusPhysicsObservation {
     pub collision_pair_capacity: u32,
     pub first_invalid_tick: Option<u64>,
     pub invalid_reason: Option<&'static str>,
+    /// Present only for worlds with active reduced-coordinate multibodies.
+    pub multibody_contacts: Option<NexusMultibodyContactAudit>,
     /// World-space minimum and maximum body origins, when enabled and nonempty.
     pub body_bounds: Option<(Vec3, Vec3)>,
     /// Selected particle buffer slots and world positions, when enabled.
@@ -349,6 +365,7 @@ fn initialize(
             body_capacity: settings.body_capacity,
             collisions_capacity: settings.collision_pair_capacity,
             collisions_resize_policy: RbdResizePolicy::Fixed,
+            mb_contact_constraints_capacity: settings.multibody_contact_capacity,
             solver_colors: settings.solver_colors,
             solver_colors_resize_policy: RbdResizePolicy::Fixed,
             ..Default::default()

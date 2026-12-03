@@ -163,6 +163,23 @@ and both ±0.2 rad platforms. The browser equivalent is
 you compute each platform's signed local-Z rotation and its anchor separation
 from the [authored joint frames](DESIGN.md).
 
+The joints example also provides a contact-capacity probe. It uses one
+reduced-coordinate prismatic link to drop a broad plate onto eight fixed
+pads. Run the same geometry with two slot budgets from the workspace root.
+
+```sh
+cargo run --locked --release -p bevy_nexus3d --features gallery --example joints -- --multibody-contact-capacity 256 --deterministic true --probe-ticks 1,8,16,60,120
+cargo run --locked --release -p bevy_nexus3d --features gallery --example joints -- --multibody-contact-capacity 16 --deterministic true --probe-ticks 1,8,16,60,120
+```
+
+On the web, pass `multibody-contact-capacity`, `deterministic` and
+`probe-ticks` as query parameters. Both builds report the requested and
+actual contact-constraint capacity, peak unclamped demand and the first
+overflow tick. Press D in the normal joints scene to see the same audit
+when an observation arrives. The smaller reservation is an intentional
+failure case. A failed interval reports an error with its audit sample,
+and returns a nonzero process exit in the finite native run.
+
 To run a gallery example in a browser, set `example` to its Cargo example name.
 
 ```sh

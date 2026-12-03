@@ -16,7 +16,10 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use bevy_nexus_shared::{
-    gallery::{GalleryDiagnostics, GalleryDiagnosticsPlugin, ObservationStats, PhysicsStats},
+    gallery::{
+        GalleryDiagnostics, GalleryDiagnosticsPlugin, MultibodyContactStats, ObservationStats,
+        PhysicsStats,
+    },
     navigation::{GalleryNavigationPlugin, GalleryPlayback, orbit_camera},
 };
 use bevy_nexus3d::{
@@ -260,6 +263,7 @@ fn report(
         "collision_pair_capacity": sample.collision_pair_capacity,
         "first_invalid_tick": sample.first_invalid_tick,
         "invalid_reason": sample.invalid_reason,
+        "multibody_contacts": sample.multibody_contacts,
         "body_origin_bounds": sample.body_bounds.map(|(min, max)| [min.to_array(), max.to_array()]),
         "particle_positions": sample.particle_positions.iter().map(|(slot, position)|
             serde_json::json!({"slot": slot, "translation": position.to_array()})).collect::<Vec<_>>(),
@@ -275,6 +279,14 @@ fn report(
             effective_pair_capacity: Some(sample.collision_pair_capacity),
             first_invalid_tick: sample.first_invalid_tick,
             readback_bytes: sample.readback_bytes,
+            multibody_contacts: sample
+                .multibody_contacts
+                .map(|audit| MultibodyContactStats {
+                    requested_capacity: ui.settings.multibody_contact_capacity,
+                    effective_capacity: audit.capacity,
+                    peak_demand: audit.peak_demand,
+                    first_overflow_tick: audit.first_overflow_tick,
+                }),
         });
     ui.diagnostics.record(PhysicsStats {
         authored_tick: example.authored_tick,
