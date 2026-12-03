@@ -28,6 +28,55 @@ or remove bodies in the `NexusFixedInput` set of `FixedUpdate`. Bevy's
 `NexusPhysicsStatus::observe` for asynchronous observations of up to four
 entities, tagged with the actual physics tick.
 
+For example, this startup system adds a falling ball to an existing Bevy 3D
+scene. Physics dimensions are in world units. The initial body pose comes
+from the entity's root `Transform`. Its live pose stays on the GPU.
+
+```rust
+use bevy::{
+    prelude::*,
+    render::{RenderPlugin, settings::RenderCreation},
+};
+use bevy_nexus3d::{
+    NexusCollider, NexusPhysicsPlugin, NexusRigidBody, NexusVisual, nexus_wgpu_settings,
+};
+
+fn main() {
+    App::new()
+        .add_plugins(DefaultPlugins.set(RenderPlugin {
+            render_creation: RenderCreation::Automatic(Box::new(nexus_wgpu_settings())),
+            ..default()
+        }))
+        .add_plugins(NexusPhysicsPlugin)
+        .insert_resource(Time::<Fixed>::from_hz(60.0))
+        .add_systems(Startup, spawn_ball)
+        .run();
+}
+
+fn spawn_ball(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    commands.spawn((
+        NexusRigidBody::Dynamic,
+        NexusCollider::ball(0.5),
+        Transform::from_xyz(0.0, 3.0, 0.0),
+        NexusVisual::default(),
+        Mesh3d(meshes.add(Sphere::new(0.5))),
+        MeshMaterial3d(materials.add(Color::srgb(0.2, 0.7, 0.9))),
+    ));
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_xyz(0.0, 2.0, 8.0).looking_at(Vec3::Y, Vec3::Y),
+    ));
+    commands.spawn((
+        DirectionalLight::default(),
+        Transform::from_xyz(2.0, 5.0, 3.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+}
+```
+
 Enable the `mesh` feature in an application to display physics entities
 with `NexusVisual`, `Mesh3d`, and ordinary Bevy material handles. This path
 uses Bevy GPU mesh preprocessing. Body transforms remain GPU-resident.
@@ -44,6 +93,19 @@ cargo run --locked --release -p bevy_nexus3d --features gallery --example dynami
 cargo run --locked --release -p bevy_nexus3d --features gallery --example box-pile
 ```
 
+The [Joints example](examples/joints.rs) spawns a `NexusJoint` entity with two
+body entity references, local frames, and a joint kind. Add all joints and their
+bodies before the first fixed tick. The [Sand emitter](examples/sand_emitter.rs)
+uses the optional `mpm` feature, marks the floor and walls as one-way particle
+boundaries, and submits particle batches in `NexusFixedInput`. Each batch names
+the ECS emitter that produced it. The upstream material model and the numerical
+particle state belong to Nexus. The application owns the emitter and its timing.
+
+```sh
+cargo run --locked --release -p bevy_nexus3d --features gallery --example joints
+cargo run --locked --release -p bevy_nexus3d --features gallery --example sand-emitter
+```
+
 Use `-- --probe-ticks 1,2,3,999,1000 --fixed-per-frame 4 --screenshot /tmp/dynamic.png`
 for a finite native Dynamic insertion run. The examples emit a
 `NEXUS_GALLERY_REPORT` with actual checkpoint receipts, selected poses,
@@ -51,7 +113,7 @@ health, timing, and the final captured window size. The probe pauses at each
 checkpoint and resumes after receiving the corresponding asynchronous observation.
 Box pile additionally reduces body-origin bounds on the GPU.
 
-To run either example in a browser, set `example` to its Cargo example name.
+To run a gallery example in a browser, set `example` to its Cargo example name.
 
 ```sh
 example=dynamic-insertion
