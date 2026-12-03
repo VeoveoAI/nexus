@@ -42,8 +42,10 @@ struct Example {
     authored_tick: u64,
     wait: Option<(u64, web_time::Instant)>,
     started: web_time::Instant,
+    last_wall_frame: Option<web_time::Instant>,
     capture: Option<Result<serde_json::Value, String>>,
-    capture_requested: bool,
+    capture_started: Option<web_time::Instant>,
+    error: Option<String>,
     finished: bool,
 }
 
@@ -116,8 +118,10 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
         authored_tick: 0,
         wait: None,
         started: web_time::Instant::now(),
+        last_wall_frame: None,
         capture: None,
-        capture_requested: false,
+        capture_started: None,
+        error: None,
         finished: false,
     });
     app
@@ -185,10 +189,10 @@ fn checkpoint(
         time.pause();
         let overstep = fixed.overstep();
         fixed.discard_overstep(overstep);
-        status
-            .observe_at(example.authored_tick, &inspect.0)
-            .expect("the example reserves its checkpoint before the tick is sealed");
-        example.wait = Some((example.authored_tick, web_time::Instant::now()));
+        match status.observe_at(example.authored_tick, &inspect.0) {
+            Ok(()) => example.wait = Some((example.authored_tick, web_time::Instant::now())),
+            Err(error) => example.error = Some(error.into()),
+        }
     }
 }
 
@@ -229,6 +233,12 @@ fn report(
     if example.finished {
         return;
     }
+    let now = web_time::Instant::now();
+    let wall_frame_delta_ms = example
+        .last_wall_frame
+        .replace(now)
+        .map(|previous| now.duration_since(previous).as_secs_f64() * 1_000.0);
+    let clock_frame_delta_ms = frame_time.delta_secs_f64() * 1_000.0;
     let observation = progress.latest_observation.as_ref().map(|sample| serde_json::json!({
         "tick": sample.tick,
         "poses": sample.poses.iter().map(|p| serde_json::json!({
@@ -248,7 +258,7 @@ fn report(
         "particle_positions": sample.particle_positions.iter().map(|(slot, position)|
             serde_json::json!({"slot": slot, "translation": position.to_array()})).collect::<Vec<_>>(),
     }));
-    let mut failure = progress.error;
+    let mut failure = progress.error.or_else(|| example.error.clone());
     if let Some((tick, started)) = example.wait {
         if progress.submitted_tick > tick {
             failure.get_or_insert_with(|| format!("passed exact checkpoint tick {tick}"));
@@ -263,6 +273,8 @@ fn report(
                 "additions": progress.additions, "removals": progress.removals,
                 "impulse_joints": progress.impulse_joints, "multibody_joints": progress.multibody_joints,
                 "particles": progress.particles,
+                "wall_frame_delta_ms": wall_frame_delta_ms,
+                "clock_frame_delta_ms": clock_frame_delta_ms,
                 "observation": observation,
             }));
             example.wait = None;
@@ -278,15 +290,21 @@ fn report(
         failure.get_or_insert_with(|| "gallery run timed out".into());
     }
     let terminal = probing && example.receipts.len() == example.checkpoints.len();
-    if terminal && failure.is_none() && !example.capture_requested {
-        example.capture_requested = true;
-        example.wait = Some((progress.submitted_tick, web_time::Instant::now()));
+    if terminal && failure.is_none() && example.capture_started.is_none() {
+        example.capture_started = Some(now);
         commands
             .spawn(Screenshot::primary_window())
             .observe(screenshot_captured);
     }
     if let Some(Err(error)) = &example.capture {
         failure.get_or_insert_with(|| error.clone());
+    }
+    if example
+        .capture_started
+        .is_some_and(|start| start.elapsed() > Duration::from_secs(30))
+        && example.capture.is_none()
+    {
+        failure.get_or_insert_with(|| "Bevy final framebuffer capture timed out".into());
     }
     let complete = terminal && matches!(example.capture, Some(Ok(_)));
     let failed = failure.is_some();
@@ -306,7 +324,8 @@ fn report(
         "mapped_readback_bytes": progress.mapped_readback_bytes,
         "encode_submit_cpu_ms": progress.encode_submit_cpu_ms,
         "gpu_step_tick_and_ms": progress.gpu_step,
-        "frame_delta_ms": frame_time.delta_secs_f64() * 1_000.0,
+        "wall_frame_delta_ms": wall_frame_delta_ms,
+        "clock_frame_delta_ms": clock_frame_delta_ms,
         "observation": observation,
     });
     #[cfg(target_arch = "wasm32")]

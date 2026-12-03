@@ -1,5 +1,17 @@
 # Planar Nexus for Bevy 0.20.1
 
+The [Dam break](examples/dam_break.rs) uses 80,000 water particles and five
+rigid boundaries. The [Joint lattice](examples/joint_lattice.rs) connects
+4,096 rectangles with 8,064 welded joints. Install the
+[Nexus shader toolchain](../../README.md#prerequisites) before building.
+For a consuming app, set the local dependency path to your checkout.
+
+```toml
+[dependencies]
+bevy = "=0.20.1"
+bevy_nexus2d = { path = "../nexus/crates/bevy_nexus2d" }
+```
+
 Add `NexusPhysicsPlugin` after Bevy's render plugins and configure the device
 with `nexus_wgpu_settings()`. Use independent root entities carrying
 `NexusRigidBody`, a planar `NexusCollider`, and their initial `Transform`.

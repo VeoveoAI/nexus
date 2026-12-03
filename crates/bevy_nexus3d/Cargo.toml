@@ -3,7 +3,7 @@ name = "bevy_nexus3d"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Shared WebGPU rigid-body physics for Bevy 0.20.1"
+description = "Nexus GPU rigid bodies, joints and particles for Bevy 0.20.1"
 publish = false
 
 [features]

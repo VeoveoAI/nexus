@@ -1,4 +1,6 @@
-//! Nexus rigid-body simulation and GPU instance drawing for Bevy 0.20.1.
+//! Nexus rigid bodies, articulated joints and optional MPM particles for Bevy 0.20.1.
+//! Add [`NexusPhysicsPlugin`] to a rendered app, configure [`NexusPhysicsSettings`],
+//! and author entities with [`NexusRigidBody`] and [`NexusCollider`].
 
 mod control;
 mod fixed_input;

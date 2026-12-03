@@ -47,6 +47,7 @@ struct Run {
     capture_started: Option<Instant>,
     error: Option<String>,
     started: Instant,
+    last_wall_frame: Option<Instant>,
     done: bool,
 }
 
@@ -130,6 +131,7 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
         capture_started: None,
         error: None,
         started: Instant::now(),
+        last_wall_frame: None,
         done: false,
     });
     app
@@ -209,6 +211,12 @@ fn report(
     if run.done {
         return;
     }
+    let now = Instant::now();
+    let wall_frame_delta_ms = run
+        .last_wall_frame
+        .replace(now)
+        .map(|previous| now.duration_since(previous).as_secs_f64() * 1_000.0);
+    let clock_frame_delta_ms = frame.delta_secs_f64() * 1_000.0;
     let mut error = progress.error.or_else(|| run.error.clone());
     let observation = progress.latest_observation.as_ref().map(|sample| json!({
         "tick": sample.tick, "readback_bytes": sample.readback_bytes, "peak_pairs": sample.peak_pairs,
@@ -235,6 +243,8 @@ fn report(
             run.receipts.push(json!({
                 "tick": tick, "active_bodies": progress.active_bodies, "impulse_joints": progress.impulse_joints,
                 "particles": progress.particles, "observation": observation,
+                "wall_frame_delta_ms": wall_frame_delta_ms,
+                "clock_frame_delta_ms": clock_frame_delta_ms,
             }));
             run.awaiting = None;
             if run.receipts.len() < run.targets.len() {
@@ -282,7 +292,8 @@ fn report(
         "impulse_joints": progress.impulse_joints, "particles": progress.particles,
         "shared_device": progress.shared_device, "deterministic": progress.deterministic,
         "mapped_readback_bytes": progress.mapped_readback_bytes, "encode_submit_cpu_ms": progress.encode_submit_cpu_ms,
-        "frame_delta_ms": frame.delta_secs_f64() * 1000.0,
+        "wall_frame_delta_ms": wall_frame_delta_ms,
+        "clock_frame_delta_ms": clock_frame_delta_ms,
         "observation": observation, "checkpoints": run.receipts, "complete": complete, "error": error,
         "capture": run.capture.as_ref().and_then(|result| result.as_ref().ok()),
     });
