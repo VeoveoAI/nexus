@@ -251,6 +251,7 @@ fn report(
         "poses": sample.poses.iter().map(|body| json!({
             "name": inspect.0.iter().find(|(_, entity)| *entity == body.entity).map(|(name, _)| name),
             "entity": body.entity.to_bits().to_string(),
+            "created_tick": body.created_tick,
             "translation": body.translation.to_array(), "angle": body.angle,
         })).collect::<Vec<_>>(),
         "missing": sample.missing.iter().map(|e| e.to_bits().to_string()).collect::<Vec<_>>(),
@@ -270,6 +271,7 @@ fn report(
             run.receipts.push(json!({
                 "tick": tick, "active_bodies": progress.active_bodies, "impulse_joints": progress.impulse_joints,
                 "gpu_rigid_impulse_joints": progress.gpu_rigid_impulse_joints,
+                "additions": progress.additions, "removals": progress.removals, "moved_slots": progress.moved_slots,
                 "particles": progress.particles, "observation": observation,
                 "gpu_step_timing": progress.gpu_step,
                 "diagnostics": ui.diagnostics.snapshot(),
@@ -330,6 +332,7 @@ fn report(
         "submitted_tick": progress.submitted_tick, "active_bodies": progress.active_bodies,
         "impulse_joints": progress.impulse_joints, "particles": progress.particles,
         "gpu_rigid_impulse_joints": progress.gpu_rigid_impulse_joints,
+        "additions": progress.additions, "removals": progress.removals, "moved_slots": progress.moved_slots,
         "shared_device": progress.shared_device, "deterministic": progress.deterministic,
         "mapped_readback_bytes": progress.mapped_readback_bytes, "encode_submit_cpu_ms": progress.encode_submit_cpu_ms,
         "wall_frame_delta_ms": wall_frame_delta_ms,
