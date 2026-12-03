@@ -1,10 +1,12 @@
 use std::time::Duration;
 
 use bevy::{
+    ecs::entity::EntityHashMap,
     ecs::system::SystemParam,
     prelude::*,
     render::{
         RenderPlugin,
+        error_handler::{RenderErrorHandler, RenderErrorPolicy},
         settings::RenderCreation,
         view::{
             DebandDither, Msaa, Tonemapping,
@@ -45,9 +47,20 @@ struct Example {
 }
 
 #[derive(Default, Resource)]
-pub struct Inspect(pub Vec<Entity>);
+pub struct Inspect(pub Vec<Entity>, EntityHashMap<&'static str>);
 
-pub fn app(name: &'static str, settings: NexusPhysicsSettings) -> App {
+impl Inspect {
+    #[allow(dead_code)] // Only examples that name specific joint endpoints call this.
+    pub fn name(&mut self, entity: Entity, name: &'static str) {
+        self.0.push(entity);
+        self.1.insert(entity, name);
+    }
+}
+
+pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
+    if let Some(mode) = option("deterministic") {
+        settings.deterministic = mode.parse().expect("deterministic expects true or false");
+    }
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -70,6 +83,12 @@ pub fn app(name: &'static str, settings: NexusPhysicsSettings) -> App {
     )
     .insert_resource(Time::<Fixed>::from_hz(60.0))
     .insert_resource(settings)
+    .insert_resource(RenderErrorHandler(|error, world, _| {
+        world
+            .resource::<NexusPhysicsStatus>()
+            .report_render_error(error);
+        RenderErrorPolicy::StopRendering
+    }))
     .init_resource::<Inspect>()
     .add_plugins(NexusPhysicsPlugin)
     .add_systems(FixedLast, checkpoint)
@@ -185,6 +204,7 @@ fn report(
     mut example: ResMut<Example>,
     mut time: ResMut<Time<Virtual>>,
     frame_time: Res<Time<Real>>,
+    inspect: Res<Inspect>,
     mut ui: ReportUi,
 ) {
     let progress = status.progress();
@@ -212,6 +232,7 @@ fn report(
         "tick": sample.tick,
         "poses": sample.poses.iter().map(|p| serde_json::json!({
             "entity": p.entity.to_bits().to_string(),
+            "name": inspect.1.get(&p.entity),
             "translation": p.translation.to_array(), "rotation": p.rotation.to_array(),
         })).collect::<Vec<_>>(),
         "missing": sample.missing.iter().map(|e| e.to_bits().to_string()).collect::<Vec<_>>(),
@@ -223,6 +244,8 @@ fn report(
         "first_invalid_tick": sample.first_invalid_tick,
         "invalid_reason": sample.invalid_reason,
         "body_origin_bounds": sample.body_bounds.map(|(min, max)| [min.to_array(), max.to_array()]),
+        "particle_positions": sample.particle_positions.iter().map(|(slot, position)|
+            serde_json::json!({"slot": slot, "translation": position.to_array()})).collect::<Vec<_>>(),
     }));
     let mut failure = progress.error;
     if let Some((tick, started)) = example.wait {
@@ -237,6 +260,8 @@ fn report(
             example.receipts.push(serde_json::json!({
                 "tick": tick, "active_bodies": progress.active_bodies,
                 "additions": progress.additions, "removals": progress.removals,
+                "impulse_joints": progress.impulse_joints, "multibody_joints": progress.multibody_joints,
+                "particles": progress.particles,
                 "observation": observation,
             }));
             example.wait = None;
@@ -272,8 +297,11 @@ fn report(
         "complete": complete, "authored_tick": example.authored_tick,
         "checkpoints": example.receipts, "capture": example.capture.as_ref().and_then(|c| c.as_ref().ok()),
         "active_bodies": progress.active_bodies, "additions": progress.additions,
+        "impulse_joints": progress.impulse_joints, "multibody_joints": progress.multibody_joints,
+        "particles": progress.particles,
         "removals": progress.removals, "moved_slots": progress.moved_slots,
         "shared_device": progress.shared_device, "ready": progress.ready, "error": failure,
+        "deterministic": progress.deterministic,
         "mapped_readback_bytes": progress.mapped_readback_bytes,
         "encode_submit_cpu_ms": progress.encode_submit_cpu_ms,
         "gpu_step_tick_and_ms": progress.gpu_step,

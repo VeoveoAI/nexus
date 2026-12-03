@@ -1,9 +1,18 @@
 use std::{collections::VecDeque, sync::Mutex, time::Duration};
 
-use bevy::{camera::visibility::NoFrustumCulling, ecs::entity::EntityHashSet, prelude::*};
+use bevy::{
+    camera::visibility::NoFrustumCulling,
+    ecs::{entity::EntityHashSet, system::SystemParam},
+    prelude::*,
+};
+use nexus_rbd3d::rapier::dynamics::GenericJoint;
 use nexus_rbd3d::rapier::{dynamics::CoefficientCombineRule, geometry::InteractionGroups};
 
-/// Rigid-body mode. Spawn with a [`NexusCollider`] and an initial [`Transform`].
+#[cfg(feature = "mpm")]
+use crate::particles::{NexusMpmBoundary, NexusParticleBatch, NexusParticleEmitter};
+
+/// Rigid-body mode. Spawn with a [`NexusCollider`] and an initial world
+/// [`Transform`] on an unparented entity.
 #[derive(Clone, Copy, Component, Debug, PartialEq, Eq)]
 #[component(immutable)]
 #[require(Transform)]
@@ -17,6 +26,8 @@ pub enum NexusRigidBody {
 pub enum NexusColliderShape {
     Ball { radius: f32 },
     Cuboid { half_extents: Vec3 },
+    CapsuleY { half_height: f32, radius: f32 },
+    CapsuleZ { half_height: f32, radius: f32 },
 }
 
 /// Collider geometry and material. Dimensions and body-local pose do not
@@ -43,6 +54,20 @@ impl NexusCollider {
         Self::new(NexusColliderShape::Cuboid { half_extents })
     }
 
+    pub fn capsule_y(half_height: f32, radius: f32) -> Self {
+        Self::new(NexusColliderShape::CapsuleY {
+            half_height,
+            radius,
+        })
+    }
+
+    pub fn capsule_z(half_height: f32, radius: f32) -> Self {
+        Self::new(NexusColliderShape::CapsuleZ {
+            half_height,
+            radius,
+        })
+    }
+
     fn new(shape: NexusColliderShape) -> Self {
         Self {
             shape,
@@ -64,6 +89,32 @@ impl NexusCollider {
 #[require(NoFrustumCulling)]
 pub struct NexusVisual(pub Transform);
 
+/// Velocities at body creation, in world units per second and radians per second.
+#[derive(Clone, Copy, Component, Debug, Default, PartialEq)]
+#[component(immutable)]
+pub struct NexusInitialVelocity {
+    pub linear: Vec3,
+    pub angular: Vec3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NexusJointKind {
+    Impulse,
+    Multibody,
+}
+
+/// Joint authored between two rigid-body entities before the first physics tick.
+#[derive(Clone, Copy, Component, Debug, PartialEq)]
+#[component(immutable)]
+pub struct NexusJoint {
+    #[entities]
+    pub parent: Entity,
+    #[entities]
+    pub child: Entity,
+    pub kind: NexusJointKind,
+    pub data: GenericJoint,
+}
+
 /// Place fixed-tick physics authoring systems in this set in [`FixedUpdate`].
 /// Commands are applied before the input packet is captured in `FixedPostUpdate`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, SystemSet)]
@@ -76,6 +127,10 @@ pub(crate) struct BodyDescription {
     pub collider: NexusCollider,
     pub initial_pose: Transform,
     pub visual: Option<NexusVisual>,
+    pub velocity: NexusInitialVelocity,
+    pub parented: bool,
+    #[cfg(feature = "mpm")]
+    pub boundary: Option<NexusMpmBoundary>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -89,6 +144,9 @@ pub(crate) struct FixedPacket {
     pub tick: u64,
     pub duration: Duration,
     pub edits: Vec<BodyEdit>,
+    pub joints: Vec<(Entity, Option<NexusJoint>)>,
+    #[cfg(feature = "mpm")]
+    pub particles: Vec<NexusParticleBatch>,
 }
 
 #[derive(Default)]
@@ -111,6 +169,9 @@ struct DirtyBodies {
     marked: EntityHashSet,
 }
 
+#[derive(Default, Resource)]
+struct DirtyJoints(DirtyBodies);
+
 impl DirtyBodies {
     fn mark(&mut self, entity: Entity) {
         if self.marked.insert(entity) {
@@ -122,14 +183,33 @@ impl DirtyBodies {
 pub(crate) fn install(app: &mut App, shared: std::sync::Arc<Mutex<FixedQueue>>, capacity: usize) {
     app.insert_resource(InputQueue { shared, capacity })
         .init_resource::<DirtyBodies>()
+        .init_resource::<DirtyJoints>()
         .add_observer(on_insert::<NexusRigidBody>)
         .add_observer(on_insert::<NexusCollider>)
         .add_observer(on_remove::<NexusRigidBody>)
         .add_observer(on_remove::<NexusCollider>)
         .add_observer(on_insert::<NexusVisual>)
         .add_observer(on_remove::<NexusVisual>)
+        .add_observer(on_insert::<NexusInitialVelocity>)
+        .add_observer(on_remove::<NexusInitialVelocity>)
+        .add_observer(on_insert::<ChildOf>)
+        .add_observer(on_remove::<ChildOf>)
+        .add_observer(
+            |event: On<Insert<NexusJoint>>, mut dirty: ResMut<DirtyJoints>| {
+                dirty.0.mark(event.entity)
+            },
+        )
+        .add_observer(
+            |event: On<Remove<NexusJoint>>, mut dirty: ResMut<DirtyJoints>| {
+                dirty.0.mark(event.entity)
+            },
+        )
         .configure_sets(FixedUpdate, NexusFixedInput.run_if(can_author))
         .add_systems(FixedPostUpdate, seal_tick);
+    #[cfg(feature = "mpm")]
+    app.add_message::<NexusParticleBatch>()
+        .add_observer(on_insert::<NexusMpmBoundary>)
+        .add_observer(on_remove::<NexusMpmBoundary>);
 }
 
 fn on_insert<C: Component>(event: On<Insert<C>>, mut dirty: ResMut<DirtyBodies>) {
@@ -159,18 +239,49 @@ fn check_capacity(shared: &mut FixedQueue, capacity: usize) -> bool {
     true
 }
 
+type AuthoredBodyQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static NexusRigidBody,
+        &'static NexusCollider,
+        &'static Transform,
+        Option<&'static NexusVisual>,
+        Option<&'static NexusInitialVelocity>,
+        Has<ChildOf>,
+    ),
+>;
+
+#[derive(SystemParam)]
+struct AuthoredInputs<'w, 's> {
+    bodies: AuthoredBodyQuery<'w, 's>,
+    joints: Query<'w, 's, (Entity, &'static NexusJoint)>,
+    #[cfg(feature = "mpm")]
+    particles: ResMut<'w, Messages<NexusParticleBatch>>,
+    #[cfg(feature = "mpm")]
+    emitters: Query<'w, 's, (), With<NexusParticleEmitter>>,
+    #[cfg(feature = "mpm")]
+    boundaries: Query<'w, 's, &'static NexusMpmBoundary>,
+}
+
 fn seal_tick(
     time: Res<Time<Fixed>>,
     input: Res<InputQueue>,
     mut dirty: ResMut<DirtyBodies>,
-    bodies: Query<(
-        Entity,
-        &NexusRigidBody,
-        &NexusCollider,
-        &Transform,
-        Option<&NexusVisual>,
-    )>,
+    mut dirty_joints: ResMut<DirtyJoints>,
+    authored: AuthoredInputs,
 ) {
+    let AuthoredInputs {
+        bodies,
+        joints,
+        #[cfg(feature = "mpm")]
+        mut particles,
+        #[cfg(feature = "mpm")]
+        emitters,
+        #[cfg(feature = "mpm")]
+        boundaries,
+    } = authored;
     let mut shared = input.shared.lock().expect("Nexus fixed input lock");
     if !check_capacity(&mut shared, input.capacity) {
         return;
@@ -181,28 +292,60 @@ fn seal_tick(
             dirty.mark(entity);
         }
         dirty.initial = true;
+        for (joint, _) in &joints {
+            dirty_joints.0.mark(joint);
+        }
     }
 
     let edits = dirty
         .order
         .drain(..)
         .map(|entity| match bodies.get(entity) {
-            Ok((_, body, collider, initial_pose, visual)) => BodyEdit::Capture(BodyDescription {
-                entity,
-                body: *body,
-                collider: *collider,
-                initial_pose: *initial_pose,
-                visual: visual.copied(),
-            }),
+            Ok((_, body, collider, initial_pose, visual, velocity, parented)) => {
+                BodyEdit::Capture(BodyDescription {
+                    entity,
+                    body: *body,
+                    collider: *collider,
+                    initial_pose: *initial_pose,
+                    visual: visual.copied(),
+                    velocity: velocity.copied().unwrap_or_default(),
+                    parented,
+                    #[cfg(feature = "mpm")]
+                    boundary: boundaries.get(entity).ok().copied(),
+                })
+            }
             Err(_) => BodyEdit::Remove(entity),
         })
         .collect();
     dirty.marked.clear();
+    let joints = dirty_joints
+        .0
+        .order
+        .drain(..)
+        .map(|entity| (entity, joints.get(entity).ok().map(|(_, joint)| *joint)))
+        .collect();
+    dirty_joints.0.marked.clear();
+    #[cfg(feature = "mpm")]
+    let particles: Vec<_> = particles.drain().collect();
+    #[cfg(feature = "mpm")]
+    if let Some(batch) = particles
+        .iter()
+        .find(|batch| !emitters.contains(batch.emitter))
+    {
+        shared.error = Some(format!(
+            "Nexus particle batch references absent emitter {}",
+            batch.emitter
+        ));
+        return;
+    }
     let tick = shared.sealed + 1;
     shared.packets.push_back(FixedPacket {
         tick,
         duration: time.timestep(),
         edits,
+        joints,
+        #[cfg(feature = "mpm")]
+        particles,
     });
     shared.sealed = tick;
 }

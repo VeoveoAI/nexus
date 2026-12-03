@@ -2,15 +2,16 @@
 use crate::mpm::pipeline::{MpmCapacities, MpmState};
 #[cfg(feature = "mpm")]
 use crate::mpm::solver::{BoundaryCondition, Particle, SimulationParams};
-use crate::rapier::data::{Arena, Coarena, Index};
+#[cfg(feature = "mpm")]
+use crate::rapier::data::Arena;
+use crate::rapier::data::{Coarena, Index};
 use crate::rapier::prelude::{
     Collider, ColliderHandle, GenericJoint, ImpulseJointHandle, MultibodyJointHandle, PhysicsWorld,
     RigidBody, RigidBodyHandle,
 };
-use crate::rbd::dynamics::{
-    RbdSimParams,
-    body::{BodyCoupling, RapierBodyCouplingEntry},
-};
+use crate::rbd::dynamics::RbdSimParams;
+#[cfg(feature = "mpm")]
+use crate::rbd::dynamics::body::{BodyCoupling, RapierBodyCouplingEntry};
 use crate::rbd::pipeline::{RbdCapacities, RbdResizePolicy, RbdState, RunStats};
 use khal::backend::{Backend, GpuBackend, GpuBackendError};
 
@@ -186,6 +187,7 @@ pub struct NexusState {
     /// Owning chunk for each GPU particle slot, kept in sync under the
     /// swap-removal performed by [`Self::remove_chunk`] /
     /// [`Self::remove_particles_from_chunk`].
+    #[cfg(feature = "mpm")]
     slot2chunk: Vec<Index>,
     /// MPM simulation params / grid cell width requested before the MPM
     /// sub-state is lazily created.
@@ -201,7 +203,7 @@ pub struct NexusState {
     /// meanwhile).
     #[cfg(feature = "mpm")]
     mpm_use_cpic: bool,
-    /// Set when particles or MPM-coupled bodies change; consumed by
+    /// Set when the MPM state is allocated or its boundary geometry changes; consumed by
     /// [`Self::finalize`] to rebuild the MPM↔rapier coupling.
     #[cfg(feature = "mpm")]
     mpm_dirty: bool,
@@ -280,6 +282,7 @@ impl NexusState {
             rbd2gpu: vec![Coarena::new()],
             #[cfg(feature = "mpm")]
             mpm_chunks: Arena::new(),
+            #[cfg(feature = "mpm")]
             slot2chunk: Vec::new(),
             #[cfg(feature = "mpm")]
             mpm_params: None,
@@ -316,6 +319,7 @@ impl NexusState {
         if let Some(rbd) = self.rbd.as_mut() {
             rbd.set_deterministic(backend, enabled);
         }
+        #[cfg(feature = "mpm")]
         if let Some(mpm) = self.mpm.as_mut() {
             mpm.deterministic = enabled;
         }
@@ -344,6 +348,7 @@ impl NexusState {
         cell_width: f32,
     ) -> Result<(), GpuBackendError> {
         self.mpm_params = Some(params);
+        self.mpm_dirty |= self.mpm_cell_width != cell_width;
         self.mpm_cell_width = cell_width;
         if let Some(mpm) = self.mpm.as_mut() {
             mpm.set_cell_width(backend, cell_width, self.capacities.mpm.grid_size)?;
@@ -570,6 +575,7 @@ impl NexusState {
             mpm.use_cpic = self.mpm_use_cpic;
             mpm.deterministic = self.deterministic;
             self.mpm = Some(mpm);
+            self.mpm_dirty = true;
         }
         Ok(self.mpm.as_mut().unwrap())
     }
@@ -1382,13 +1388,12 @@ impl NexusState {
         particles: Vec<Particle>,
     ) -> Result<NexusParticleChunk, GpuBackendError> {
         let n = particles.len();
-        let chunk = self.mpm_chunks.insert(n);
         {
             let mpm = self.mpm_or_insert(backend)?;
             mpm.particles.append(backend, &particles)?;
         }
+        let chunk = self.mpm_chunks.insert(n);
         self.slot2chunk.extend(std::iter::repeat_n(chunk, n));
-        self.mpm_dirty = true;
         Ok(NexusParticleChunk(chunk))
     }
 
@@ -1409,7 +1414,6 @@ impl NexusState {
         if let Some(c) = self.mpm_chunks.get_mut(chunk.0) {
             *c += n;
         }
-        self.mpm_dirty = true;
         Ok(())
     }
 
@@ -1493,6 +1497,13 @@ impl NexusState {
     }
 
     pub async fn finalize(&mut self, backend: &GpuBackend) -> Result<(), GpuBackendError> {
+        self.finalize_now(backend)
+    }
+
+    /// Finalizes authored data and submits any required GPU initialization.
+    /// GPU results remain asynchronous and may be observed through readback.
+    pub fn finalize_now(&mut self, backend: &GpuBackend) -> Result<(), GpuBackendError> {
+        #[cfg(feature = "mpm")]
         let rbd_was_dirty = self.rbd_dirty;
         if self.rbd_dirty {
             // Finalize each body's mass properties so additional (`<inertial>`)
@@ -1659,8 +1670,8 @@ impl NexusState {
 
         // MPM/rapier coupling. Boundary colliders are inserted into environment 0
         // as rigid bodies tagged `RbdCoupling::Mpm*`; rebuild the coupling
-        // (sampled rigid particles, uploaded body set) whenever those bodies or
-        // the particle set changed.
+        // when boundary geometry or rigid-body slot mapping changes. Appending
+        // continuum particles does not touch the coupled body's live state.
         #[cfg(feature = "mpm")]
         if (rbd_was_dirty || self.mpm_dirty) && self.mpm.is_some() {
             let world = &self.rbd_envs[0];
@@ -1695,9 +1706,9 @@ impl NexusState {
                 materials.push(boundary_condition);
                 rbd_body_slots.push(gpu_ref.gpu_id);
             }
-            if !coupling.is_empty() {
+            let mpm = self.mpm.as_mut().unwrap_or_else(|| unreachable!());
+            if !coupling.is_empty() || !mpm.bodies.is_empty() {
                 let cell_width = self.mpm_cell_width;
-                let mpm = self.mpm.as_mut().unwrap_or_else(|| unreachable!());
                 mpm.set_coupling(
                     backend,
                     &world.bodies,
@@ -1708,6 +1719,7 @@ impl NexusState {
                     cell_width,
                 )?;
             }
+            mpm.use_cpic = self.mpm_use_cpic && !mpm.bodies.is_empty();
             self.mpm_dirty = false;
         }
         Ok(())

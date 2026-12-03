@@ -5,7 +5,7 @@ use bevy::{
     prelude::*,
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
-        error_handler::{RenderErrorHandler, RenderErrorPolicy},
+        error_handler::RenderError,
         renderer::{RenderAdapter, RenderDevice, RenderInstance, RenderQueue},
     },
 };
@@ -13,8 +13,11 @@ use khal::backend::{GpuBackend, GpuTimestamps, webgpu::WebGpu};
 use nexus_rbd3d::{
     dynamics::FrictionModel,
     math::{Pose, Rotation, Vector},
-    pipeline::{RbdCapacities, RbdPipeline, RbdResizePolicy, RbdState},
+    pipeline::{RbdCapacities, RbdResizePolicy, RbdState},
     rapier::prelude::{Collider, ColliderBuilder, RigidBody, RigidBodyBuilder},
+};
+use nexus3d::prelude::{
+    NexusCapacities, NexusPipeline, NexusPipelineMask, NexusState, RbdCoupling,
 };
 
 #[path = "physics/audit.rs"]
@@ -26,15 +29,28 @@ use crate::{
     WORKGROUP_STORAGE_BYTES,
     fixed_input::{
         self, BodyDescription, BodyEdit, FixedPacket, FixedQueue, NexusCollider,
-        NexusColliderShape, NexusRigidBody, NexusVisual,
+        NexusColliderShape, NexusInitialVelocity, NexusJoint, NexusJointKind, NexusRigidBody,
+        NexusVisual,
     },
 };
 
+#[cfg(feature = "mpm")]
+use crate::particles::{NexusMpmSettings, NexusParticleBatch};
+#[cfg(feature = "mpm")]
+use nexus3d::{
+    mpm::solver::{BoundaryCondition, MAX_COLLISION_BODIES, SimulationParams},
+    prelude::NexusParticleChunk,
+};
+
+#[cfg(feature = "mpm")]
+#[path = "physics/particle_draw.rs"]
+mod particle_draw;
 #[cfg(feature = "mesh")]
 #[path = "physics/visual.rs"]
 mod visual;
 
-/// Reservations for a single live, primitive rigid-body scene.
+/// Startup reservations and solver settings for one Nexus world.
+/// Insert before the app starts, either before or after plugin registration.
 #[derive(Clone, Resource)]
 pub struct NexusPhysicsSettings {
     pub body_capacity: u32,
@@ -46,6 +62,10 @@ pub struct NexusPhysicsSettings {
     pub friction_model: FrictionModel,
     /// Include GPU-reduced body-origin bounds in each asynchronous observation.
     pub observe_body_bounds: bool,
+    /// Enable Nexus's deterministic GPU scheduling for a fixed backend and input.
+    pub deterministic: bool,
+    #[cfg(feature = "mpm")]
+    pub mpm: Option<NexusMpmSettings>,
 }
 
 impl Default for NexusPhysicsSettings {
@@ -59,6 +79,9 @@ impl Default for NexusPhysicsSettings {
             gravity: Vec3::new(0.0, -9.81, 0.0),
             friction_model: FrictionModel::Coulomb,
             observe_body_bounds: false,
+            deterministic: false,
+            #[cfg(feature = "mpm")]
+            mpm: None,
         }
     }
 }
@@ -73,6 +96,10 @@ pub struct NexusPhysicsProgress {
     pub removals: u64,
     pub moved_slots: u64,
     pub shared_device: bool,
+    pub deterministic: bool,
+    pub impulse_joints: usize,
+    pub multibody_joints: usize,
+    pub particles: usize,
     pub encode_submit_cpu_ms: f64,
     pub gpu_step: Option<(u64, f64)>,
     pub mapped_readback_bytes: u64,
@@ -101,6 +128,8 @@ pub struct NexusPhysicsObservation {
     pub invalid_reason: Option<&'static str>,
     /// World-space minimum and maximum body origins, when enabled and nonempty.
     pub body_bounds: Option<(Vec3, Vec3)>,
+    /// Selected particle buffer slots and world positions, when enabled.
+    pub particle_positions: Vec<(u32, Vec3)>,
 }
 
 #[derive(Default)]
@@ -153,6 +182,11 @@ impl NexusPhysicsStatus {
         input.error.get_or_insert_with(|| message.into());
     }
 
+    /// Publish a renderer error when the app's own error policy stops the world.
+    pub fn report_render_error(&self, error: &RenderError) {
+        self.fail(format!("wgpu {:?}: {}", error.ty, error.description));
+    }
+
     fn failed(&self) -> bool {
         self.input
             .lock()
@@ -170,34 +204,40 @@ pub struct NexusPhysicsPlugin;
 impl Plugin for NexusPhysicsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<NexusPhysicsSettings>()
-            .init_resource::<NexusPhysicsStatus>()
-            .insert_resource(RenderErrorHandler(|error, world, _| {
-                world
-                    .resource::<NexusPhysicsStatus>()
-                    .fail(format!("wgpu {:?}: {}", error.ty, error.description));
-                RenderErrorPolicy::StopRendering
-            }));
+            .init_resource::<NexusPhysicsStatus>();
+        app.sub_app_mut(RenderApp)
+            .add_systems(RenderStartup, initialize)
+            .add_systems(Render, advance.in_set(RenderSystems::PrepareResources));
+        #[cfg(feature = "mesh")]
+        visual::install(app);
+        #[cfg(feature = "mpm")]
+        particle_draw::install(app);
+    }
+
+    fn finish(&self, app: &mut App) {
         let settings = app.world().resource::<NexusPhysicsSettings>().clone();
         let status = app.world().resource::<NexusPhysicsStatus>().clone();
         fixed_input::install(app, status.input.clone(), settings.pending_ticks);
         app.sub_app_mut(RenderApp)
             .insert_resource(settings)
-            .insert_resource(status)
-            .add_systems(RenderStartup, initialize)
-            .add_systems(Render, advance.in_set(RenderSystems::PrepareResources));
-        #[cfg(feature = "mesh")]
-        visual::install(app);
+            .insert_resource(status);
     }
 }
 
 #[derive(Resource)]
 struct Runtime {
     backend: GpuBackend,
-    pipeline: RbdPipeline,
-    state: RbdState,
+    pipeline: NexusPipeline,
+    scene: NexusState,
+    capacities: NexusCapacities,
+    sealed_topology: bool,
+    #[cfg(feature = "mpm")]
+    chunks: EntityHashMap<NexusParticleChunk>,
+    #[cfg(feature = "mpm")]
+    particle_draw: Option<particle_draw::ParticleDraw>,
     slots: BodySlots,
     next_tick: u64,
-    audit: audit::Audit,
+    audit: Option<audit::Audit>,
     timestamps: GpuTimestamps,
     timed_tick: Option<u64>,
     last_sampled_tick: Option<u64>,
@@ -219,6 +259,9 @@ struct Slot {
     collider: NexusCollider,
     visual: Option<NexusVisual>,
     scale: Vec3,
+    velocity: NexusInitialVelocity,
+    #[cfg(feature = "mpm")]
+    boundary: Option<NexusMpmBoundary>,
 }
 
 fn initialize(
@@ -262,16 +305,13 @@ fn initialize(
         return;
     }
     let backend = GpuBackend::WebGpu(shared);
-    let pipeline = match RbdPipeline::new(&backend) {
-        Ok(pipeline) => pipeline,
-        Err(error) => {
-            status.fail(format!("Nexus pipeline initialization: {error}"));
-            return;
-        }
-    };
-    let mut state = RbdState::empty(
-        &backend,
-        RbdCapacities {
+    let mut pipeline = NexusPipeline::default();
+    if let Err(error) = pipeline.preload_pipelines(&backend, NexusPipelineMask::RBD) {
+        status.fail(format!("Nexus pipeline initialization: {error}"));
+        return;
+    }
+    let capacities = NexusCapacities {
+        rbd: RbdCapacities {
             body_capacity: settings.body_capacity,
             collisions_capacity: settings.collision_pair_capacity,
             collisions_resize_policy: RbdResizePolicy::Fixed,
@@ -279,32 +319,41 @@ fn initialize(
             solver_colors_resize_policy: RbdResizePolicy::Fixed,
             ..Default::default()
         },
-    );
-    if state.collision_pairs_capacity() < settings.collision_pair_capacity {
-        status.fail(format!(
-            "Nexus device supports {} collision-pair slots, requested {}",
-            state.collision_pairs_capacity(),
-            settings.collision_pair_capacity
-        ));
-        return;
-    }
-    state.set_gravity(&backend, settings.gravity.to_array());
-    state.set_friction_model(&backend, settings.friction_model);
-    let audit = match audit::Audit::new(raw, &state, settings.observe_body_bounds) {
-        Ok(audit) => audit,
-        Err(error) => {
-            status.fail(error);
+        #[cfg(feature = "mpm")]
+        mpm: default(),
+    };
+    #[cfg(feature = "mpm")]
+    let capacities = if let Some(mpm) = &settings.mpm {
+        if mpm.particle_capacity == 0
+            || mpm.grid_capacity == 0
+            || mpm.substeps == 0
+            || !mpm.gravity.is_finite()
+            || !mpm.cell_width.is_finite()
+            || mpm.cell_width <= 0.0
+        {
+            status.fail("Nexus MPM settings require finite gravity and positive capacities, substeps and cell width");
             return;
         }
+        capacities
+            .mpm_particles(mpm.particle_capacity)
+            .mpm_grid_size(mpm.grid_capacity)
+    } else {
+        capacities
     };
     let timestamps = GpuTimestamps::new(&backend, 64);
     commands.insert_resource(Runtime {
         backend,
         pipeline,
-        state,
+        scene: NexusState::new(capacities),
+        capacities,
+        sealed_topology: false,
+        #[cfg(feature = "mpm")]
+        chunks: EntityHashMap::default(),
+        #[cfg(feature = "mpm")]
+        particle_draw: None,
         slots: BodySlots::default(),
         next_tick: 1,
-        audit,
+        audit: None,
         timestamps,
         timed_tick: None,
         last_sampled_tick: None,
@@ -315,6 +364,7 @@ fn initialize(
     });
     let mut progress = status.progress.lock().expect("Nexus progress lock");
     progress.shared_device = true;
+    progress.deterministic = settings.deterministic;
     progress.ready = true;
 }
 
@@ -388,7 +438,14 @@ impl BodySlots {
             match edit {
                 BodyEdit::Capture(body) => {
                     if let Some(existing) = self.by_entity.get(&body.entity) {
-                        if existing.body != body.body || existing.collider != body.collider {
+                        let physical_changed = existing.body != body.body
+                            || existing.collider != body.collider
+                            || existing.velocity != body.velocity;
+                        let physical_changed = physical_changed || body.parented;
+                        #[cfg(feature = "mpm")]
+                        let physical_changed =
+                            physical_changed || existing.boundary != body.boundary;
+                        if physical_changed {
                             return Err(format!(
                                 "live body or collider edit is unsupported for {}",
                                 body.entity
@@ -446,12 +503,247 @@ impl BodySlots {
                 collider: body.collider,
                 visual: body.visual,
                 scale: body.initial_pose.scale,
+                velocity: body.velocity,
+                #[cfg(feature = "mpm")]
+                boundary: body.boundary,
             },
         );
     }
 }
 
 impl Runtime {
+    fn step(&mut self, tick: u64, seconds: f32, substeps: u32) -> Result<(), String> {
+        #[cfg(feature = "mpm")]
+        let has_mpm = self.scene.mpm.is_some();
+        #[cfg(not(feature = "mpm"))]
+        let has_mpm = false;
+        if self.slots.in_slot.is_empty() && !has_mpm {
+            return Ok(());
+        }
+        self.scene
+            .rbd
+            .as_mut()
+            .expect("Nexus rigid-body state")
+            .set_timestep(&self.backend, seconds, substeps);
+        let timed = (tick == 1 || tick.is_multiple_of(AUDIT_INTERVAL))
+            && self.timestamps.is_enabled()
+            && self.timestamps.is_idle();
+        if timed {
+            self.timestamps.reset();
+        }
+        if has_mpm {
+            #[cfg(feature = "mpm")]
+            if let Some(mpm) = &mut self.scene.mpm {
+                mpm.base_dt = seconds;
+            }
+            self.pipeline
+                .simulate_step(
+                    &self.backend,
+                    &mut self.scene,
+                    timed.then_some(&mut self.timestamps),
+                )
+                .map_err(|error| error.to_string())?;
+        } else {
+            self.scene.run_stats = self
+                .pipeline
+                .rbd_pipeline
+                .as_mut()
+                .expect("Nexus RBD pipeline")
+                .step(
+                    &self.backend,
+                    self.scene.rbd.as_mut().expect("Nexus rigid-body state"),
+                    timed.then_some(&mut self.timestamps),
+                )
+                .map_err(|error| error.to_string())?;
+            if timed {
+                self.timestamps.request_read(&self.backend);
+            }
+        }
+        if timed {
+            self.timed_tick = Some(tick);
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "mpm")]
+    fn validate_particle_batches(
+        &self,
+        batches: &[NexusParticleBatch],
+        settings: Option<&NexusMpmSettings>,
+    ) -> Result<(), String> {
+        if batches.is_empty() {
+            return Ok(());
+        }
+        let settings = settings.ok_or("particle emission requires NexusPhysicsSettings::mpm")?;
+        let active = self
+            .scene
+            .mpm
+            .as_ref()
+            .map_or(0, |state| state.particles.len());
+        let count = batches
+            .iter()
+            .map(|batch| batch.particles.len())
+            .sum::<usize>();
+        if active + count > settings.particle_capacity as usize {
+            return Err(format!(
+                "particle reservation exceeded ({} particles, capacity {})",
+                active + count,
+                settings.particle_capacity
+            ));
+        }
+        for batch in batches {
+            if batch.particles.iter().any(|particle| {
+                let state = particle.dynamics;
+                !particle.position.is_finite()
+                    || !state.velocity.is_finite()
+                    || !state.init_radius.is_finite()
+                    || state.init_radius <= 0.0
+                    || !state.mass.is_finite()
+                    || state.mass <= 0.0
+            }) {
+                return Err(format!(
+                    "invalid particle data for emitter {}",
+                    batch.emitter
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "mpm")]
+    fn add_particle_batches(
+        &mut self,
+        batches: Vec<NexusParticleBatch>,
+        settings: Option<&NexusMpmSettings>,
+        seconds: f32,
+    ) -> Result<(), String> {
+        if batches.iter().all(|batch| batch.particles.is_empty()) {
+            return Ok(());
+        }
+        if self.scene.mpm.is_none() {
+            let settings = settings.expect("particle batch was preflighted");
+            self.scene
+                .set_mpm_params(
+                    &self.backend,
+                    SimulationParams {
+                        gravity: Vector::from_array(settings.gravity.to_array()),
+                        dt: seconds,
+                    },
+                    settings.cell_width,
+                )
+                .map_err(|error| error.to_string())?;
+            self.scene.set_mpm_substeps(settings.substeps);
+        }
+        for batch in batches
+            .into_iter()
+            .filter(|batch| !batch.particles.is_empty())
+        {
+            if let Some(&chunk) = self.chunks.get(&batch.emitter) {
+                self.scene
+                    .extend_chunk(&self.backend, chunk, batch.particles)
+                    .map_err(|error| error.to_string())?;
+            } else {
+                let chunk = self
+                    .scene
+                    .add_particles(&self.backend, batch.particles)
+                    .map_err(|error| error.to_string())?;
+                self.chunks.insert(batch.emitter, chunk);
+            }
+        }
+        Ok(())
+    }
+
+    fn begin_world(
+        &mut self,
+        settings: &NexusPhysicsSettings,
+        device: &wgpu::Device,
+        bodies: &[BodyDescription],
+        pairs: &[(RigidBody, Collider, Pose)],
+        joints: &[(Entity, Option<NexusJoint>)],
+        seconds: f32,
+    ) -> Result<(), String> {
+        let coupled = bodies.iter().any(BodyDescription::is_coupled);
+        self.sealed_topology = coupled || joints.iter().any(|(_, joint)| joint.is_some());
+        if self.sealed_topology {
+            self.scene.set_rbd_timestep(seconds, settings.substeps);
+            self.scene.set_rbd_friction_model(settings.friction_model);
+            let mut handles = EntityHashMap::default();
+            for (description, (body, collider, local_pose)) in bodies.iter().zip(pairs) {
+                let mut collider = collider.clone();
+                collider.set_position(*local_pose);
+                let handle =
+                    self.scene
+                        .insert_rigid_body(body.clone(), collider, description.coupling());
+                handles.insert(description.entity, handle);
+            }
+            for &(entity, joint) in joints {
+                let Some(joint) = joint else { continue };
+                let (&parent, &child) = handles
+                    .get(&joint.parent)
+                    .zip(handles.get(&joint.child))
+                    .filter(|(parent, child)| parent != child)
+                    .ok_or_else(|| {
+                        format!("joint {entity} must connect two distinct authored bodies")
+                    })?;
+                match joint.kind {
+                    NexusJointKind::Impulse => {
+                        self.scene.insert_impulse_joint(parent, child, joint.data);
+                    }
+                    NexusJointKind::Multibody => {
+                        self.scene
+                            .insert_multibody_joint(parent, child, joint.data)
+                            .ok_or_else(|| {
+                                format!("joint {entity} cannot be added to the multibody topology")
+                            })?;
+                    }
+                }
+            }
+            self.scene
+                .finalize_now(&self.backend)
+                .map_err(|error| error.to_string())?;
+            let mut ordered = Vec::with_capacity(bodies.len());
+            for body in bodies {
+                let index = self
+                    .scene
+                    .rigid_body_gpu_index(0, handles[&body.entity])
+                    .ok_or_else(|| {
+                        format!("Nexus did not allocate a GPU slot for {}", body.entity)
+                    })?;
+                ordered.push((index, body.clone()));
+            }
+            ordered.sort_unstable_by_key(|(index, _)| *index);
+            for (index, body) in ordered {
+                self.slots.add(body, index);
+                #[cfg(feature = "mesh")]
+                self.changed_visual_slots.push(index);
+            }
+        } else {
+            self.scene.rbd = Some(RbdState::empty(&self.backend, self.capacities.rbd));
+        }
+        let state = self
+            .scene
+            .rbd
+            .as_mut()
+            .expect("Nexus rigid-body state initialized");
+        if state.collision_pairs_capacity() < settings.collision_pair_capacity {
+            return Err(format!(
+                "Nexus device supports {} collision-pair slots, requested {}",
+                state.collision_pairs_capacity(),
+                settings.collision_pair_capacity,
+            ));
+        }
+        state.set_gravity(&self.backend, settings.gravity.to_array());
+        state.set_friction_model(&self.backend, settings.friction_model);
+        self.scene
+            .set_deterministic(&self.backend, settings.deterministic);
+        self.audit = Some(audit::Audit::new(
+            device,
+            self.scene.rbd.as_ref().expect("Nexus rigid-body state"),
+            settings,
+        )?);
+        Ok(())
+    }
+
     fn apply(
         &mut self,
         packet: FixedPacket,
@@ -470,6 +762,39 @@ impl Runtime {
             .iter()
             .map(build_body)
             .collect::<Result<_, _>>()?;
+        if packet.tick != 1
+            && (!packet.joints.is_empty()
+                || plan.append.iter().any(BodyDescription::is_coupled)
+                || (self.sealed_topology && (!plan.append.is_empty() || !plan.remove.is_empty())))
+        {
+            return Err(
+                "live rigid-body topology edits are unsupported with joints or MPM boundaries"
+                    .into(),
+            );
+        }
+        #[cfg(feature = "mpm")]
+        {
+            if plan.append.iter().filter(|body| body.is_coupled()).count() > MAX_COLLISION_BODIES {
+                return Err(format!(
+                    "MPM supports up to {MAX_COLLISION_BODIES} coupled boundary colliders"
+                ));
+            }
+            if settings.mpm.is_none() && plan.append.iter().any(BodyDescription::is_coupled) {
+                return Err("MPM boundaries require NexusPhysicsSettings::mpm".into());
+            }
+            self.validate_particle_batches(&packet.particles, settings.mpm.as_ref())?;
+        }
+        let seconds = packet.duration.as_secs_f32();
+        if packet.tick == 1 {
+            self.begin_world(
+                settings,
+                device,
+                &plan.append,
+                &pairs,
+                &packet.joints,
+                seconds,
+            )?;
+        }
 
         let mut moves = 0;
         if !plan.remove.is_empty() {
@@ -477,7 +802,10 @@ impl Runtime {
             let previous_count = self.slots.in_slot.len() as u32;
             let indices: Vec<_> = plan.remove.iter().map(|&(_, index)| index).collect();
             let remaps = self
-                .state
+                .scene
+                .rbd
+                .as_mut()
+                .expect("Nexus rigid-body state")
                 .remove_bodies(&self.backend, &indices)
                 .map_err(|error| error.to_string())?;
             moves = remaps.len() as u64;
@@ -492,9 +820,12 @@ impl Runtime {
                     .extend(plan.remove.iter().map(|&(entity, _)| entity));
             }
         }
-        if !pairs.is_empty() {
+        if !pairs.is_empty() && !self.sealed_topology {
             let slots = self
-                .state
+                .scene
+                .rbd
+                .as_mut()
+                .expect("Nexus rigid-body state")
                 .append_bodies_with_local_poses(&self.backend, &pairs)
                 .map_err(|error| error.to_string())?;
             for (body, index) in plan.append.into_iter().zip(slots) {
@@ -514,41 +845,38 @@ impl Runtime {
             #[cfg(feature = "mesh")]
             self.changed_visual_slots.push(slot.index);
         }
-        if !self.slots.in_slot.is_empty() {
-            self.state.set_timestep(
-                &self.backend,
-                packet.duration.as_secs_f32(),
-                settings.substeps,
-            );
-            let timed = (packet.tick == 1 || packet.tick.is_multiple_of(AUDIT_INTERVAL))
-                && self.timestamps.is_enabled()
-                && self.timestamps.is_idle();
-            if timed {
-                self.timestamps.reset();
-            }
-            self.pipeline
-                .step(
-                    &self.backend,
-                    &mut self.state,
-                    timed.then_some(&mut self.timestamps),
-                )
-                .map_err(|error| error.to_string())?;
-            if timed {
-                self.timestamps.request_read(&self.backend);
-                self.timed_tick = Some(packet.tick);
-            }
-        }
-        self.audit.record(
+        #[cfg(feature = "mpm")]
+        self.add_particle_batches(packet.particles, settings.mpm.as_ref(), seconds)?;
+        self.step(packet.tick, seconds, settings.substeps)?;
+        self.audit.as_ref().expect("Nexus tick audit").record(
             device,
             queue,
             self.slots.in_slot.is_empty(),
-            self.state.rb_contacts_inert(),
+            self.scene
+                .rbd
+                .as_ref()
+                .expect("Nexus rigid-body state")
+                .rb_contacts_inert(),
         );
 
         let mut progress = status.progress.lock().expect("Nexus progress lock");
         progress.submitted_tick = packet.tick;
         progress.active_bodies = self.slots.in_slot.len();
         progress.additions += pairs.len() as u64;
+        progress.impulse_joints += packet
+            .joints
+            .iter()
+            .filter(|(_, joint)| joint.is_some_and(|joint| joint.kind == NexusJointKind::Impulse))
+            .count();
+        progress.multibody_joints += packet
+            .joints
+            .iter()
+            .filter(|(_, joint)| joint.is_some_and(|joint| joint.kind == NexusJointKind::Multibody))
+            .count();
+        #[cfg(feature = "mpm")]
+        {
+            progress.particles = self.scene.mpm.as_ref().map_or(0, |mpm| mpm.particles.len());
+        }
         progress.removals += plan.remove.len() as u64;
         progress.moved_slots += moves;
         progress.encode_submit_cpu_ms += started.elapsed().as_secs_f64() * 1_000.0;
@@ -567,7 +895,13 @@ impl Runtime {
                     Some((tick, samples.iter().map(|sample| sample.duration_ms).sum()));
             }
         }
-        if let Some(observation) = self.audit.poll(&self.slots)? {
+        let sample = self
+            .audit
+            .as_mut()
+            .map(|audit| audit.poll(&self.slots))
+            .transpose()?
+            .flatten();
+        if let Some(observation) = sample {
             let invalid = observation
                 .first_invalid_tick
                 .zip(observation.invalid_reason);
@@ -589,7 +923,10 @@ impl Runtime {
         status: &NexusPhysicsStatus,
         tick: u64,
     ) -> Result<(), String> {
-        if self.audit.busy() {
+        let Some(audit) = self.audit.as_mut() else {
+            return Ok(());
+        };
+        if audit.busy() {
             return Ok(());
         }
         let selected = {
@@ -605,14 +942,36 @@ impl Runtime {
             }
             selection.entities.clone()
         };
-        self.audit
-            .sample(device, queue, &self.state, &self.slots, tick, &selected)?;
+        audit.sample(device, queue, &self.scene, &self.slots, tick, &selected)?;
         self.last_sampled_tick = Some(tick);
         Ok(())
     }
 }
 
+impl BodyDescription {
+    fn is_coupled(&self) -> bool {
+        #[cfg(feature = "mpm")]
+        return self.boundary.is_some();
+        #[cfg(not(feature = "mpm"))]
+        false
+    }
+
+    fn coupling(&self) -> RbdCoupling {
+        #[cfg(feature = "mpm")]
+        if let Some(boundary) = self.boundary {
+            return RbdCoupling::MpmOneWay(BoundaryCondition::separate(boundary.friction));
+        }
+        RbdCoupling::None
+    }
+}
+
 fn build_body(desc: &BodyDescription) -> Result<(RigidBody, Collider, Pose), String> {
+    if desc.parented {
+        return Err(format!(
+            "Nexus body {} must have a root world transform",
+            desc.entity
+        ));
+    }
     let pose = desc.initial_pose;
     let material = desc.collider;
     if !pose.translation.is_finite()
@@ -625,12 +984,28 @@ fn build_body(desc: &BodyDescription) -> Result<(RigidBody, Collider, Pose), Str
         || !(0.0..=1.0).contains(&material.restitution)
         || !material.local_translation.is_finite()
         || !material.local_rotation.is_normalized()
+        || !desc.velocity.linear.is_finite()
+        || !desc.velocity.angular.is_finite()
     {
         return Err(format!(
             "invalid body pose or collider material for {}",
             desc.entity
         ));
     }
+    #[cfg(feature = "mpm")]
+    if let Some(boundary) = desc.boundary
+        && (desc.body != NexusRigidBody::Fixed
+            || !boundary.friction.is_finite()
+            || boundary.friction < 0.0)
+    {
+        return Err(format!(
+            "MPM boundary {} requires a fixed body and finite nonnegative friction",
+            desc.entity
+        ));
+    }
+    let capsule = |half_height: f32, radius: f32| {
+        half_height.is_finite() && half_height > 0.0 && radius.is_finite() && radius > 0.0
+    };
     let collider = match material.shape {
         NexusColliderShape::Ball { radius } if radius.is_finite() && radius > 0.0 => {
             ColliderBuilder::ball(radius)
@@ -640,6 +1015,14 @@ fn build_body(desc: &BodyDescription) -> Result<(RigidBody, Collider, Pose), Str
         {
             ColliderBuilder::cuboid(half_extents.x, half_extents.y, half_extents.z)
         }
+        NexusColliderShape::CapsuleY {
+            half_height,
+            radius,
+        } if capsule(half_height, radius) => ColliderBuilder::capsule_y(half_height, radius),
+        NexusColliderShape::CapsuleZ {
+            half_height,
+            radius,
+        } if capsule(half_height, radius) => ColliderBuilder::capsule_z(half_height, radius),
         _ => return Err(format!("invalid collider dimensions for {}", desc.entity)),
     };
     let body = match desc.body {
@@ -651,6 +1034,8 @@ fn build_body(desc: &BodyDescription) -> Result<(RigidBody, Collider, Pose), Str
             Vector::from_array(pose.translation.to_array()),
             Rotation::from_array(pose.rotation.to_array()),
         ))
+        .linvel(Vector::from_array(desc.velocity.linear.to_array()))
+        .angvel(Vector::from_array(desc.velocity.angular.to_array()))
         .build(),
         collider
             .density(material.density)
@@ -670,6 +1055,35 @@ fn build_body(desc: &BodyDescription) -> Result<(RigidBody, Collider, Pose), Str
 mod tests {
     use super::*;
 
+    #[test]
+    fn settings_snapshot_accepts_configuration_after_plugin_registration() {
+        for early in [false, true] {
+            let mut app = App::new();
+            app.insert_sub_app(RenderApp, bevy::app::SubApp::new());
+            let settings = NexusPhysicsSettings {
+                body_capacity: 20,
+                pending_ticks: 5,
+                deterministic: true,
+                ..default()
+            };
+            if early {
+                app.insert_resource(settings.clone());
+            }
+            app.add_plugins(NexusPhysicsPlugin);
+            if !early {
+                app.insert_resource(settings);
+            }
+            app.finish();
+            let selected = app
+                .sub_app(RenderApp)
+                .world()
+                .resource::<NexusPhysicsSettings>();
+            assert_eq!(selected.body_capacity, 20);
+            assert_eq!(selected.pending_ticks, 5);
+            assert!(selected.deterministic);
+        }
+    }
+
     fn description(world: &mut World) -> BodyDescription {
         BodyDescription {
             entity: world.spawn_empty().id(),
@@ -677,6 +1091,10 @@ mod tests {
             collider: NexusCollider::ball(0.5),
             initial_pose: Transform::IDENTITY,
             visual: None,
+            velocity: NexusInitialVelocity::default(),
+            parented: false,
+            #[cfg(feature = "mpm")]
+            boundary: None,
         }
     }
 

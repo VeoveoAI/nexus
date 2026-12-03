@@ -1,6 +1,10 @@
 # Nexus for Bevy 0.20.1
 
-`bevy_nexus3d` connects Nexus 3D rigid bodies to Bevy's WebGPU device and queue. Add `NexusPlugin` after Bevy's render plugins, configure the device with `nexus_wgpu_settings()`, and use `NexusScene` and `NexusBox` to describe a world. `NexusController` accepts playback commands and bounded observations. See [the design](DESIGN.md) for the scene, scheduling, GPU ownership, and lifecycle contracts.
+`bevy_nexus3d` runs Nexus physics for entities in a Bevy 0.20.1 app.
+Spawn a body and collider with `Commands`, choose a mesh and material for its
+appearance, and drive gameplay in `FixedUpdate`. The plugin shares Bevy's
+WebGPU device and queue. Nexus owns the live poses used for drawing.
+[Adapter design](DESIGN.md)
 
 For an app outside the Nexus workspace, check out this fork and add the adapter
 to your app's `Cargo.toml`. Adjust the path for your checkout.
@@ -8,7 +12,7 @@ to your app's `Cargo.toml`. Adjust the path for your checkout.
 ```toml
 [dependencies]
 bevy = "=0.20.1"
-bevy_nexus3d = { path = "../nexus/crates/bevy_nexus3d" }
+bevy_nexus3d = { path = "../nexus/crates/bevy_nexus3d", features = ["mesh"] }
 ```
 
 The consuming app resolves its own lockfile. Its WebGPU dependencies are
@@ -28,6 +32,9 @@ Enable the `mesh` feature in an application to display physics entities
 with `NexusVisual`, `Mesh3d`, and ordinary Bevy material handles. This path
 uses Bevy GPU mesh preprocessing. Body transforms remain GPU-resident.
 The examples use the separate `gallery` feature for window and probe tooling.
+In [Dynamic insertion](examples/dynamic_insertion.rs) one fixed-update system
+spawns a batch of balls and boxes. In [Box pile](examples/box_pile.rs) a
+startup system uses the same components to create the entire stack.
 
 After installing the shader toolchain below, run either example from the
 workspace root.
@@ -62,6 +69,9 @@ The browser can request the same checkpoints using
 reported separately from the selective physics readback.
 
 ## Native reference
+
+The original 64-box and hinge reference uses `NexusPlugin`, `NexusScene`,
+`NexusBox` and the `NexusController` playback controls.
 
 Nexus requires [cargo-gpu](https://github.com/Rust-GPU/cargo-gpu) 0.10.0 and its shader toolchain. The commands run from the Nexus workspace root.
 

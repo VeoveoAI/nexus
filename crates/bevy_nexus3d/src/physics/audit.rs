@@ -8,12 +8,16 @@ use bytemuck::Zeroable;
 use nexus_rbd3d::{math::Pose, pipeline::RbdState};
 use wgpu::util::DeviceExt;
 
-use super::{BodySlots, NexusObservedPose, NexusPhysicsObservation};
+use super::{BodySlots, NexusObservedPose, NexusPhysicsObservation, NexusPhysicsSettings};
 use crate::graphics::{Health, compute, raw, storage_group, submit_compute};
 
 const HEALTH_BYTES: u64 = size_of::<Health>() as u64;
 const POSE_BYTES: u64 = size_of::<Pose>() as u64;
 const BOUNDS_BYTES: u64 = size_of::<[u32; 8]>() as u64;
+#[cfg(feature = "mpm")]
+use nexus3d::mpm::solver::ParticlePosition;
+#[cfg(feature = "mpm")]
+const PARTICLE_BYTES: u64 = size_of::<ParticlePosition>() as u64;
 
 type Mapping = Arc<Mutex<Option<Result<(), wgpu::BufferAsyncError>>>>;
 
@@ -24,6 +28,8 @@ pub(super) struct Audit {
     empty: (wgpu::ComputePipeline, wgpu::BindGroup),
     pending: Option<Pending>,
     bounds: Option<Bounds>,
+    #[cfg(feature = "mpm")]
+    observe_particles: bool,
 }
 
 struct Bounds {
@@ -39,13 +45,15 @@ struct Pending {
     staging: wgpu::Buffer,
     mapped: Mapping,
     bounds_offset: Option<u64>,
+    #[cfg(feature = "mpm")]
+    particle_copy: Option<(u64, Vec<u32>)>,
 }
 
 impl Audit {
     pub(super) fn new(
         device: &wgpu::Device,
         bodies: &RbdState,
-        observe_bounds: bool,
+        settings: &NexusPhysicsSettings,
     ) -> Result<Self, String> {
         let source = include_str!("../health.wgsl");
         let state = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -95,7 +103,7 @@ impl Audit {
                 resource: state.as_entire_binding(),
             }],
         });
-        let bounds = if observe_bounds {
+        let bounds = if settings.observe_body_bounds {
             let pipeline = compute(
                 device,
                 "Nexus body-origin bounds",
@@ -130,6 +138,11 @@ impl Audit {
             empty: (empty, empty_bind),
             pending: None,
             bounds,
+            #[cfg(feature = "mpm")]
+            observe_particles: settings
+                .mpm
+                .as_ref()
+                .is_some_and(|mpm| mpm.observe_positions),
         })
     }
 
@@ -166,7 +179,7 @@ impl Audit {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        state: &RbdState,
+        scene: &nexus3d::prelude::NexusState,
         bodies: &BodySlots,
         tick: u64,
         selection: &[Entity],
@@ -185,9 +198,27 @@ impl Audit {
         let pose_end = HEALTH_BYTES + POSE_BYTES * entities.len() as u64;
         let bounds = self.bounds.as_ref().filter(|_| !bodies.in_slot.is_empty());
         let bounds_offset = bounds.map(|_| pose_end);
+        let rigid_bytes = pose_end + if bounds.is_some() { BOUNDS_BYTES } else { 0 };
+        #[cfg(feature = "mpm")]
+        let particles = scene
+            .mpm
+            .as_ref()
+            .filter(|mpm| self.observe_particles && mpm.particles.len() > 0);
+        #[cfg(feature = "mpm")]
+        let particle_slots = particles.map(|mpm| {
+            let last = (mpm.particles.len() - 1) as u32;
+            if last == 0 { vec![0] } else { vec![0, last] }
+        });
+        #[cfg(feature = "mpm")]
+        let size = rigid_bytes
+            + particle_slots
+                .as_ref()
+                .map_or(0, |indices| indices.len() as u64 * PARTICLE_BYTES);
+        #[cfg(not(feature = "mpm"))]
+        let size = rigid_bytes;
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Nexus selected entity poses"),
-            size: pose_end + if bounds.is_some() { BOUNDS_BYTES } else { 0 },
+            size,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -195,7 +226,12 @@ impl Audit {
             label: Some("Nexus bounded observation copy"),
         });
         encoder.copy_buffer_to_buffer(&self.state, 0, &staging, 0, HEALTH_BYTES);
-        let poses = raw(state.body_poses().buffer())?;
+        let poses = raw(scene
+            .rbd
+            .as_ref()
+            .expect("Nexus rigid-body state")
+            .body_poses()
+            .buffer())?;
         for (target, source) in indices.into_iter().enumerate() {
             encoder.copy_buffer_to_buffer(
                 poses,
@@ -223,6 +259,19 @@ impl Audit {
             );
             encoder.copy_buffer_to_buffer(&bounds.buffer, 0, &staging, pose_end, BOUNDS_BYTES);
         }
+        #[cfg(feature = "mpm")]
+        if let Some((mpm, indices)) = particles.zip(particle_slots.as_ref()) {
+            let positions = raw(mpm.particles.positions.buffer())?;
+            for (dest, &source) in indices.iter().enumerate() {
+                encoder.copy_buffer_to_buffer(
+                    positions,
+                    u64::from(source) * PARTICLE_BYTES,
+                    &staging,
+                    rigid_bytes + dest as u64 * PARTICLE_BYTES,
+                    PARTICLE_BYTES,
+                );
+            }
+        }
         queue.submit([encoder.finish()]);
         let mapped = Arc::new(Mutex::new(None));
         let callback = mapped.clone();
@@ -238,6 +287,8 @@ impl Audit {
             staging,
             mapped,
             bounds_offset,
+            #[cfg(feature = "mpm")]
+            particle_copy: particle_slots.map(|indices| (rigid_bytes, indices)),
         });
         Ok(())
     }
@@ -280,9 +331,30 @@ impl Audit {
             });
         }
         let readback_bytes = bytes.len() as u64;
-        let bounds = pending
-            .bounds_offset
-            .map(|offset| bytemuck::pod_read_unaligned::<[u32; 8]>(&bytes[offset as usize..]));
+        let bounds = pending.bounds_offset.map(|offset| {
+            bytemuck::pod_read_unaligned::<[u32; 8]>(
+                &bytes[offset as usize..(offset + BOUNDS_BYTES) as usize],
+            )
+        });
+        #[cfg(feature = "mpm")]
+        let particle_positions: Vec<_> =
+            pending
+                .particle_copy
+                .map_or_else(Vec::new, |(offset, indices)| {
+                    indices
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, slot)| {
+                            let start = (offset + i as u64 * PARTICLE_BYTES) as usize;
+                            let position: ParticlePosition = bytemuck::pod_read_unaligned(
+                                &bytes[start..start + PARTICLE_BYTES as usize],
+                            );
+                            (slot, Vec3::from_array(position.pt.to_array()))
+                        })
+                        .collect()
+                });
+        #[cfg(not(feature = "mpm"))]
+        let particle_positions: Vec<(u32, Vec3)> = Vec::new();
         drop(bytes);
         pending.staging.unmap();
         if u64::from(health.ticks) != pending.tick {
@@ -306,6 +378,15 @@ impl Audit {
             return Err(format!(
                 "Nexus measured {} non-finite bodies at tick {}",
                 bounds[6], pending.tick
+            ));
+        }
+        if particle_positions
+            .iter()
+            .any(|(_, position)| !position.is_finite())
+        {
+            return Err(format!(
+                "Nexus read a non-finite particle at tick {}",
+                pending.tick
             ));
         }
         Ok(Some(NexusPhysicsObservation {
@@ -340,6 +421,7 @@ impl Audit {
                     Vec3::new(decode(bounds[3]), decode(bounds[4]), decode(bounds[5])),
                 )
             }),
+            particle_positions,
         }))
     }
 }

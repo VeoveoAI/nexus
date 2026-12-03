@@ -3,6 +3,8 @@
 mod control;
 mod fixed_input;
 mod graphics;
+#[cfg(feature = "mpm")]
+mod particles;
 mod physics;
 mod timing;
 mod world;
@@ -29,7 +31,12 @@ pub use control::{
     GpuInfo, Metrics, NexusController, Observation, ObservedBody, PassClock, Phase, Status,
 };
 pub use fixed_input::{
-    NexusCollider, NexusColliderShape, NexusFixedInput, NexusRigidBody, NexusVisual,
+    NexusCollider, NexusColliderShape, NexusFixedInput, NexusInitialVelocity, NexusJoint,
+    NexusJointKind, NexusRigidBody, NexusVisual,
+};
+pub use nexus_rbd3d::rapier::prelude::{
+    FixedJointBuilder, GenericJoint, JointAxis, MotorModel, PrismaticJointBuilder,
+    RevoluteJointBuilder, SphericalJointBuilder,
 };
 pub use nexus_rbd3d::{
     dynamics::FrictionModel,
@@ -37,6 +44,11 @@ pub use nexus_rbd3d::{
         dynamics::CoefficientCombineRule,
         geometry::{Group, InteractionGroups, InteractionTestMode},
     },
+};
+#[cfg(feature = "mpm")]
+pub use particles::{
+    NexusMpmBoundary, NexusMpmSettings, NexusParticleBatch, NexusParticleEmitter, Particle,
+    ParticleModel,
 };
 pub use physics::{
     NexusObservedPose, NexusPhysicsObservation, NexusPhysicsPlugin, NexusPhysicsProgress,

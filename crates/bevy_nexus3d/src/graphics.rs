@@ -283,11 +283,23 @@ pub(crate) fn compute(
 pub(crate) struct Graphics {
     pub convert: gpu::ComputePipeline,
     pub health: gpu::ComputePipeline,
+    draw: InstancedDraw,
+}
+
+pub(crate) struct InstancedDraw {
+    label: &'static str,
     draw_shader: gpu::ShaderModule,
     view_layout: gpu::BindGroupLayout,
     draw_layout: gpu::PipelineLayout,
     draw_pipelines: HashMap<(gpu::TextureFormat, u32), gpu::RenderPipeline>,
     draw_bind_group: Option<(gpu::Buffer, gpu::BindGroup)>,
+}
+
+pub(crate) struct DrawInstances<'a> {
+    pub layouts: &'a [Option<gpu::VertexBufferLayout<'a>>],
+    pub buffers: &'a [&'a gpu::Buffer],
+    pub vertices: u32,
+    pub count: u32,
 }
 
 pub(crate) struct DrawView<'a> {
@@ -301,6 +313,59 @@ pub(crate) struct DrawView<'a> {
 
 impl Graphics {
     pub fn new(device: &gpu::Device) -> Self {
+        Self {
+            convert: compute(
+                device,
+                "Nexus pose conversion",
+                include_str!("convert.wgsl"),
+                "convert",
+            ),
+            health: compute(
+                device,
+                "Nexus tick health",
+                include_str!("health.wgsl"),
+                "audit_tick",
+            ),
+            draw: InstancedDraw::new(device, "Nexus cuboids", include_str!("draw.wgsl")),
+        }
+    }
+
+    pub fn draw(
+        &mut self,
+        device: &gpu::Device,
+        scene: &SceneGraphics,
+        view: DrawView<'_>,
+        ctx: &mut RenderContext,
+        tick: u32,
+        timer: Option<&mut PassTimer>,
+    ) -> bool {
+        let Some(instances) = scene.instances.as_ref() else {
+            return false;
+        };
+        let attributes =
+            gpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4];
+        self.draw.draw(
+            device,
+            view,
+            ctx,
+            DrawInstances {
+                layouts: &[Some(gpu::VertexBufferLayout {
+                    array_stride: INSTANCE_SIZE,
+                    step_mode: gpu::VertexStepMode::Instance,
+                    attributes: &attributes,
+                })],
+                buffers: &[instances],
+                vertices: 36,
+                count: scene.count,
+            },
+            tick,
+            timer,
+        )
+    }
+}
+
+impl InstancedDraw {
+    pub(crate) fn new(device: &gpu::Device, label: &'static str, source: &'static str) -> Self {
         let view_layout = device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
             label: Some("Nexus Bevy view uniform"),
             entries: &[gpu::BindGroupLayoutEntry {
@@ -320,21 +385,10 @@ impl Graphics {
             immediate_size: 0,
         });
         Self {
-            convert: compute(
-                device,
-                "Nexus pose conversion",
-                include_str!("convert.wgsl"),
-                "convert",
-            ),
-            health: compute(
-                device,
-                "Nexus tick health",
-                include_str!("health.wgsl"),
-                "audit_tick",
-            ),
+            label,
             draw_shader: device.create_shader_module(gpu::ShaderModuleDescriptor {
-                label: Some("Nexus draw"),
-                source: gpu::ShaderSource::Wgsl(include_str!("draw.wgsl").into()),
+                label: Some(label),
+                source: gpu::ShaderSource::Wgsl(source.into()),
             }),
             view_layout,
             draw_layout,
@@ -343,16 +397,16 @@ impl Graphics {
         }
     }
 
-    pub fn draw(
+    pub(crate) fn draw(
         &mut self,
         device: &gpu::Device,
-        scene: &SceneGraphics,
         view: DrawView<'_>,
         ctx: &mut RenderContext,
+        instances: DrawInstances<'_>,
         tick: u32,
         timer: Option<&mut PassTimer>,
     ) -> bool {
-        if scene.count == 0 {
+        if instances.count == 0 {
             return false;
         }
         let DrawView {
@@ -387,27 +441,48 @@ impl Graphics {
                 }),
             ));
         }
-        let pipeline = self.draw_pipelines.entry((target.main_texture_format(), samples)).or_insert_with(|| {
-            let attributes = gpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4];
-            device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
-                label: Some("Nexus instanced cuboids"), layout: Some(&self.draw_layout),
-                vertex: gpu::VertexState {
-                    module: &self.draw_shader, entry_point: Some("vertex"), compilation_options: Default::default(),
-                    buffers: &[Some(gpu::VertexBufferLayout { array_stride: INSTANCE_SIZE, step_mode: gpu::VertexStepMode::Instance, attributes: &attributes })],
-                },
-                primitive: gpu::PrimitiveState { cull_mode: Some(gpu::Face::Back), ..Default::default() },
-                depth_stencil: Some(gpu::DepthStencilState {
-                    format: CORE_3D_DEPTH_FORMAT, depth_write_enabled: Some(true), depth_compare: Some(gpu::CompareFunction::GreaterEqual),
-                    stencil: Default::default(), bias: Default::default(),
-                }),
-                multisample: gpu::MultisampleState { count: samples, ..Default::default() },
-                fragment: Some(gpu::FragmentState {
-                    module: &self.draw_shader, entry_point: Some("fragment"), compilation_options: Default::default(),
-                    targets: &[Some(gpu::ColorTargetState { format: target.main_texture_format(), blend: None, write_mask: gpu::ColorWrites::ALL })],
-                }),
-                multiview_mask: None, cache: None,
-            })
-        });
+        let pipeline = self
+            .draw_pipelines
+            .entry((target.main_texture_format(), samples))
+            .or_insert_with(|| {
+                device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
+                    label: Some(self.label),
+                    layout: Some(&self.draw_layout),
+                    vertex: gpu::VertexState {
+                        module: &self.draw_shader,
+                        entry_point: Some("vertex"),
+                        compilation_options: Default::default(),
+                        buffers: instances.layouts,
+                    },
+                    primitive: gpu::PrimitiveState {
+                        cull_mode: Some(gpu::Face::Back),
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(gpu::DepthStencilState {
+                        format: CORE_3D_DEPTH_FORMAT,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(gpu::CompareFunction::GreaterEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: gpu::MultisampleState {
+                        count: samples,
+                        ..Default::default()
+                    },
+                    fragment: Some(gpu::FragmentState {
+                        module: &self.draw_shader,
+                        entry_point: Some("fragment"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(gpu::ColorTargetState {
+                            format: target.main_texture_format(),
+                            blend: None,
+                            write_mask: gpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            });
         let mut attachment = target.get_color_attachment();
         attachment.ops.load = gpu::LoadOp::Load;
         let colors = [Some(attachment)];
@@ -418,7 +493,7 @@ impl Graphics {
         let timer = timer.and_then(|timer| timer.begin(tick).then_some(&*timer));
         let encoder = ctx.command_encoder();
         let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
-            label: Some("Nexus cuboids in Bevy Core3d"),
+            label: Some(self.label),
             color_attachments: &colors,
             depth_stencil_attachment: Some(depth_stencil),
             timestamp_writes: timer.map(PassTimer::draw_writes),
@@ -446,8 +521,10 @@ impl Graphics {
             &self.draw_bind_group.as_ref().unwrap().1,
             &[offset.offset],
         );
-        pass.set_vertex_buffer(0, scene.instances.as_ref().unwrap().slice(..));
-        pass.draw(0..36, 0..scene.count);
+        for (slot, buffer) in instances.buffers.iter().enumerate() {
+            pass.set_vertex_buffer(slot as u32, buffer.slice(..));
+        }
+        pass.draw(0..instances.vertices, 0..instances.count);
         drop(pass);
         if let Some(timer) = timer {
             timer.resolve(encoder);

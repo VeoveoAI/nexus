@@ -1,5 +1,12 @@
 # Bevy Nexus 3D adapter
 
+Applications use `NexusPhysicsPlugin` to author physics on Bevy entities and
+drive the solver with the app's fixed clock. The [gallery API](#next-milestone-for-the-bevy-api)
+describes that contract for bodies, visuals, joints and particles. The
+original `NexusPlugin` runs the 64-box and hinge reference with generation-based
+reset and playback controls. The sections from GPU ownership through reference
+diagnostics describe that first integration.
+
 ## Responsibility and dependency boundary
 
 `bevy_nexus3d` integrates Nexus rigid-body physics with **Bevy exactly 0.20.1**.
@@ -16,9 +23,7 @@ Bevy owns application entities, input, cameras and rendering. Nexus owns live
 physical poses, velocities and constraints. Rapier builders describe Nexus input;
 they do not promise Rapier's complete runtime API, queries or event semantics.
 The adapter exposes only operations it implements against Nexus and reports an
-explicit error for unsupported operations. MPM, Axionomy, imported robots,
-standard-material PBR, shadows and large-scene culling are outside this initial
-rigid-body adapter contract.
+explicit error for unsupported operations.
 
 ## GPU ownership and execution
 
@@ -231,6 +236,16 @@ rigid-boundary coupling belong to the physics integration. A renderable
 population draws from Nexus's position buffer and can share one entity and
 material across many particles.
 
+Each simulation owns one Nexus state. A scene consisting of independent
+primitive bodies uses its RBD sub-state for reserved-slot insertion and removal.
+A scene with joints or rigid-particle coupling builds its topology from Bevy
+entities before the first step. Later particle batches can extend the live
+population. Changing a sealed joint topology produces an error before mutation.
+The Bevy render system can submit a step through Nexus synchronously on the
+host. The GPU executes it asynchronously. Completion of a selected observation
+has its own tick and readback result. Existing async Nexus callers use the same
+implementation for submission.
+
 ### Selected examples
 
 | Category | Upstream example | What a Bevy application must be able to express | Check against upstream |
@@ -269,7 +284,8 @@ state, preserving the already-sealed packets and rejecting further physics
 authoring through the plugin's input set. The app still owns its clock.
 
 Initially a fixed or dynamic body has one ball or cuboid collider and an optional
-visual. Its initial pose comes from its authored `Transform`, while solver poses
+visual. Its initial world pose comes from its authored root `Transform`; body
+entities cannot be parented. Solver poses
 remain GPU-owned. Existing bodies use explicit supported edits. Mutating a
 transform component directly does not teleport a body. The original reference
 application retains its own 60 Hz play, pause, step and reset behavior.
@@ -302,6 +318,26 @@ identifies its tick and the selected entities that disappeared during mapping.
 Applications can enable body-origin bounds on observations. A compute
 reduction inspects every active pose and adds 32 bytes of bounds and validity
 data to the same observation. It leaves the full pose buffer GPU-resident.
+
+The composable runtime owns one NexusState per Bevy world. Its rigid-body
+sub-state supports reserved incremental ball, box and capsule operations in
+free scenes. If the first fixed packet authors joints or one-way MPM
+boundaries, the runtime finalizes the complete rigid-body scene using the
+existing Nexus Rapier conversion, preserving body slots through the handle map.
+The latter topology is sealed on the first tick and rejects later physical
+topology changes before submission. Both paths use the same solver,
+presentation, and observation interfaces. Joint endpoint entity fields
+participate in Bevy entity remapping.
+
+Nexus's synchronous finalization and step submission methods integrate with
+the Bevy render schedule. They submit work to the existing device queue.
+Pose observations remain asynchronous. The upstream async methods delegate to
+the same operations. Particle batches are fixed-tick inputs with emitter
+identity and a bounded population, and may use authored one-way rigid
+boundaries. Group colors and deformation reach the renderer through the
+upstream GPU particle presentation preparation pass.
+An optional MPM observation copies only the first and last live particle
+positions alongside its tick receipt. It records their GPU slots and bytes.
 
 The runnable examples can pause their own fixed clock at requested checkpoint
 ticks. They discard that frame's remaining overstep and wait for the exact

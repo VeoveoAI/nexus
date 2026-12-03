@@ -241,7 +241,14 @@ fn present(
         .as_ref()
         .is_none_or(|(old, _)| old != destination)
     {
-        let poses = match raw(runtime.state.body_poses().buffer()) {
+        let poses = match raw(runtime
+            .scene
+            .rbd
+            .as_ref()
+            .expect("active Nexus rigid bodies")
+            .body_poses()
+            .buffer())
+        {
             Ok(poses) => poses,
             Err(error) => {
                 status.fail(error);
@@ -307,6 +314,9 @@ mod tests {
             collider: NexusCollider::ball(0.5),
             visual: Some(NexusVisual::default()),
             scale: Vec3::ONE,
+            velocity: default(),
+            #[cfg(feature = "mpm")]
+            boundary: None,
         };
         assert_eq!(
             assign(&body, true, || Some(11)).unwrap().slots,

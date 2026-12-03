@@ -73,7 +73,18 @@ impl NexusPipeline {
         state: &mut NexusState,
         timestamps: Option<&mut GpuTimestamps>,
     ) -> Result<(), GpuBackendError> {
-        state.finalize(backend).await?;
+        self.simulate_step(backend, state, timestamps)
+    }
+
+    /// Submits one simulation step without waiting for GPU completion.
+    /// This has the same queue ordering and result as async simulate.
+    pub fn simulate_step(
+        &mut self,
+        backend: &GpuBackend,
+        state: &mut NexusState,
+        timestamps: Option<&mut GpuTimestamps>,
+    ) -> Result<(), GpuBackendError> {
+        state.finalize_now(backend)?;
 
         let t0 = web_time::Instant::now();
 
@@ -164,7 +175,7 @@ impl NexusPipeline {
             // MPM needs many small substeps per visible frame for stability.
             // Upload the per-substep dt once, then run the substep loop.
             let substeps = state.mpm_substeps.max(1);
-            let _ = mpm.write_substep_params(backend, substeps);
+            mpm.write_substep_params(backend, substeps)?;
             let parity = mpm.grid.parity() as usize;
             let plan = if use_graphs {
                 let key = mpm.graph_key(substeps);
@@ -223,14 +234,14 @@ impl NexusPipeline {
                                 mpm.grid.swap_buffers();
                             }
                             for _ in 0..substeps {
-                                let _ = pipeline.step(backend, mpm, timestamps.as_deref_mut());
+                                pipeline.step(backend, mpm, timestamps.as_deref_mut())?;
                             }
                         }
                     }
                 }
                 ComputeGraphPlan::Direct => {
                     for _ in 0..substeps {
-                        let _ = pipeline.step(backend, mpm, timestamps.as_deref_mut());
+                        pipeline.step(backend, mpm, timestamps.as_deref_mut())?;
                     }
                 }
             }

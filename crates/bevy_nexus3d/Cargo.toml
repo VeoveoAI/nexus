@@ -9,7 +9,8 @@ publish = false
 [features]
 reference = ["bevy/bevy_winit", "bevy/x11", "dep:image", "dep:serde_json", "dep:wasm-bindgen"]
 mesh = ["bevy/bevy_pbr"]
-gallery = ["reference", "mesh", "dep:web-sys"]
+mpm = ["nexus3d/mpm"]
+gallery = ["reference", "mesh", "mpm", "dep:web-sys"]
 
 [[example]]
 name = "dynamic-insertion"
@@ -19,6 +20,16 @@ required-features = ["gallery"]
 [[example]]
 name = "box-pile"
 path = "examples/box_pile.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "joints"
+path = "examples/joints.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "sand-emitter"
+path = "examples/sand_emitter.rs"
 required-features = ["gallery"]
 
 [[bin]]
@@ -34,6 +45,7 @@ bevy = { version = "=0.20.1", default-features = false, features = [
 bytemuck.workspace = true
 khal = { workspace = true, features = ["webgpu"] }
 nexus_rbd3d = { workspace = true, features = ["dim3", "f32", "webgpu"] }
+nexus3d = { workspace = true, features = ["rbd", "webgpu"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
 web-time.workspace = true

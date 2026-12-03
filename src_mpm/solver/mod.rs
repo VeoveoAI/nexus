@@ -1,6 +1,6 @@
 //! Core MPM solver algorithms and GPU kernels.
 
-pub use boundary_condition::{BoundaryCondition, GpuMaterials};
+pub use boundary_condition::{BoundaryCondition, GpuMaterials, MAX_COLLISION_BODIES};
 pub use g2p::WgG2P;
 pub use g2p_cdf::WgG2PCdf;
 pub use grid_update::WgGridUpdate;
