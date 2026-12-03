@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nexus · Bevy 0.20.1 gallery</title>
+<style>
+:root{color-scheme:dark;font:16px/1.55 system-ui,sans-serif;background:#101926;color:#edf4fa}
+*{box-sizing:border-box}
+body{margin:0;padding:clamp(18px,5vw,64px)}
+main{max-width:920px;margin:auto}
+header{margin-bottom:2rem}
+h1{margin:0 0 .35rem;font-size:clamp(29px,6vw,51px);letter-spacing:-.035em;line-height:1.1}
+h2{margin:1.8rem 0 .65rem;font-size:1.09rem}
+p{margin:0;color:#b4c4d3}
+ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.7rem}
+li a{display:block;height:100%;padding:.9rem 1rem;border:1px solid #304254;border-radius:9px;background:#152131;color:#e5f5f2;text-decoration:none}
+li a:hover,li a:focus-visible{border-color:#82ddce}
+li a:focus-visible{outline:2px solid #82ddce;outline-offset:2px}
+li span{display:block;color:#b4c4d3;font-size:.9rem;margin-top:.2rem}
+@media(max-width:550px){ul{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Nexus examples for Bevy</h1>
+<p>Six GPU simulations for Bevy 0.20.1. Open an example in a WebGPU-capable browser.</p>
+</header>
+<section aria-labelledby="rigid">
+<h2 id="rigid">Rigid bodies</h2>
+<ul>
+<li><a href="dynamic-insertion/">Dynamic insertion<span>Drop batches of balls and boxes into a live 3D scene.</span></a></li>
+<li><a href="joints/">Joints (multibody)<span>Explore 3D motorized links, hinge limits, and joint grids.</span></a></li>
+</ul>
+</section>
+<section aria-labelledby="mpm">
+<h2 id="mpm">Material point method</h2>
+<ul>
+<li><a href="dam-break/">Dam break<span>Watch 80,000 water particles surge over an obstacle in 2D.</span></a></li>
+<li><a href="sand-emitter/">Sand emitter<span>Follow an orbiting emitter as it drops sand into a 3D tank.</span></a></li>
+</ul>
+</section>
+<section aria-labelledby="stress">
+<h2 id="stress">Stress tests</h2>
+<ul>
+<li><a href="box-pile/">Box pile (4,000)<span>Drop a seeded pile of individually rotated 3D boxes.</span></a></li>
+<li><a href="joint-lattice/">Joint lattice (64 × 64)<span>Hang 4,096 welded 2D boxes from two pinned corners.</span></a></li>
+</ul>
+</section>
+</main>
+</body>
+</html>

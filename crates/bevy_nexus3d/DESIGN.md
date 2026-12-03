@@ -366,6 +366,11 @@ first platform's origin to the second platform's local (0, 0, -6) anchor.
 Their world-space anchor distances and the two signed angles qualify the
 authored limits of ±0.2 radians.
 
+The gallery packages the two dimensional adapters' six standalone WASM
+examples under one local index. Each entry uses the same standalone page
+and its own generated Wasm bundle. App status supplies the visible body,
+joint and particle counts.
+
 Before expanding the gallery, run each example from the public crate API on
 Bevy `=0.20.1`. Compare authored settings and named measurements against an
 upstream reference run, recording numerical tolerances and native and Chrome

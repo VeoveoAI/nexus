@@ -27,6 +27,8 @@ p{color:#b4c4d3}
 <script type="module">
 const progress = document.querySelector("#progress");
 const error = document.querySelector("#error");
+const name = document.querySelector("#name");
+const number = new Intl.NumberFormat();
 try {
     const app = await import("./nexus_gallery.js");
     await app.default();
@@ -34,8 +36,17 @@ try {
     function update() {
         const status = window.nexusGallery.status();
         if (status) {
-            document.querySelector("#name").textContent = status.example;
-            progress.textContent = `Tick ${status.submitted_tick} · ${status.active_bodies} bodies`;
+            const counters = [`Tick ${number.format(status.submitted_tick)}`];
+            if (status.active_bodies > 0) counters.push(`${number.format(status.active_bodies)} bodies`);
+            const joints = (status.impulse_joints ?? 0) + (status.multibody_joints ?? 0);
+            if (joints > 0) counters.push(`${number.format(joints)} joints`);
+            if (status.particles > 0) counters.push(`${number.format(status.particles)} particles`);
+            const label = counters.join(" · ");
+            if (name.textContent !== status.example) {
+                name.textContent = status.example;
+                document.title = `Nexus · ${status.example}`;
+            }
+            if (progress.textContent !== label) progress.textContent = label;
             if (status.error) error.textContent = status.error;
         }
         requestAnimationFrame(update);

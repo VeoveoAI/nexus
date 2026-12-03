@@ -139,6 +139,20 @@ The browser can request the same checkpoints using
 `window.nexusGallery.status()`. The one-time final framebuffer capture is
 reported separately from the selective physics readback.
 
+### Package the six-example gallery
+
+Install the shader toolchain below, the `wasm32-unknown-unknown` target,
+and `wasm-bindgen-cli` 0.2.129. From the workspace root, package both
+dimensional adapters and serve their shared index.
+
+```sh
+sh crates/bevy_nexus3d/web/package-gallery.sh dist/nexus-gallery
+python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/nexus-gallery
+```
+
+Open `http://127.0.0.1:8765/` for the complete gallery. Each example's
+subdirectory contains its standalone page and Wasm bundle.
+
 ## Native reference
 
 The original 64-box and hinge reference uses `NexusPlugin`, `NexusScene`,

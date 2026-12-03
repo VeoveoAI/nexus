@@ -38,7 +38,7 @@ cargo run --locked --release -p bevy_nexus2d --features gallery --example joint-
 
 Add `-- --probe-ticks 1,60,120 --fixed-per-frame 4 --screenshot /tmp/nexus-2d.png`
 to run the same app at finite checkpoints. The probes emit
-`NEXUS_GALLERY_REPORT` JSON with exact ticks, device identity, draw capture,
+`NEXUS_GALLERY_REPORT` JSON with exact ticks, a shared-device check, draw capture,
 and bounded observation bytes. The dam reports the extrema and the 99th
 percentile bin of the particle front. The lattice reports two fixed pins
 and the poses of a named pair of neighboring bodies.
@@ -58,3 +58,6 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory "${destination}"
 Use `?probe-ticks=1,60,120&fixed-per-frame=4` to obtain identical checkpoint
 requests from a WebGPU-capable browser. The page provides
 `window.nexusGallery.status()`.
+
+The [six-example gallery](../bevy_nexus3d/README.md#package-the-six-example-gallery)
+packages these two examples and the four 3D examples under one local index.
