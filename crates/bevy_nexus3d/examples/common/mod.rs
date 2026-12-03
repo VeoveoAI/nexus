@@ -271,6 +271,8 @@ fn report(
         impulse_joints: progress.impulse_joints,
         articulated_joints: progress.multibody_joints,
         particles: progress.particles,
+        rigid_solver_substeps: ui.settings.substeps,
+        mpm_solver_substeps: ui.settings.mpm.as_ref().map(|settings| settings.substeps),
         body_reservation: ui.settings.body_capacity,
         configured_pair_capacity: ui.settings.collision_pair_capacity,
         particle_reservation: ui

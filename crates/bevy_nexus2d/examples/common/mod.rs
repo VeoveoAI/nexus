@@ -204,7 +204,6 @@ fn report(
     if run.done {
         return;
     }
-    let now = Instant::now();
     let wall_frame_delta_ms = ui.diagnostics.latest_wall_ms();
     let clock_frame_delta_ms = frame.delta_secs_f64() * 1_000.0;
     let mut error = progress.error.or_else(|| run.error.clone());
@@ -230,6 +229,8 @@ fn report(
         impulse_joints: progress.impulse_joints,
         articulated_joints: 0,
         particles: progress.particles,
+        rigid_solver_substeps: ui.settings.substeps,
+        mpm_solver_substeps: ui.settings.mpm.as_ref().map(|settings| settings.substeps),
         body_reservation: ui.settings.body_capacity,
         configured_pair_capacity: ui.settings.collision_pair_capacity,
         particle_reservation: ui

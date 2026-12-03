@@ -32,6 +32,8 @@ pub struct PhysicsStats {
     pub impulse_joints: usize,
     pub articulated_joints: usize,
     pub particles: usize,
+    pub rigid_solver_substeps: u32,
+    pub mpm_solver_substeps: Option<u32>,
     pub body_reservation: u32,
     pub configured_pair_capacity: u32,
     pub particle_reservation: Option<u32>,
@@ -161,6 +163,14 @@ impl Snapshot {
             );
             if let Some(particles) = physics.particle_reservation {
                 let _ = write!(text, " · {particles} particles");
+            }
+            let _ = write!(
+                text,
+                "\nRigid solver substeps {}",
+                physics.rigid_solver_substeps
+            );
+            if let Some(substeps) = physics.mpm_solver_substeps {
+                let _ = write!(text, " · MPM substeps {substeps}");
             }
             if let Some(observation) = &physics.observation {
                 let capacity = observation

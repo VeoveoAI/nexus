@@ -14,6 +14,7 @@ output{font-variant-numeric:tabular-nums;color:#a9e7e1}
 div{height:clamp(320px,74vh,880px);border:1px solid #304254;border-radius:10px;overflow:hidden}
 canvas{display:block;width:100%;height:100%;touch-action:none}
 p{color:#b4c4d3}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #error{color:#ffbab0;white-space:pre-wrap}
 </style>
 </head>
@@ -54,9 +55,9 @@ try {
             if (text && diagnostics.textContent !== text) diagnostics.textContent = text;
             if (status.error) error.textContent = status.error;
         }
-        requestAnimationFrame(update);
     }
-    requestAnimationFrame(update);
+    update();
+    setInterval(update, 250);
 } catch (failure) {
     progress.textContent = "Error";
     error.textContent = String(failure);
