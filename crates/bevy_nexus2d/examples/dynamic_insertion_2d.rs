@@ -17,6 +17,7 @@ const ROW: usize = 50;
 struct Shapes {
     ball: Handle<Mesh>,
     rectangle: Handle<Mesh>,
+    inspect_emitted: bool,
 }
 
 fn main() -> AppExit {
@@ -34,25 +35,38 @@ fn main() -> AppExit {
     .run()
 }
 
-fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
-    let wall = meshes.add(Rectangle::new(1.0, 1.0));
-    for (center, half_extents) in [
-        (Vec2::new(0.0, -1.5), Vec2::new(60.0, 1.5)),
-        (Vec2::new(60.0, 60.0), Vec2::new(1.5, 60.0)),
-        (Vec2::new(-60.0, 60.0), Vec2::new(1.5, 60.0)),
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut inspect: ResMut<common::Inspect>,
+) {
+    let inspect_walls = common::option("sample").as_deref() == Some("walls");
+    for (name, center, half_extents) in [
+        ("floor", Vec2::new(0.0, -1.5), Vec2::new(60.0, 1.5)),
+        ("right-wall", Vec2::new(60.0, 60.0), Vec2::new(1.5, 60.0)),
+        ("left-wall", Vec2::new(-60.0, 60.0), Vec2::new(1.5, 60.0)),
     ] {
-        commands.spawn((
-            NexusRigidBody::Fixed,
-            NexusCollider::rectangle(half_extents),
-            NexusVisual(LinearRgba::new(0.23, 0.30, 0.37, 1.0)),
-            Mesh2d(wall.clone()),
-            Transform::from_translation(center.extend(0.0))
-                .with_scale((half_extents * 2.0).extend(1.0)),
-        ));
+        let size = half_extents * 2.0;
+        let mesh = Mesh::from(Rectangle::new(size.x, size.y)).translated_by(center.extend(0.0));
+        let entity = commands
+            .spawn((
+                NexusRigidBody::Fixed,
+                NexusCollider {
+                    local_translation: center,
+                    ..NexusCollider::rectangle(half_extents)
+                },
+                NexusVisual(LinearRgba::new(0.23, 0.30, 0.37, 1.0)),
+                Mesh2d(meshes.add(mesh)),
+            ))
+            .id();
+        if inspect_walls {
+            inspect.0.push((name, entity));
+        }
     }
     commands.insert_resource(Shapes {
         ball: meshes.add(Circle::new(0.5)),
         rectangle: meshes.add(Rectangle::new(0.8, 0.8)),
+        inspect_emitted: !inspect_walls,
     });
     common::camera(&mut commands, Vec2::new(0.0, 40.0), 100.0);
 }
@@ -97,6 +111,9 @@ fn insert_batch(
                 Transform::from_xyz(x, y, 0.0),
             ))
             .id();
+        if !meshes.inspect_emitted {
+            continue;
+        }
         let name = match index {
             0 => "emitted-0",
             1 => "emitted-1",

@@ -54,7 +54,7 @@ struct Run {
     done: bool,
 }
 
-fn option(name: &str) -> Option<String> {
+pub fn option(name: &str) -> Option<String> {
     #[cfg(not(target_arch = "wasm32"))]
     return std::env::args()
         .skip_while(|arg| arg.strip_prefix("--") != Some(name))

@@ -60,6 +60,10 @@ pub struct NexusCollider {
     pub friction: f32,
     pub friction_combine_rule: CoefficientCombineRule,
     pub collision_groups: InteractionGroups,
+    /// Translation relative to the body origin.
+    pub local_translation: Vec2,
+    /// Counterclockwise rotation in radians, relative to the body.
+    pub local_angle: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,6 +88,8 @@ impl NexusCollider {
             friction: 0.5,
             friction_combine_rule: CoefficientCombineRule::Average,
             collision_groups: InteractionGroups::all(),
+            local_translation: Vec2::ZERO,
+            local_angle: 0.0,
         }
     }
 }
@@ -757,6 +763,8 @@ fn prepare_body(body: &Body) -> Result<(RigidBody, Collider, RbdCoupling), Strin
         || shape.friction < 0.0
         || !shape.density.is_finite()
         || shape.density < 0.0
+        || !shape.local_translation.is_finite()
+        || !shape.local_angle.is_finite()
     {
         return Err(format!("invalid planar body {entity}"));
     }
@@ -791,12 +799,20 @@ fn prepare_body(body: &Body) -> Result<(RigidBody, Collider, RbdCoupling), Strin
     .friction(shape.friction)
     .friction_combine_rule(shape.friction_combine_rule)
     .collision_groups(shape.collision_groups)
+    .translation(shape.local_translation)
+    .rotation(shape.local_angle)
     .build();
     let rigid_body = builder
         .translation(body.transform.translation.truncate())
         .rotation(rotation.z)
         .build();
     Ok((rigid_body, collider, coupling))
+}
+
+fn prepare_free_body(body: &Body) -> Result<(RigidBody, Collider, Pose), String> {
+    let (rigid_body, collider, _) = prepare_body(body)?;
+    let local_pose = *collider.position();
+    Ok((rigid_body, collider, local_pose))
 }
 
 impl Runtime {
@@ -826,8 +842,7 @@ impl Runtime {
             let pairs = scene
                 .bodies
                 .iter()
-                .map(prepare_body)
-                .map(|body| body.map(|(body, collider, _)| (body, collider)))
+                .map(prepare_free_body)
                 .collect::<Result<Vec<_>, _>>()?;
             self.state.rbd = Some(RbdState::empty(&self.backend, self.capacities));
             self.append_bodies(scene.bodies, &pairs, 1)?;
@@ -928,7 +943,7 @@ impl Runtime {
     fn append_bodies(
         &mut self,
         bodies: Vec<Body>,
-        pairs: &[(RigidBody, Collider)],
+        pairs: &[(RigidBody, Collider, Pose)],
         tick: u64,
     ) -> Result<(), String> {
         if pairs.is_empty() {
@@ -939,7 +954,7 @@ impl Runtime {
             .rbd
             .as_mut()
             .expect("begun planar world")
-            .append_bodies(&self.backend, pairs)
+            .append_bodies_with_local_poses(&self.backend, pairs)
             .map_err(|error| error.to_string())?;
         for (body, slot) in bodies.into_iter().zip(slots) {
             self.slots.add(body.entity, slot, tick);
@@ -966,8 +981,7 @@ impl Runtime {
         let pairs = edits
             .additions
             .iter()
-            .map(prepare_body)
-            .map(|body| body.map(|(body, collider, _)| (body, collider)))
+            .map(prepare_free_body)
             .collect::<Result<Vec<_>, _>>()?;
         let mut moved = 0;
         if !edits.removals.is_empty() {
@@ -1368,6 +1382,28 @@ mod tests {
         check::<Transform>();
         check::<NexusCollider>();
         check::<NexusRigidBody>();
+    }
+
+    #[test]
+    fn collider_local_pose_does_not_shift_the_body_origin() {
+        let entity = World::new().spawn_empty().id();
+        let kind = NexusRigidBody::Fixed;
+        let collider = NexusCollider {
+            local_translation: Vec2::new(2.0, 3.0),
+            local_angle: std::f32::consts::FRAC_PI_2,
+            ..NexusCollider::rectangle(Vec2::ONE)
+        };
+        let body = Body {
+            entity,
+            transform: Transform::from_xyz(4.0, 5.0, 0.0),
+            topology: BodyTopology::capture(&kind, &collider, false, None),
+        };
+
+        let (rigid, shape, local_pose) = prepare_free_body(&body).unwrap();
+        assert_eq!(rigid.position().translation, Vec2::new(4.0, 5.0));
+        assert_eq!(shape.position(), &local_pose);
+        assert_eq!(local_pose.translation, collider.local_translation);
+        assert!((local_pose.rotation.angle() - collider.local_angle).abs() < 1.0e-6);
     }
 
     #[test]
