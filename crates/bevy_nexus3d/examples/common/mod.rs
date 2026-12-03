@@ -15,8 +15,9 @@ use bevy::{
     },
     time::TimeUpdateStrategy,
 };
-use bevy_nexus_shared::gallery::{
-    GalleryDiagnostics, GalleryDiagnosticsPlugin, ObservationStats, PhysicsStats,
+use bevy_nexus_shared::{
+    gallery::{GalleryDiagnostics, GalleryDiagnosticsPlugin, ObservationStats, PhysicsStats},
+    navigation::{GalleryNavigationPlugin, GalleryPlayback, orbit_camera},
 };
 use bevy_nexus3d::{
     NexusFixedInput, NexusPhysicsPlugin, NexusPhysicsSettings, NexusPhysicsStatus,
@@ -95,9 +96,13 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
         RenderErrorPolicy::StopRendering
     }))
     .init_resource::<Inspect>()
-    .add_plugins((NexusPhysicsPlugin, GalleryDiagnosticsPlugin))
+    .add_plugins((
+        NexusPhysicsPlugin,
+        GalleryDiagnosticsPlugin,
+        GalleryNavigationPlugin,
+    ))
     .add_systems(FixedUpdate, checkpoint.after(NexusFixedInput))
-    .add_systems(Update, (toggle_pause, report));
+    .add_systems(Update, report);
 
     let checkpoints = option("probe-ticks").map_or_else(Vec::new, |input| {
         let ticks: Vec<_> = input.split(',').map(positive).collect();
@@ -113,6 +118,9 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
             count as f64 * Time::<Fixed>::from_hz(60.0).timestep().as_secs_f64(),
         )));
     }
+    app.insert_resource(GalleryPlayback {
+        interactive: checkpoints.is_empty(),
+    });
     app.insert_resource(Example {
         name,
         checkpoints,
@@ -150,6 +158,7 @@ fn positive(value: &str) -> u64 {
 pub fn camera(commands: &mut Commands, position: Vec3, target: Vec3, up: Vec3) {
     commands.spawn((
         Camera3d::default(),
+        orbit_camera(position, target, up),
         Transform::from_translation(position).looking_at(target, up),
         Tonemapping::None,
         DebandDither::Disabled,
@@ -162,20 +171,6 @@ pub fn camera(commands: &mut Commands, position: Vec3, target: Vec3, up: Vec3) {
         },
         Transform::from_translation(position).looking_at(Vec3::ZERO, up),
     ));
-}
-
-fn toggle_pause(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut time: ResMut<Time<Virtual>>,
-    example: Res<Example>,
-) {
-    if example.checkpoints.is_empty() && keys.just_pressed(KeyCode::Space) {
-        if time.is_paused() {
-            time.unpause();
-        } else {
-            time.pause();
-        }
-    }
 }
 
 fn checkpoint(

@@ -12,8 +12,9 @@ use bevy::{
     },
     time::TimeUpdateStrategy,
 };
-use bevy_nexus_shared::gallery::{
-    GalleryDiagnostics, GalleryDiagnosticsPlugin, ObservationStats, PhysicsStats,
+use bevy_nexus_shared::{
+    gallery::{GalleryDiagnostics, GalleryDiagnosticsPlugin, ObservationStats, PhysicsStats},
+    navigation::{GalleryNavigationPlugin, GalleryPlayback, planar_camera},
 };
 use bevy_nexus2d::{
     NexusFixedInput, NexusPhysicsPlugin, NexusPhysicsSettings, NexusPhysicsStatus,
@@ -98,9 +99,13 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
         RenderErrorPolicy::StopRendering
     }))
     .init_resource::<Inspect>()
-    .add_plugins((NexusPhysicsPlugin, GalleryDiagnosticsPlugin))
+    .add_plugins((
+        NexusPhysicsPlugin,
+        GalleryDiagnosticsPlugin,
+        GalleryNavigationPlugin,
+    ))
     .add_systems(FixedUpdate, checkpoint.after(NexusFixedInput))
-    .add_systems(Update, (pause, report));
+    .add_systems(Update, report);
 
     let positive = |s: &str| {
         s.parse::<u64>()
@@ -123,6 +128,9 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
             count as f64 * Time::<Fixed>::from_hz(60.0).timestep().as_secs_f64(),
         )));
     }
+    app.insert_resource(GalleryPlayback {
+        interactive: targets.is_empty(),
+    });
     app.insert_resource(Run {
         name,
         targets,
@@ -141,6 +149,7 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
 pub fn camera(commands: &mut Commands, center: Vec2, height: f32) {
     commands.spawn((
         Camera2d,
+        planar_camera(),
         Projection::from(OrthographicProjection {
             scaling_mode: ScalingMode::FixedVertical {
                 viewport_height: height,
@@ -150,16 +159,6 @@ pub fn camera(commands: &mut Commands, center: Vec2, height: f32) {
         Transform::from_xyz(center.x, center.y, 0.0),
         Msaa::Off,
     ));
-}
-
-fn pause(keys: Res<ButtonInput<KeyCode>>, run: Res<Run>, mut clock: ResMut<Time<Virtual>>) {
-    if run.targets.is_empty() && keys.just_pressed(KeyCode::Space) {
-        if clock.is_paused() {
-            clock.unpause()
-        } else {
-            clock.pause()
-        }
-    }
 }
 
 fn checkpoint(

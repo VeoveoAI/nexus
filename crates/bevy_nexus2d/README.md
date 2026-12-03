@@ -34,6 +34,8 @@ use standard `ColorMaterial` or a custom material independently. Use
 Enable the optional `gpu-timing` feature to sample solver GPU passes in your app.
 The gallery includes it and provides the same [H and D diagnostics controls](../bevy_nexus3d/README.md#composable-rigid-bodies)
 on native and Web.
+Left drag pans and the wheel zooms. Space pauses or resumes, and N advances
+one fixed tick while paused.
 
 From the Nexus checkout root, install the Rust GPU compiler with
 `cargo gpu install --shader-crate crates/nexus_rbd_shaders2d --auto-install-rust-toolchain`.

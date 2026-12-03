@@ -87,7 +87,10 @@ Enable the `mesh` feature in an application to display physics entities
 with `NexusVisual`, `Mesh3d`, and ordinary Bevy material handles. This path
 uses Bevy GPU mesh preprocessing. Body transforms remain GPU-resident.
 The examples use the separate `gallery` feature for window and probe tooling.
-In each gallery example, H toggles the diagnostics HUD and D toggles details.
+Left drag pans, right drag orbits in 3D, and the wheel zooms. Space pauses
+or resumes. N advances one fixed tick while paused. These playback keys
+leave finite probes to control their own clock.
+H toggles the diagnostics HUD and D toggles details.
 FPS and frame time use a rolling wall-clock window. Nexus CPU step time
 includes topology edits, encode and submission. Nexus GPU time sums timed
 solver passes at the displayed sample tick. Bevy Update and Render timings

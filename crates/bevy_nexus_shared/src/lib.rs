@@ -3,6 +3,9 @@
 #[cfg(feature = "gallery")]
 #[doc(hidden)]
 pub mod gallery;
+#[cfg(feature = "gallery")]
+#[doc(hidden)]
+pub mod navigation;
 #[cfg(feature = "timing")]
 #[doc(hidden)]
 pub mod timing;

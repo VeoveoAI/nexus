@@ -21,7 +21,8 @@ p{color:#b4c4d3}
 <main>
 <header><h1 id="name">Nexus · Bevy</h1><output id="progress" aria-live="off">Loading</output></header>
 <div><canvas id="nexus-canvas" tabindex="0" aria-label="Nexus physics simulation"></canvas></div>
-<p>Focus the simulation. Space pauses or resumes, H toggles the HUD, and D toggles details.</p>
+<p>Focus the simulation. Left drag pans, right drag orbits in 3D, and the wheel zooms.
+Space pauses or resumes, N steps while paused, H toggles the HUD, and D toggles details.</p>
 <details>
   <summary>Read simulation diagnostics as text</summary>
   <pre id="diagnostics">Waiting for diagnostics</pre>
@@ -33,6 +34,10 @@ const progress = document.querySelector("#progress");
 const error = document.querySelector("#error");
 const name = document.querySelector("#name");
 const diagnostics = document.querySelector("#diagnostics");
+const canvas = document.querySelector("#nexus-canvas");
+canvas.addEventListener("pointerdown", () => canvas.focus({ preventScroll: true }));
+canvas.addEventListener("contextmenu", event => event.preventDefault());
+canvas.addEventListener("wheel", event => event.preventDefault(), { passive: false });
 try {
     const app = await import("./nexus_gallery.js");
     await app.default();

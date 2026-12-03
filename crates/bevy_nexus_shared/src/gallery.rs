@@ -10,6 +10,7 @@ use bevy::{
     app::MainScheduleOrder,
     diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin},
     ecs::schedule::ScheduleLabel,
+    picking::Pickable,
     prelude::*,
     render::{Render, RenderApp, RenderSystems, renderer::RenderAdapterInfo},
     ui::UiSystems,
@@ -129,7 +130,7 @@ impl Snapshot {
         let render = ms(frame.render.extract_commands_to_post_cleanup_wall_ms);
         let tick = physics.submitted_tick;
         let mut text = format!(
-            "{rate}\n{execution} · {device}\nTick {tick} · {:.0} Hz fixed{paused}\nBodies {} · joints {joint_count} · particles {}\nNexus CPU step {cpu} · GPU {gpu}\nBevy Update {update} · Render {render}\nH HUD · D details",
+            "{rate}\n{execution} · {device}\nTick {tick} · {:.0} Hz fixed{paused}\nBodies {} · joints {joint_count} · particles {}\nNexus CPU step {cpu} · GPU {gpu}\nBevy Update {update} · Render {render}\nH HUD · D details · Space pause · N step",
             physics.fixed_hz, physics.bodies, physics.particles,
         );
         if detail {
@@ -428,9 +429,11 @@ fn spawn_hud(mut commands: Commands) {
             },
             BackgroundColor(Color::srgba(0.025, 0.055, 0.09, 0.90)),
             GlobalZIndex(10),
+            Pickable::IGNORE,
         ))
         .with_child((
             HudText,
+            Pickable::IGNORE,
             Text::new("Initializing diagnostics"),
             TextFont {
                 font_size: FontSize::Px(13.0),

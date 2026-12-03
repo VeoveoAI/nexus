@@ -394,6 +394,20 @@ same diagnostics snapshot remains in status and checkpoint receipts.
 UI dependencies are enabled by the gallery feature. The adapter's
 composable physics and the original reference do not require this HUD.
 
+Interactive gallery apps use Bevy's camera controllers. In 3D, left drag
+pans, right drag orbits, and the wheel zooms. The controller starts at the
+authored view and target depth and preserves the scene's Y-up or Z-up axis.
+The camera orbits at its view-center depth without hit tests on GPU-owned
+bodies. In 2D, left drag pans and the wheel changes the authored view scale.
+The browser focuses the canvas when clicked. The HUD leaves pointer input
+available for camera navigation.
+
+Space pauses or resumes the virtual clock. N feeds exactly one fixed
+timestep to Bevy's ordinary fixed loop while paused. It discards accumulated
+fixed overstep for that request, so a slow or manually timed render frame
+does not advance extra ticks. The virtual clock stays paused. Finite probes
+keep control of their own clock and ignore interactive playback commands.
+
 The joints example can select its limited revolute assembly for observation.
 It samples the fixed base and both platforms, with no changes to authored
 bodies or joints. For each consecutive pair, compute the relative rotation
