@@ -1,11 +1,17 @@
 # Planar Nexus for Bevy 0.20.1
 
 The planar package operates Nexus 2D on the device and queue supplied by
-Bevy. It records every app fixed iteration after deferred commands, with
+Bevy. It records each app fixed iteration after deferred commands, with
 one sealed rigid-body and joint topology and batched particle emissions.
-Body poses use planar positions and angles. Topology changes after the
-first tick stop the runtime with an explicit error. Particle append is
-capacity checked before mutation. A particle population remains live
+The packet uses the elapsed fixed-clock delta for that iteration. A change
+to the configured timestep applies from the next iteration, even during
+catch-up. Body poses use planar positions and angles. After the first tick,
+the adapter checks changed entities against the sealed authored body and
+joint descriptors. Changes to actual membership or physical descriptors
+stop the runtime with an explicit error. Incomplete helper entities and
+transient authoring that leaves the same effective topology are allowed.
+Removing a required component, including Transform, from a sealed body
+changes its membership. Particle append is capacity checked before mutation. A particle population remains live
 when its emitter entity disappears.
 Reservations are captured once at plugin startup.
 
@@ -13,7 +19,10 @@ Use ordinary Mesh2d entities. The Nexus presentation material reads the
 solver's pose buffer using stable MeshTag slots. It leaves standard
 ColorMaterial available for ordinary independent 2D visuals. The material
 uses Bevy's WESL shader modules. Particle presentation reuses Nexus's
-GPU conversion and Bevy's Core2d schedule. Physics and drawing do not
+GPU conversion and Bevy's Core2d schedule. Each participating Core2d view
+draws the same particle population inside its extracted camera viewport,
+including the viewport depth range. Particle populations are shared across
+the planar views. Physics and drawing do not
 map whole pose or particle buffers.
 Nexus owns the material binding and tag for each NexusVisual entity.
 

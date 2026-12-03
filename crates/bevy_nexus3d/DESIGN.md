@@ -276,7 +276,9 @@ synchronization. One emitter entity can control a population of GPU particles.
 
 The new fixed-tick input path uses the app's `Time<Fixed>` and seals a packet in
 `FixedPostUpdate` after `FixedUpdate` deferred commands apply. Each packet carries
-the fixed tick number and duration, even when it has no body changes. The runtime
+the fixed tick number and the elapsed fixed-clock delta, even when it has no
+body changes. Changing the configured timestep inside a fixed iteration
+takes effect on the next iteration, including during catch-up. The runtime
 consumes the packets in sequence and applies each packet's body changes before
 its solver step. Insertion and removal observers mark entity incarnations that
 need capture. An initial capture finds entities authored before observer
@@ -296,13 +298,21 @@ The fixed-tick runtime accepts ball and cuboid colliders with explicit local
 poses. Their physical dimensions are independent of visual scale. Body mode and collider components are
 immutable ECS components. Replacing either component with different physical
 properties on a live entity is rejected before its tick applies. A complete
-despawn and a new entity are separate operations.
+despawn and a new entity are separate operations. Removing a required
+physical component, including the initial Transform, removes the authored
+body from the next sealed packet. In a free scene this retires its solver
+slot. In a sealed scene it rejects the physical topology change. A remove
+and replacement within the same fixed iteration are coalesced to the
+effective authored state, including for immutable joint descriptors.
 
 The optional standard-mesh integration uses `Mesh3d` and Bevy material handles
 on entities with `NexusVisual`. Applications enable it with the `mesh` feature.
 A GPU compute pass updates the world matrix in
-Bevy 0.20.1's mesh preprocessing input after Bevy uploads that input and before
-the render graph consumes it. The plugin recomputes the body-to-mesh index map
+Bevy 0.20.1's mesh preprocessing input after both host uploads and the
+render-graph sparse scatter. The compute pass is encoded in Bevy's root
+render graph before mesh preprocessing in any camera pass. It uses the
+same graph submission as the sparse scatter so the GPU executes them in
+order. The plugin recomputes the body-to-mesh index map
 when topology or visual allocation changes. The Bevy draw and material pipeline
 uses the result. Pose data stays on the GPU. Visual local transforms compose
 with the body pose and the mesh scale. These visuals disable main-world frustum
@@ -329,7 +339,13 @@ existing Nexus Rapier conversion, preserving body slots through the handle map.
 The latter topology is sealed on the first tick and rejects later physical
 topology changes before submission. Both paths use the same solver,
 presentation, and observation interfaces. Joint endpoint entity fields
-participate in Bevy entity remapping.
+participate in Bevy entity remapping. The public Rapier descriptor preserves
+its supported frames, axis masks, limits, and motors. Before creating a
+sealed physics scene the adapter rejects disabled joints, contact
+suppression, and custom joint softness because Nexus's GPU conversion does
+not implement those descriptor options. Rapier's default contact and
+softness settings are accepted. Apps can attach their own ECS data to the
+joint entity.
 
 Nexus's synchronous finalization and step submission methods integrate with
 the Bevy render schedule. They submit work to the existing device queue.
