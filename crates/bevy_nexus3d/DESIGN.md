@@ -154,6 +154,8 @@ It exposes Play, Pause, Step and Reset, displays actual runtime state/tick/error
 and permits inspecting selected bodies. The native application can run an
 unattended finite scenario and emit a structured report; the browser exposes the
 same diagnostics for a real-browser probe without inventing simulation results.
+The browser page publishes its status and command API after WASM initialization
+succeeds. The reported phase indicates when the simulation is ready.
 
 Reports identify the engine/configuration, selected backend, scene generation,
 submitted and observed ticks, selected body measurements, readback bytes, lifecycle

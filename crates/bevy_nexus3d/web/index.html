@@ -103,12 +103,12 @@ function paint(status) {
 try {
   if (!navigator.gpu) throw Error("This reference needs a WebGPU browser on a secure origin.");
   const module = await import("./nexus_bevy_reference.js");
+  await module.default();
   // The Rust/WASM program produces these reports. The HTML renders the most recent one.
   globalThis.nexusReference = { command: module.command, status: () => JSON.parse(module.status_json() || "null") };
   for (const control of controls) control.addEventListener("click", () => module.command(control.dataset.command));
   byId("scenario").addEventListener("change", (event) => module.command(event.target.value));
   byId("inspect").addEventListener("submit", (event) => { event.preventDefault(); module.command("observe:" + byId("body-id").value); });
-  await module.default();
   setInterval(() => { const latest = globalThis.nexusReference.status(); if (latest) paint(latest); }, 80);
 } catch (error) {
   set("phase", "Error");
