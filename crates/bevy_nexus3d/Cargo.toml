@@ -32,6 +32,11 @@ name = "sand-emitter"
 path = "examples/sand_emitter.rs"
 required-features = ["gallery"]
 
+[[example]]
+name = "compound-colliders"
+path = "examples/compound_colliders.rs"
+required-features = ["gallery"]
+
 [[bin]]
 name = "nexus-bevy-reference"
 path = "src/bin/reference.rs"

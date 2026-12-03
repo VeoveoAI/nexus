@@ -22,16 +22,11 @@ fn main() -> AppExit {
         },
     )
     .add_systems(Startup, setup)
-    .add_systems(FixedUpdate, match_upstream_friction.in_set(NexusFixedInput))
+    .add_systems(
+        FixedUpdate,
+        common::match_upstream_friction.in_set(NexusFixedInput),
+    )
     .run()
-}
-
-fn match_upstream_friction(mut tick: Local<u64>, mut settings: ResMut<NexusPhysicsSettings>) {
-    *tick += 1;
-    if *tick == 2 {
-        // The upstream viewer switches friction during sync after its first step.
-        settings.friction_model = FrictionModel::Simplified;
-    }
 }
 
 fn setup(

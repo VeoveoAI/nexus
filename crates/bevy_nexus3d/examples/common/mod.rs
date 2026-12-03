@@ -136,6 +136,15 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
     app
 }
 
+#[allow(dead_code)] // Shared by examples that follow the 3D viewer's contact mode.
+pub fn match_upstream_friction(mut tick: Local<u64>, mut settings: ResMut<NexusPhysicsSettings>) {
+    *tick += 1;
+    if *tick == 2 {
+        // The upstream viewer switches friction during sync after its first step.
+        settings.friction_model = FrictionModel::Simplified;
+    }
+}
+
 pub fn option(name: &str) -> Option<String> {
     #[cfg(not(target_arch = "wasm32"))]
     return std::env::args()
@@ -304,7 +313,7 @@ fn report(
             && example.receipts.len() < example.checkpoints.len()
         {
             example.receipts.push(serde_json::json!({
-                "tick": tick, "active_bodies": progress.active_bodies,
+                "tick": tick, "active_bodies": progress.active_bodies, "active_colliders": progress.active_colliders,
                 "additions": progress.additions, "removals": progress.removals,
                 "impulse_joints": progress.impulse_joints, "multibody_joints": progress.multibody_joints,
                 "multibodies": progress.multibodies, "multibody_dofs": progress.multibody_dofs,
@@ -364,7 +373,7 @@ fn report(
         "example": example.name, "target_tick": example.checkpoints.last(), "submitted_tick": progress.submitted_tick,
         "complete": complete, "authored_tick": example.authored_tick,
         "checkpoints": example.receipts, "capture": example.capture.as_ref().and_then(|c| c.as_ref().ok()),
-        "active_bodies": progress.active_bodies, "additions": progress.additions,
+        "active_bodies": progress.active_bodies, "active_colliders": progress.active_colliders, "additions": progress.additions,
         "impulse_joints": progress.impulse_joints, "multibody_joints": progress.multibody_joints,
         "multibodies": progress.multibodies, "multibody_dofs": progress.multibody_dofs,
         "gpu_rigid_impulse_joints": progress.gpu_rigid_impulse_joints,
