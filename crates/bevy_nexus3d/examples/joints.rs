@@ -12,7 +12,7 @@ use bevy_nexus3d::{
     SphericalJointBuilder,
 };
 
-fn main() {
+fn main() -> AppExit {
     common::app(
         "Joints (multibody)",
         NexusPhysicsSettings {
@@ -22,7 +22,7 @@ fn main() {
         },
     )
     .add_systems(Startup, setup)
-    .run();
+    .run()
 }
 
 struct Assembly<'a, 'w, 's> {

@@ -17,7 +17,7 @@ const HEIGHT: usize = 250;
 #[derive(Component)]
 struct InitialWater(Option<Vec<Particle>>);
 
-fn main() {
+fn main() -> AppExit {
     let colors = (0..HEIGHT)
         .map(|row| {
             let t = row as f32 / HEIGHT as f32;
@@ -45,7 +45,7 @@ fn main() {
     )
     .add_systems(Startup, setup)
     .add_systems(FixedUpdate, release_water.in_set(NexusFixedInput))
-    .run();
+    .run()
 }
 
 fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {

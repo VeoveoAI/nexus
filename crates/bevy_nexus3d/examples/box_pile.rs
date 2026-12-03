@@ -8,7 +8,7 @@ use bevy_nexus3d::{
     NexusCollider, NexusPhysicsSettings, NexusPhysicsStatus, NexusRigidBody, NexusVisual,
 };
 
-fn main() {
+fn main() -> AppExit {
     common::app(
         "Box pile (4,000)",
         NexusPhysicsSettings {
@@ -21,7 +21,7 @@ fn main() {
         },
     )
     .add_systems(Startup, setup)
-    .run();
+    .run()
 }
 
 fn setup(

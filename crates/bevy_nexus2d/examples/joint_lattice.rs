@@ -10,7 +10,7 @@ use bevy_nexus2d::{
 
 const SIDE: usize = 64;
 
-fn main() {
+fn main() -> AppExit {
     common::app(
         "Joint lattice (64 × 64)",
         NexusPhysicsSettings {
@@ -22,7 +22,7 @@ fn main() {
         },
     )
     .add_systems(Startup, setup)
-    .run();
+    .run()
 }
 
 fn index(x: usize, y: usize) -> usize {

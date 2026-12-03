@@ -21,7 +21,7 @@ struct Insertion {
     added: usize,
 }
 
-fn main() {
+fn main() -> AppExit {
     common::app(
         "Dynamic insertion",
         NexusPhysicsSettings {
@@ -33,7 +33,7 @@ fn main() {
     )
     .add_systems(Startup, setup)
     .add_systems(FixedUpdate, emit.in_set(NexusFixedInput))
-    .run();
+    .run()
 }
 
 fn setup(

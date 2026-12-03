@@ -20,7 +20,7 @@ struct Orbit {
     emitted: usize,
 }
 
-fn main() {
+fn main() -> AppExit {
     common::app(
         "Sand emitter",
         NexusPhysicsSettings {
@@ -36,7 +36,7 @@ fn main() {
     )
     .add_systems(Startup, setup)
     .add_systems(FixedUpdate, emit.in_set(NexusFixedInput))
-    .run();
+    .run()
 }
 
 fn setup(
