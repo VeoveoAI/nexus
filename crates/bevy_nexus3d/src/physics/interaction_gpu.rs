@@ -1,5 +1,12 @@
 use std::sync::Arc;
 
+#[cfg(feature = "mpm")]
+use crate::{NexusParticleTool, NexusParticleToolStatus};
+#[cfg(feature = "mpm")]
+use khal::backend::GpuBackend;
+#[cfg(feature = "mpm")]
+use nexus3d::mpm::pipeline::{MpmPointToolMotion, MpmState};
+
 use bevy::prelude::*;
 use bevy_nexus_shared::picking::{
     PICK_BYTES, PendingPick, PickGeometry, PickPass, PickSample, Ray,
@@ -86,6 +93,8 @@ pub(super) struct Interactions {
     spring: Option<SpringPass>,
     wrench: Option<WrenchPass>,
     previously_applied: bool,
+    #[cfg(feature = "mpm")]
+    point_tool: Option<NexusParticleToolStatus>,
 }
 
 impl Interactions {
@@ -97,7 +106,54 @@ impl Interactions {
             spring: None,
             wrench: None,
             previously_applied: false,
+            #[cfg(feature = "mpm")]
+            point_tool: None,
         }
+    }
+
+    #[cfg(feature = "mpm")]
+    pub(super) fn point_tool(
+        &mut self,
+        backend: &GpuBackend,
+        mpm: Option<&mut MpmState>,
+        tick: u64,
+        dt: f32,
+        substeps: u32,
+        authoring: Option<(Entity, NexusParticleTool)>,
+    ) -> Result<(), String> {
+        let Some(mpm) = mpm else { return Ok(()) };
+        let Some((entity, authoring)) = authoring else {
+            if self.point_tool.take().is_some() {
+                mpm.set_point_tool(backend, None)
+                    .map_err(|error| error.to_string())?;
+                self.shared.release_tool(tick);
+            }
+            return Ok(());
+        };
+        mpm.base_dt = dt;
+        let previous = self.point_tool.filter(|tool| tool.entity == entity);
+        let start = previous.map_or(authoring.target, |tool| tool.center);
+        let motion = MpmPointToolMotion::toward(
+            start,
+            authoring.target,
+            authoring.radius,
+            mpm.grid.cpu_meta.cell_width,
+            substeps,
+        );
+        mpm.set_point_tool(backend, Some(motion))
+            .map_err(|error| error.to_string())?;
+        let receipt = NexusParticleToolStatus {
+            entity,
+            center: motion.end,
+            velocity: (motion.end - motion.start) / dt,
+            radius: motion.radius,
+            first_applied_tick: previous.map_or(tick, |tool| tool.first_applied_tick),
+            last_applied_tick: tick,
+            released_tick: None,
+        };
+        self.point_tool = Some(receipt);
+        self.shared.report_tool(receipt);
+        Ok(())
     }
 
     pub(super) fn pick(

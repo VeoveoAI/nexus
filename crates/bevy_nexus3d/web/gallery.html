@@ -64,7 +64,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
             <p id="scene-description" class="scene-description" hidden></p>
             <p class="controls">Focus the simulation. Left drag pans, <span id="orbit-control">right drag orbits in 3D, </span>and the wheel zooms.
             <kbd>Space</kbd> pauses or resumes, <kbd>N</kbd> steps while paused, <kbd>H</kbd> toggles the HUD, and <kbd>D</kbd> toggles details.
-            <span id="grab-help" hidden><kbd>Shift</kbd> + left drag grabs a body. <kbd>Esc</kbd> releases it.</span></p>
+            <span id="grab-help" hidden><kbd>Shift</kbd> + left drag <span id="grab-action">grabs a body</span>. <kbd>Esc</kbd> releases it.</span></p>
         </div>
         <details class="diagnostics-panel">
             <summary>Simulation diagnostics</summary>
@@ -82,6 +82,7 @@ const error = document.querySelector("#error");
 const name = document.querySelector("#name");
 const diagnostics = document.querySelector("#diagnostics");
 const grabHelp = document.querySelector("#grab-help");
+const grabAction = document.querySelector("#grab-action");
 const canvas = document.querySelector("#nexus-canvas");
 const surface = document.querySelector("#player-surface");
 const poster = document.querySelector("#scene-poster");
@@ -123,6 +124,8 @@ try {
             const title = `Nexus · ${status.example}`;
             if (document.title !== title) document.title = title;
             grabHelp.hidden = status.interaction == null;
+            const action = status.particle_tool_available ? "pushes particles or grabs a body" : "grabs a body";
+            if (grabAction.textContent !== action) grabAction.textContent = action;
             const text = status.diagnostics?.hud_text;
             if (text && diagnostics.textContent !== text) diagnostics.textContent = text;
             if (status.error) {

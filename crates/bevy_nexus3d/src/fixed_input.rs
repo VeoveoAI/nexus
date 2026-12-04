@@ -17,6 +17,8 @@ use crate::{
 use nexus_rbd3d::rapier::{dynamics::CoefficientCombineRule, geometry::InteractionGroups};
 
 #[cfg(feature = "mpm")]
+use crate::NexusParticleTool;
+#[cfg(feature = "mpm")]
 use crate::particles::{NexusMpmBoundary, NexusParticleBatch, NexusParticleEmitter};
 
 /// Rigid-body mode. Spawn with a [`NexusCollider`] and an initial world
@@ -186,6 +188,8 @@ pub(crate) struct FixedPacket {
     pub joints: Vec<(Entity, Option<NexusJoint>)>,
     pub spring: Option<NexusPointSpring>,
     #[cfg(feature = "mpm")]
+    pub tool: Option<(Entity, NexusParticleTool)>,
+    #[cfg(feature = "mpm")]
     pub particles: Vec<NexusParticleBatch>,
 }
 
@@ -353,6 +357,8 @@ struct AuthoredInputs<'w, 's> {
     interactions: Option<Res<'w, NexusInteractions>>,
     springs: Query<'w, 's, &'static NexusPointSpring>,
     #[cfg(feature = "mpm")]
+    tools: Query<'w, 's, (Entity, &'static NexusParticleTool)>,
+    #[cfg(feature = "mpm")]
     particles: ResMut<'w, Messages<NexusParticleBatch>>,
     #[cfg(feature = "mpm")]
     emitters: Query<'w, 's, (), With<NexusParticleEmitter>>,
@@ -374,6 +380,8 @@ fn seal_tick(
         joints,
         interactions,
         springs,
+        #[cfg(feature = "mpm")]
+        tools,
         #[cfg(feature = "mpm")]
         mut particles,
         #[cfg(feature = "mpm")]
@@ -512,7 +520,7 @@ fn seal_tick(
         return;
     }
     let tick = shared.sealed + 1;
-    let spring = interactions.and_then(|interactions| {
+    let spring = interactions.as_ref().and_then(|interactions| {
         let mut springs = springs.iter().copied();
         let spring = springs.next();
         if springs.next().is_some() {
@@ -525,6 +533,20 @@ fn seal_tick(
             spring
         }
     });
+    #[cfg(feature = "mpm")]
+    let tool = interactions.as_ref().and_then(|interactions| {
+        let mut tools = tools.iter();
+        let tool = tools.next().map(|(entity, tool)| (entity, *tool));
+        if tools.next().is_some() {
+            interactions.warn("Nexus supports one active particle tool");
+            None
+        } else if tool.is_some_and(|(_, tool)| !tool.valid()) {
+            interactions.warn("invalid Nexus particle tool parameters");
+            None
+        } else {
+            tool
+        }
+    });
     shared.packets.push_back(FixedPacket {
         tick,
         duration: time.delta(),
@@ -533,6 +555,8 @@ fn seal_tick(
         removals,
         joints,
         spring,
+        #[cfg(feature = "mpm")]
+        tool,
         #[cfg(feature = "mpm")]
         particles,
     });

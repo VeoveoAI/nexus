@@ -43,6 +43,8 @@ pub use interaction::{
     NexusInteractionPlugin, NexusInteractionStatus, NexusInteractions, NexusPick, NexusPickHit,
     NexusPickOutcome, NexusPointSpring, NexusSpringStatus,
 };
+#[cfg(feature = "mpm")]
+pub use interaction::{NexusParticleTool, NexusParticleToolStatus};
 pub use nexus_rbd3d::rapier::prelude::{
     FixedJointBuilder, GenericJoint, JointAxis, MotorModel, PrismaticJointBuilder,
     RevoluteJointBuilder, SphericalJointBuilder,

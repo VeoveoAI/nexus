@@ -313,6 +313,10 @@ fn report(
                 }),
         });
     let interaction = ui.interactions.as_ref().map(|data| data.status());
+    let particle_tool = ui
+        .interactions
+        .as_ref()
+        .and_then(|data| data.particle_tool_status());
     ui.diagnostics.record(PhysicsStats {
         authored_tick: example.authored_tick,
         submitted_tick: progress.submitted_tick,
@@ -355,6 +359,8 @@ fn report(
             holding_body: status
                 .spring
                 .is_some_and(|spring| spring.released_tick.is_none()),
+            particle_tool_available: ui.settings.mpm.is_some(),
+            pushing_particles: particle_tool.is_some_and(|tool| tool.released_tick.is_none()),
         }),
     });
     if let Some((tick, started)) = example.wait {
@@ -446,6 +452,8 @@ fn report(
         "observation": observation,
         "collision_geometry": collision_geometry(),
         "interaction": interaction,
+        "particle_tool_available": ui.settings.mpm.is_some(),
+        "particle_tool": particle_tool,
     });
     #[cfg(target_arch = "wasm32")]
     STATUS.with_borrow_mut(|status| *status = report.to_string());

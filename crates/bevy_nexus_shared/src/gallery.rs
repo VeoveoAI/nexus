@@ -55,6 +55,8 @@ pub struct GrabStats {
     pub readback_bytes: u64,
     pub outcome: Option<PickOutcome>,
     pub holding_body: bool,
+    pub particle_tool_available: bool,
+    pub pushing_particles: bool,
 }
 
 #[derive(Serialize)]
@@ -170,6 +172,10 @@ impl Snapshot {
                 "picking"
             } else if grab.holding_body {
                 "holding body"
+            } else if grab.pushing_particles {
+                "pushing particles"
+            } else if grab.particle_tool_available {
+                "particle tool"
             } else {
                 "grab body"
             };

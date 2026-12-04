@@ -3,7 +3,7 @@
 //! This module provides the main entry point for running MPM simulations. The pipeline
 //! coordinates the execution of all MPM algorithm stages on the GPU.
 
-use crate::grid::grid::{GpuGrid, WgGrid};
+use crate::grid::grid::{GpuGrid, WgGrid, indirect_dispatch_tensor};
 use crate::grid::sort::WgSort;
 use crate::mpm_shaders::solver::grid_sphere::{GpuGridSphere, GridSphere};
 use crate::solver::{
@@ -76,6 +76,25 @@ pub struct MpmPointToolMotion {
 }
 
 impl MpmPointToolMotion {
+    /// Bounds travel to half a radius or cell per substep, whichever is smaller.
+    /// Large target changes stay within the grid contact's spatial resolution.
+    pub fn toward(
+        start: Vector,
+        target: Vector,
+        radius: f32,
+        cell_width: f32,
+        substeps: u32,
+    ) -> Self {
+        let limit = 0.5 * radius.min(cell_width) * substeps.max(1) as f32;
+        let delta = target - start;
+        let end = if delta.is_finite() {
+            start + delta.clamp_length_max(limit)
+        } else {
+            start
+        };
+        Self { start, end, radius }
+    }
+
     fn sample(self, index: u32, count: u32, dt: f32) -> GridSphere {
         let center = self.start.lerp(self.end, (index + 1) as f32 / count as f32);
         let velocity = (self.end - self.start) / dt;
@@ -533,7 +552,11 @@ impl MpmPipeline {
         index: u32,
         count: u32,
     ) -> Result<(), GpuBackendError> {
-        debug_assert!(index < count);
+        if index >= count {
+            return Err(GpuBackendError::Unsupported(
+                "MPM substep index is out of range",
+            ));
+        }
         if let Some(motion) = data.point_tool {
             let gpu = data
                 .point_tool_gpu
@@ -648,7 +671,7 @@ impl MpmPipeline {
                     .expect("initialized MPM point tool");
                 tool.shader.call(
                     &mut pass,
-                    data.grid.indirect_n_g2p_p2g_dispatch(),
+                    indirect_dispatch_tensor(&data.grid.indirect_n_g2p_p2g_groups),
                     &data.sim_params.params,
                     &data.grid.meta,
                     &data.grid.active_blocks,

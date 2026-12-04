@@ -46,8 +46,9 @@ pub use bevy_nexus_shared::particle_measurement::{
 };
 pub use collision_geometry::NexusCollisionGeometry;
 pub use interaction::{
-    NexusInteractionPlugin, NexusInteractionStatus, NexusInteractions, NexusPick, NexusPickHit,
-    NexusPickOutcome, NexusPointSpring, NexusSpringStatus,
+    NexusInteractionPlugin, NexusInteractionStatus, NexusInteractions, NexusParticleTool,
+    NexusParticleToolStatus, NexusPick, NexusPickHit, NexusPickOutcome, NexusPointSpring,
+    NexusSpringStatus,
 };
 pub use nexus2d::rbd::pipeline::CollisionGeometryStats;
 pub use nexus2d::{
@@ -365,6 +366,7 @@ struct Tick {
     edits: BodyEdits,
     batches: Vec<NexusParticleBatch>,
     spring: Option<NexusPointSpring>,
+    tool: Option<(Entity, NexusParticleTool)>,
 }
 
 struct Scene {
@@ -605,6 +607,7 @@ struct Authored<'w, 's> {
     emitters: Query<'w, 's, (), With<NexusParticleEmitter>>,
     batches: ResMut<'w, Messages<NexusParticleBatch>>,
     springs: Query<'w, 's, &'static NexusPointSpring>,
+    tools: Query<'w, 's, (Entity, &'static NexusParticleTool)>,
 }
 
 impl Authored<'_, '_> {
@@ -759,7 +762,7 @@ fn seal(
     );
     bridge.sealed += 1;
     let number = bridge.sealed;
-    let spring = interactions.and_then(|interactions| {
+    let spring = interactions.as_ref().and_then(|interactions| {
         let mut springs = authored.springs.iter().copied();
         let spring = springs.next();
         if springs.next().is_some() {
@@ -772,6 +775,19 @@ fn seal(
             spring
         }
     });
+    let tool = interactions.as_ref().and_then(|interactions| {
+        let mut tools = authored.tools.iter();
+        let tool = tools.next().map(|(entity, tool)| (entity, *tool));
+        if tools.next().is_some() {
+            interactions.warn("Nexus supports one active planar particle tool");
+            None
+        } else if tool.is_some_and(|(_, tool)| !tool.valid()) {
+            interactions.warn("invalid Nexus planar particle tool parameters");
+            None
+        } else {
+            tool
+        }
+    });
     bridge.deck.push_back(Tick {
         number,
         duration: time.delta(),
@@ -779,6 +795,7 @@ fn seal(
         edits,
         batches,
         spring,
+        tool,
     });
     topology.dirty_body_order.clear();
     topology.dirty_bodies.clear();
@@ -1493,6 +1510,14 @@ impl Runtime {
             mpm.base_dt = dt;
         }
         if let Some(interactions) = &mut self.interactions {
+            interactions.point_tool(
+                &self.backend,
+                self.state.mpm.as_mut(),
+                packet.number,
+                dt,
+                settings.mpm.as_ref().map_or(1, |mpm| mpm.substeps),
+                packet.tool,
+            )?;
             interactions.spring(
                 device,
                 queue,

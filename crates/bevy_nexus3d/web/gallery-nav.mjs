@@ -179,7 +179,9 @@ function player(current, { groups: catalogGroups, examples }) {
     byId("scene-description").textContent = current.description;
     byId("scene-description").hidden = false;
     byId("orbit-control").hidden = current.dimension === "2d";
-    byId("grab-help").hidden = current.slug !== "box-pile";
+    byId("grab-help").hidden = false;
+    byId("grab-action").textContent = current.category === "mpm"
+        ? "pushes particles or grabs a body" : "grabs a body";
     byId("player-navigation").hidden = false;
 
     const picker = byId("scene-picker");

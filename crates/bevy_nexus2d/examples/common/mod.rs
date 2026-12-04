@@ -241,6 +241,10 @@ fn report(
             multibody_contacts: None,
         });
     let interaction = ui.interactions.as_ref().map(|data| data.status());
+    let particle_tool = ui
+        .interactions
+        .as_ref()
+        .and_then(|data| data.particle_tool_status());
     ui.diagnostics.record(PhysicsStats {
         authored_tick: run.authored,
         submitted_tick: progress.submitted_tick,
@@ -277,6 +281,8 @@ fn report(
             holding_body: status
                 .spring
                 .is_some_and(|spring| spring.released_tick.is_none()),
+            particle_tool_available: ui.settings.mpm.is_some(),
+            pushing_particles: particle_tool.is_some_and(|tool| tool.released_tick.is_none()),
         }),
     });
     let observation = progress.latest_observation.as_ref().map(|sample| json!({
@@ -383,6 +389,8 @@ fn report(
         "gpu_step_timing": progress.gpu_step,
         "diagnostics": ui.diagnostics.snapshot(),
         "interaction": interaction,
+        "particle_tool_available": ui.settings.mpm.is_some(),
+        "particle_tool": particle_tool,
         "observation": observation,
         "collision_geometry": collision_geometry(), "checkpoints": run.receipts, "complete": complete, "error": error,
         "capture": run.capture.as_ref().and_then(|result| result.as_ref().ok()),

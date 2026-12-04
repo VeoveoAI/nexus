@@ -1012,6 +1012,17 @@ impl Runtime {
         }
         #[cfg(feature = "mpm")]
         self.add_particle_batches(packet.particles, settings.mpm.as_ref(), seconds)?;
+        #[cfg(feature = "mpm")]
+        if let Some(interactions) = &mut self.interactions {
+            interactions.point_tool(
+                &self.backend,
+                self.scene.mpm.as_mut(),
+                packet.tick,
+                seconds,
+                settings.mpm.as_ref().map_or(1, |mpm| mpm.substeps),
+                packet.tool,
+            )?;
+        }
         let restore = self.interactions.as_mut().and_then(|interactions| {
             interactions.spring(
                 device,

@@ -1,6 +1,8 @@
 //! Opt-in fixed-tick interactions for spatial Nexus rigid bodies.
 
 use std::sync::Arc;
+#[cfg(feature = "mpm")]
+use std::sync::Mutex;
 
 use bevy::{prelude::*, render::RenderApp};
 pub use bevy_nexus_shared::interaction::PickOutcome as NexusPickOutcome;
@@ -19,6 +21,8 @@ impl Plugin for NexusInteractionPlugin {
         let interactions = NexusInteractions {
             physics: app.world().resource::<NexusPhysicsStatus>().clone(),
             shared: Arc::default(),
+            #[cfg(feature = "mpm")]
+            tool: Arc::default(),
         };
         app.insert_resource(interactions.clone());
         app.sub_app_mut(RenderApp).insert_resource(interactions);
@@ -30,6 +34,8 @@ impl Plugin for NexusInteractionPlugin {
 pub struct NexusInteractions {
     physics: NexusPhysicsStatus,
     shared: Arc<PickHub<RayQuery, NexusPickHit, NexusSpringStatus>>,
+    #[cfg(feature = "mpm")]
+    tool: Arc<Mutex<Option<NexusParticleToolStatus>>>,
 }
 
 /// Snapshot of the most recent pick and spring receipts and cumulative readback costs.
@@ -120,7 +126,60 @@ pub(crate) struct RayQuery {
 
 pub(crate) type PickRequest = PickCommand<RayQuery>;
 
+#[cfg(feature = "mpm")]
+/// A world-space kinematic sphere that pushes MPM particles while this component exists.
+/// An app can author one tool in each fixed-tick packet.
+#[derive(Clone, Copy, Component, Debug)]
+pub struct NexusParticleTool {
+    /// Requested world-space center. Abrupt target changes are speed-limited.
+    pub target: Vec3,
+    /// Positive contact radius in world units.
+    pub radius: f32,
+}
+
+#[cfg(feature = "mpm")]
+impl NexusParticleTool {
+    pub(crate) fn valid(self) -> bool {
+        self.target.is_finite() && self.radius.is_finite() && self.radius > 0.0
+    }
+}
+
+#[cfg(feature = "mpm")]
+/// Latest fixed-tick motion of the particle tool.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct NexusParticleToolStatus {
+    #[serde(serialize_with = "serialize_entity")]
+    pub entity: Entity,
+    /// World-space center actually reached by the solver.
+    #[serde(serialize_with = "serialize_vector")]
+    pub center: Vec3,
+    #[serde(serialize_with = "serialize_vector")]
+    pub velocity: Vec3,
+    pub radius: f32,
+    pub first_applied_tick: u64,
+    pub last_applied_tick: u64,
+    pub released_tick: Option<u64>,
+}
+
 impl NexusInteractions {
+    #[cfg(feature = "mpm")]
+    /// Applied tool pose and exact fixed-step lifetime, without a GPU readback.
+    pub fn particle_tool_status(&self) -> Option<NexusParticleToolStatus> {
+        *self.tool.lock().expect("Nexus particle tool status lock")
+    }
+
+    #[cfg(feature = "mpm")]
+    pub(crate) fn report_tool(&self, status: NexusParticleToolStatus) {
+        *self.tool.lock().expect("Nexus particle tool status lock") = Some(status);
+    }
+
+    #[cfg(feature = "mpm")]
+    pub(crate) fn release_tool(&self, tick: u64) {
+        if let Some(status) = &mut *self.tool.lock().expect("Nexus particle tool status lock") {
+            status.released_tick.get_or_insert(tick);
+        }
+    }
+
     pub fn status(&self) -> NexusInteractionStatus {
         self.shared.status()
     }
