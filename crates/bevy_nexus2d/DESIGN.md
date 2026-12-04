@@ -40,8 +40,8 @@ reparenting or component replacement against the sealed descriptors before
 submitting that tick. Mutable writes to a child `Transform` do not resync
 its physics; only explicit `Transform` replacement refreshes its authored
 local pose. Incomplete unrelated helpers and transient edits that leave
-the same effective topology are allowed. Roots remain unparented. One-way
-MPM boundaries retain one fixed inline collider. Particle append is capacity
+the same effective topology are allowed. Roots remain unparented. A fixed or
+velocity-driven MPM boundary retains one inline collider. Particle append is capacity
 checked before mutation. A particle population remains live when its
 emitter entity disappears.
 Body and collider reservations are checked separately before GPU mutation.

@@ -450,8 +450,13 @@ the same operations. Particle batches are fixed-tick inputs with emitter
 identity and a bounded population, and may use authored one-way rigid
 boundaries. Group colors and deformation reach the renderer through the
 upstream GPU particle presentation preparation pass.
-An optional MPM observation copies only the first and last live particle
-positions alongside its tick receipt. It records their GPU slots and bytes.
+The optional endpoint observation copies the first and last live particle
+positions. For an exact request, an application can also name up to sixteen
+append slots and four ranges. A range reports its finite count, bounds and
+optional count on one side of a plane. Each planar slot occupies eight
+readback bytes, each spatial slot sixteen and each range thirty-two. Nexus's
+grid sorting uses a permutation of particle IDs, preserving the original
+append-slot identities in these observations.
 
 The runnable examples can pause their own fixed clock at requested checkpoint
 ticks. They discard that frame's remaining overstep and wait for the exact
