@@ -263,16 +263,20 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/nexus-gallery
 
 Open `http://127.0.0.1:8765/` for all 29 scenes. The default package shares
 one downloadable WASM module among the pages in each dimension. To package
-an individual WASM bundle per scene, choose the `standalone` profile and a
-separate output directory.
+an individual WASM bundle per scene, choose the `standalone` profile. A
+separate output directory lets you keep both packages.
 
 ```sh
 sh crates/bevy_nexus3d/web/package-gallery.sh dist/nexus-gallery-standalone standalone
 python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/nexus-gallery-standalone
 ```
 
-Both profiles run the same scene source at the same URLs. Each scene also
-has an individual Cargo example.
+Both profiles run the same scene source at the same URLs. To switch
+profiles in place, run the packager again with the same output directory.
+It keeps the existing gallery until both builds and bundle generation
+succeed, then installs the new pages and removes obsolete generated
+bundles. Files outside the generated gallery paths are preserved. Each
+scene also has an individual Cargo example.
 
 The [Erosion example](examples/scenes/erosion.rs) shows mixed water and sand
 particles, one-way MPM geometry and fixed-tick emission through public types.

@@ -16,24 +16,33 @@ case "$gallery_profile" in
     *) printf 'Unknown gallery profile %s. Use standalone or shared.\n' "$gallery_profile" >&2; exit 2 ;;
 esac
 
+# A sibling staging directory keeps publication on the destination filesystem.
+gallery_parent=$(dirname "$gallery_destination")
+mkdir -p "$gallery_parent"
+gallery_stage=$(mktemp -d "$gallery_parent/.nexus-gallery.XXXXXXXX")
+trap 'rm -rf "$gallery_stage"' 0
+trap 'exit 1' 1 2 15
+
+gallery_assets='nexus_gallery.js nexus_gallery_bg.wasm'
+
 bind_gallery() {
     wasm-bindgen --target web --no-typescript --out-name nexus_gallery --out-dir "$2" \
         "$gallery_target/wasm32-unknown-unknown/release/examples/$1.wasm"
 }
 
-package_dimension() {
+stage_dimension() {
     dimension=$1
     shift
     if [ "$gallery_profile" = shared ]; then
         cargo build --locked --release --target wasm32-unknown-unknown \
             -p "bevy_nexus$dimension" --features shared-gallery --example "gallery-$dimension"
-        bind_gallery "gallery-$dimension" "$gallery_destination/_wasm/$dimension"
+        bind_gallery "gallery-$dimension" "$gallery_stage/_wasm/$dimension"
     else
         cargo build --locked --release --target wasm32-unknown-unknown \
             -p "bevy_nexus$dimension" --features gallery --examples
     fi
     for example in "$@"; do
-        page="$gallery_destination/$example"
+        page="$gallery_stage/$example"
         mkdir -p "$page"
         if [ "$gallery_profile" = shared ]; then
             sed "s|<html lang=\"en\">|<html lang=\"en\" data-bundle=\"../_wasm/$dimension/nexus_gallery.js\">|" \
@@ -45,7 +54,106 @@ package_dimension() {
     done
 }
 
+check_destination() {
+    if [ -L "$1" ] || { [ -e "$1" ] && ! test "$2" "$1"; }; then
+        printf 'Cannot publish gallery to %s: expected a regular %s\n' "$1" "$3" >&2
+        exit 1
+    fi
+}
+
+check_files() {
+    for generated in "$@"; do
+        if [ ! -f "$gallery_stage/$generated" ]; then
+            printf 'Missing staged gallery file %s\n' "$generated" >&2
+            exit 1
+        fi
+        check_destination "$gallery_destination/$generated" -f file
+    done
+}
+
+check_dimension() {
+    check_dimension_name=$1
+    shift
+    if [ "$gallery_profile" = shared ]; then
+        check_destination "$gallery_destination/_wasm" -d directory
+        check_destination "$gallery_destination/_wasm/$check_dimension_name" -d directory
+        for check_asset in $gallery_assets; do
+            check_files "_wasm/$check_dimension_name/$check_asset"
+        done
+    fi
+    for check_example in "$@"; do
+        check_destination "$gallery_destination/$check_example" -d directory
+        check_files "$check_example/index.html"
+        if [ "$gallery_profile" = standalone ]; then
+            for check_asset in $gallery_assets; do
+                check_files "$check_example/$check_asset"
+            done
+        fi
+    done
+}
+
+publish_bundle() (
+    mkdir -p "$gallery_destination/$1"
+    for asset in $gallery_assets; do
+        mv -f "$gallery_stage/$1/$asset" "$gallery_destination/$1/$asset"
+    done
+)
+
+retire_bundle() (
+    if [ -L "$1" ]; then
+        exit 0
+    fi
+    for asset in $gallery_assets; do
+        if [ -f "$1/$asset" ] && [ ! -L "$1/$asset" ]; then
+            rm -f "$1/$asset"
+        fi
+    done
+)
+
+publish_dimension() {
+    dimension=$1
+    shift
+    prior_shared=false
+    if [ "$gallery_profile" = shared ]; then
+        publish_bundle "_wasm/$dimension"
+    fi
+    for example in "$@"; do
+        page="$gallery_destination/$example"
+        prior_standalone=false
+        if [ -f "$page/index.html" ] &&
+            grep -Fq 'window.nexusGallery = { status:' "$page/index.html"; then
+            if grep -Fq "data-bundle=\"../_wasm/$dimension/nexus_gallery.js\"" "$page/index.html"; then
+                prior_shared=true
+            elif ! grep -Fq 'data-bundle=' "$page/index.html"; then
+                prior_standalone=true
+            fi
+        fi
+        if [ "$gallery_profile" = standalone ]; then
+            publish_bundle "$example"
+        else
+            mkdir -p "$page"
+        fi
+        mv -f "$gallery_stage/$example/index.html" "$page/index.html"
+        if [ "$gallery_profile" = shared ] && [ "$prior_standalone" = true ]; then
+            retire_bundle "$page"
+        fi
+    done
+    if [ "$gallery_profile" = standalone ] && [ "$prior_shared" = true ] &&
+        [ ! -L "$gallery_destination/_wasm" ]; then
+        retire_bundle "$gallery_destination/_wasm/$dimension"
+    fi
+}
+
+stage_dimension 2d $scenes_2d
+stage_dimension 3d $scenes_3d
+cp "$gallery_web/gallery-index.html" "$gallery_stage/index.html"
+
+check_destination "$gallery_destination" -d directory
+check_files index.html
+check_dimension 2d $scenes_2d
+check_dimension 3d $scenes_3d
+
 mkdir -p "$gallery_destination"
-package_dimension 2d $scenes_2d
-package_dimension 3d $scenes_3d
-cp "$gallery_web/gallery-index.html" "$gallery_destination/index.html"
+publish_dimension 2d $scenes_2d
+publish_dimension 3d $scenes_3d
+mv -f "$gallery_stage/index.html" "$gallery_destination/index.html"
