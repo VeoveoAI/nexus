@@ -62,6 +62,41 @@ name = "trimesh"
 path = "examples/trimesh.rs"
 required-features = ["gallery"]
 
+[[example]]
+name = "cantilever-beam"
+path = "examples/cantilever_beam.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "sand"
+path = "examples/sand.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "heightfield"
+path = "examples/heightfield.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "elastic-cut"
+path = "examples/elastic_cut.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "erosion"
+path = "examples/erosion.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "snow"
+path = "examples/snow.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "jelly-drop"
+path = "examples/jelly_drop.rs"
+required-features = ["gallery"]
+
 [dependencies]
 bevy = { version = "=0.20.1", default-features = false, features = [
     "std", "async_executor", "bevy_asset", "bevy_camera", "bevy_core_pipeline",
@@ -78,6 +113,7 @@ web-time.workspace = true
 wgpu = { version = "30", default-features = false, features = ["wgsl"] }
 
 [dev-dependencies]
+glamx.workspace = true
 oorandom.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
