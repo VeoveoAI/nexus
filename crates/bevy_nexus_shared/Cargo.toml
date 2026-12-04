@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [features]
+particle-measurement = ["dep:bytemuck", "dep:serde", "dep:wgpu"]
 timing = ["dep:khal", "dep:web-time"]
 gallery = ["timing", "dep:bevy", "dep:serde"]
 pan-input = ["gallery", "bevy/bevy_camera_controller", "bevy/pan_camera"]
@@ -18,6 +19,9 @@ bevy = { version = "=0.20.1", default-features = false, optional = true, feature
 khal = { workspace = true, optional = true, features = ["webgpu"] }
 serde = { version = "1", features = ["derive"], optional = true }
 web-time = { workspace = true, optional = true }
+
+bytemuck = { workspace = true, optional = true }
+wgpu = { version = "30", default-features = false, features = ["wgsl"], optional = true }
 
 [lints]
 workspace = true

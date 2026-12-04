@@ -1,5 +1,12 @@
 # Planar Nexus for Bevy 0.20.1
 
+The planar adapter shares the spatial adapter's contract for per-particle
+materials, fixed-tick emission, fixed and velocity-driven kinematic one-way boundaries and
+opt-in particle measurements. A planar body has one angular velocity around
+the view's Z axis. The upstream Hourglass defines its neck at world Y = 0,
+so two exact counts below that plane measure net particle transfer between
+the chambers. [Material point examples and application API](../bevy_nexus3d/DESIGN.md#material-point-examples-and-application-api)
+
 The planar package operates Nexus 2D on the device and queue supplied by
 Bevy. It records each app fixed iteration after deferred commands. The
 packet uses the elapsed fixed-clock delta for that iteration. A change

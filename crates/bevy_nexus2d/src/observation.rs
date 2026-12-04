@@ -1,7 +1,9 @@
 use std::sync::{Arc, Mutex};
 
 use bevy::{ecs::entity::EntityHashMap, prelude::*};
+use bevy_nexus_shared::particle_measurement::{ParticleSampleLayout, ParticleSampler};
 use nexus2d::{
+    mpm::solver::ParticlePosition,
     prelude::NexusState,
     rbd::{math::Pose, pipeline::RbdState},
 };
@@ -14,6 +16,7 @@ use super::{
 const HEALTH_BYTES: u64 = 16;
 const POSE_BYTES: u64 = size_of::<Pose>() as u64;
 const HISTOGRAM_HEADER: u32 = 8;
+const PARTICLE_BYTES: u64 = size_of::<ParticlePosition>() as u64;
 
 #[derive(Clone, Debug)]
 pub struct SurgeFront {
@@ -33,7 +36,8 @@ struct Pending {
     missing: Vec<Entity>,
     buffer: wgpu::Buffer,
     mapping: Mapping,
-    histogram_offset: Option<u64>,
+    histogram_offset: Option<(u64, u64)>,
+    particle_measurements: Option<(u64, ParticleSampleLayout)>,
 }
 
 pub(super) struct Audit {
@@ -42,6 +46,7 @@ pub(super) struct Audit {
     inert: AuditPass,
     empty: AuditPass,
     histogram: Option<Histogram>,
+    particle_measurements: Option<ParticleSampler>,
     pending: Option<Pending>,
     last_tick: u64,
 }
@@ -160,6 +165,11 @@ impl Audit {
             inert,
             empty,
             histogram,
+            particle_measurements: settings
+                .mpm
+                .as_ref()
+                .and_then(|options| options.particle_measurements.clone())
+                .map(|config| ParticleSampler::new(device, config, PARTICLE_BYTES)),
             pending: None,
             last_tick: 0,
         })
@@ -201,11 +211,11 @@ impl Audit {
         state: &NexusState,
         slots: &EntityHashMap<BodySlot>,
         tick: u64,
-        selection: &[Entity],
+        selection: (&[Entity], bool),
     ) -> Result<(), String> {
-        let mut entities = Vec::with_capacity(selection.len());
+        let mut entities = Vec::with_capacity(selection.0.len());
         let mut missing = Vec::new();
-        for &entity in selection {
+        for &entity in selection.0 {
             if let Some(&slot) = slots.get(&entity) {
                 entities.push((entity, slot));
             } else {
@@ -221,9 +231,20 @@ impl Audit {
         let histogram_bytes = histogram.map_or(0, |(h, _)| {
             u64::from(h.settings.bins + HISTOGRAM_HEADER) * 4
         });
+        let base_size = rigid_bytes + histogram_bytes;
+        let measurements = self
+            .particle_measurements
+            .as_ref()
+            .filter(|_| selection.1)
+            .zip(state.mpm.as_ref())
+            .filter(|(_, mpm)| !mpm.particles.is_empty())
+            .map(|(sampler, mpm)| (sampler, mpm, sampler.layout(mpm.particles.len() as u32)));
+        let measurement_bytes = measurements
+            .as_ref()
+            .map_or(0, |(_, _, layout)| layout.bytes());
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Nexus planar sampled data"),
-            size: rigid_bytes + histogram_bytes,
+            size: base_size + measurement_bytes,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -273,6 +294,19 @@ impl Audit {
                 histogram_bytes,
             );
         }
+        let particle_measurements = if let Some((sampler, mpm, layout)) = measurements {
+            let positions = raw(mpm.particles.positions.buffer())?;
+            sampler.encode(
+                device,
+                &mut encoder,
+                &layout,
+                positions,
+                (&buffer, base_size),
+            );
+            Some((base_size, layout))
+        } else {
+            None
+        };
         queue.submit([encoder.finish()]);
         let mapping = Arc::new(Mutex::new(None));
         let callback = mapping.clone();
@@ -287,7 +321,8 @@ impl Audit {
             missing,
             buffer,
             mapping,
-            histogram_offset: (histogram_bytes != 0).then_some(rigid_bytes),
+            histogram_offset: (histogram_bytes != 0).then_some((rigid_bytes, histogram_bytes)),
+            particle_measurements,
         });
         self.last_tick = tick;
         Ok(())
@@ -324,14 +359,20 @@ impl Audit {
         }
         let surge = pending
             .histogram_offset
-            .map(|offset| {
-                let words: &[u32] = bytemuck::cast_slice(&bytes[offset as usize..]);
+            .map(|(offset, size)| {
+                let words: &[u32] =
+                    bytemuck::cast_slice(&bytes[offset as usize..(offset + size) as usize]);
                 surge_front(words)
             })
+            .transpose();
+        let measured = pending
+            .particle_measurements
+            .map(|(offset, layout)| layout.decode(&bytes[offset as usize..]))
             .transpose();
         let count = bytes.len() as u64;
         drop(bytes);
         pending.buffer.unmap();
+        let measured = measured?.unwrap_or_default();
         if u64::from(tick) != pending.tick
             || bodies
                 .iter()
@@ -350,6 +391,8 @@ impl Audit {
             peak_pairs,
             first_invalid_tick: (invalid != 0).then_some(invalid),
             surge: surge?,
+            measured_particles: measured.positions,
+            particle_regions: measured.regions,
         }))
     }
 }

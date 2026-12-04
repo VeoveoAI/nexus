@@ -42,7 +42,7 @@ use crate::{
 use crate::particles::{NexusMpmBoundary, NexusMpmSettings, NexusParticleBatch};
 #[cfg(feature = "mpm")]
 use nexus3d::{
-    mpm::solver::{BoundaryCondition, MAX_COLLISION_BODIES, SimulationParams},
+    mpm::solver::{MAX_COLLISION_BODIES, SimulationParams},
     prelude::NexusParticleChunk,
 };
 
@@ -171,6 +171,10 @@ pub struct NexusPhysicsObservation {
     pub body_bounds: Option<(Vec3, Vec3)>,
     /// Selected particle buffer slots and world positions, when enabled.
     pub particle_positions: Vec<(u32, Vec3)>,
+    #[cfg(feature = "mpm")]
+    pub measured_particles: Vec<crate::NexusParticlePosition>,
+    #[cfg(feature = "mpm")]
+    pub particle_regions: Vec<crate::NexusParticleRegionSample>,
 }
 
 #[derive(Default)]
@@ -412,6 +416,16 @@ fn initialize(
             || mpm.cell_width <= 0.0
         {
             status.fail("Nexus MPM settings require finite gravity and positive capacities, substeps and cell width");
+            return;
+        }
+        if mpm
+            .particle_measurements
+            .as_ref()
+            .is_some_and(|config| !config.validate(mpm.particle_capacity))
+        {
+            status.fail(
+                "Nexus particle measurements require at most 16 valid slots and 4 valid regions",
+            );
             return;
         }
         capacities
@@ -1129,22 +1143,30 @@ impl Runtime {
             .expect("Nexus fixed input lock")
             .exact
             .take_due(tick, false);
-        let selected = if let Some(selection) = exact {
-            selection
+        let (selected, measure_particles) = if let Some(selection) = exact {
+            (selection, true)
         } else {
             let mut selection = status
                 .selection
                 .lock()
                 .expect("Nexus observation selection lock");
-            if !std::mem::take(&mut selection.requested)
+            let requested = std::mem::take(&mut selection.requested);
+            if !requested
                 && (self.last_sampled_tick == Some(tick)
                     || !(tick == 1 || tick.is_multiple_of(AUDIT_INTERVAL)))
             {
                 return Ok(());
             }
-            selection.entities.clone()
+            (selection.entities.clone(), requested)
         };
-        audit.sample(device, queue, &self.scene, &self.slots, tick, &selected)?;
+        audit.sample(
+            device,
+            queue,
+            &self.scene,
+            &self.slots,
+            tick,
+            (&selected, measure_particles),
+        )?;
         self.last_sampled_tick = Some(tick);
         Ok(())
     }
@@ -1160,8 +1182,8 @@ impl BodyDescription {
 
     fn coupling(&self) -> RbdCoupling {
         #[cfg(feature = "mpm")]
-        if let Some(boundary) = self.boundary {
-            return RbdCoupling::MpmOneWay(BoundaryCondition::separate(boundary.friction));
+        if let Some(boundary) = self.boundary.and_then(NexusMpmBoundary::condition) {
+            return RbdCoupling::MpmOneWay(boundary);
         }
         RbdCoupling::None
     }
@@ -1200,13 +1222,19 @@ fn build_rigid_body(desc: &BodyDescription) -> Result<RigidBody, String> {
     }
     #[cfg(feature = "mpm")]
     if let Some(boundary) = desc.boundary
-        && (desc.body != NexusRigidBody::Fixed
+        && (desc.body == NexusRigidBody::Dynamic
+            || desc.collider.is_none()
             || desc.has_collider_children()
-            || !boundary.friction.is_finite()
-            || boundary.friction < 0.0)
+            || boundary.condition().is_none())
     {
         return Err(format!(
-            "MPM boundary {} requires a fixed body, one inline collider and finite nonnegative friction",
+            "MPM boundary {} requires a fixed or velocity-driven body, one inline collider and valid boundary mode",
+            desc.entity
+        ));
+    }
+    if desc.body == NexusRigidBody::KinematicVelocity && !desc.is_coupled() {
+        return Err(format!(
+            "Nexus velocity-driven body {} needs a one-way MPM boundary",
             desc.entity
         ));
     }
@@ -1224,6 +1252,7 @@ fn build_rigid_body(desc: &BodyDescription) -> Result<RigidBody, String> {
     let body = match desc.body {
         NexusRigidBody::Fixed => RigidBodyBuilder::fixed(),
         NexusRigidBody::Dynamic => RigidBodyBuilder::dynamic(),
+        NexusRigidBody::KinematicVelocity => RigidBodyBuilder::kinematic_velocity_based(),
     };
     Ok(body
         .pose(Pose::from_parts(
@@ -1414,6 +1443,23 @@ mod tests {
             #[cfg(feature = "mpm")]
             boundary: None,
         }
+    }
+
+    #[cfg(feature = "mpm")]
+    #[test]
+    fn kinematic_boundary_keeps_spatial_axis_and_sticking_mode() {
+        let mut world = World::new();
+        let mut body = description(&mut world);
+        body.body = NexusRigidBody::KinematicVelocity;
+        body.velocity.angular = -Vec3::Y;
+        body.boundary = Some(NexusMpmBoundary::Stick);
+        let prepared = prepare_sealed_body(&body).unwrap();
+        assert!(prepared.body.is_kinematic());
+        assert_eq!(prepared.body.angvel(), -Vector::Y);
+        assert!(matches!(body.coupling(), RbdCoupling::MpmOneWay(condition)
+            if condition == nexus3d::mpm::solver::BoundaryCondition::stick()));
+        body.boundary = Some(NexusMpmBoundary::Separate { friction: -1.0 });
+        assert!(prepare_sealed_body(&body).is_err());
     }
 
     #[test]

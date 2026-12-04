@@ -274,8 +274,13 @@ fn report(
         "invalid_reason": sample.invalid_reason,
         "multibody_contacts": sample.multibody_contacts,
         "body_origin_bounds": sample.body_bounds.map(|(min, max)| [min.to_array(), max.to_array()]),
-        "particle_positions": sample.particle_positions.iter().map(|(slot, position)|
-            serde_json::json!({"slot": slot, "translation": position.to_array()})).collect::<Vec<_>>(),
+        "particle_positions": if sample.measured_particles.is_empty() {
+            sample.particle_positions.iter().map(|(slot, position)|
+                serde_json::json!({"slot": slot, "translation": position.to_array()})).collect::<Vec<_>>()
+        } else {
+            sample.measured_particles.iter().map(|particle| serde_json::json!(particle)).collect()
+        },
+        "particle_regions": sample.particle_regions,
     }));
     let mut failure = progress.error.or_else(|| example.error.clone());
     let fixed_hz = 1.0 / ui.fixed.timestep().as_secs_f64();

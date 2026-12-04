@@ -1,5 +1,11 @@
 use bevy::prelude::*;
 
+pub use bevy_nexus_shared::particle_measurement::{
+    NexusParticleMeasurements, NexusParticlePlane, NexusParticlePosition, NexusParticleProbe,
+    NexusParticleRegion, NexusParticleRegionSample, NexusParticleSlot,
+};
+
+use nexus3d::mpm::solver::BoundaryCondition;
 pub use nexus3d::mpm::solver::{Particle, ParticleModel};
 
 /// MPM reservation and material-point substep configuration for one world.
@@ -12,6 +18,8 @@ pub struct NexusMpmSettings {
     pub gravity: Vec3,
     /// Include the first and last particle positions in bounded observations.
     pub observe_positions: bool,
+    /// Named slots and region measurements on explicitly requested observations.
+    pub particle_measurements: Option<NexusParticleMeasurements>,
     /// Palette indexed by each particle's render-only group ID.
     pub colors: Vec<Color>,
 }
@@ -25,16 +33,30 @@ impl Default for NexusMpmSettings {
             substeps: 20,
             gravity: Vec3::new(0.0, -9.81, 0.0),
             observe_positions: false,
+            particle_measurements: None,
             colors: Vec::new(),
         }
     }
 }
 
-/// A fixed rigid body's collider is also a one-way separating MPM boundary.
+/// Turn a fixed or velocity-driven body into a one-way MPM boundary.
 #[derive(Clone, Copy, Component, Debug, PartialEq)]
 #[component(immutable)]
-pub struct NexusMpmBoundary {
-    pub friction: f32,
+pub enum NexusMpmBoundary {
+    Stick,
+    Separate { friction: f32 },
+}
+
+impl NexusMpmBoundary {
+    pub(crate) fn condition(self) -> Option<BoundaryCondition> {
+        match self {
+            Self::Stick => Some(BoundaryCondition::stick()),
+            Self::Separate { friction } if friction.is_finite() && friction >= 0.0 => {
+                Some(BoundaryCondition::separate(friction))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Identifies an application emitter whose particles occupy a GPU population.

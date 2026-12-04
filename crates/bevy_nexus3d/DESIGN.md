@@ -1,5 +1,36 @@
 # Bevy Nexus 3D adapter
 
+## Material point examples and application API
+
+The registered MPM scenes in the two upstream example catalogs define the
+gallery's material models, particle distributions, colliders, fixed-step
+inputs and physical units. Each scene has a standalone Cargo entry point
+and a stable gallery URL. An application can construct the same physics
+with public adapter types from a separate Cargo workspace.
+
+An emitter submits a batch in the fixed input set. Each particle carries
+its material, initial velocity, group and individual boundary friction into
+Nexus. Each exact tick consumes its batches once, before that tick's solve.
+Multiple materials and render groups share one GPU population. One-way
+boundaries use `NexusMpmBoundary::Stick` or `NexusMpmBoundary::Separate { friction }`.
+A velocity-driven boundary uses `NexusRigidBody::KinematicVelocity` with an
+immutable `NexusInitialVelocity`. This mode requires one inline coupled
+collider. Its velocity belongs to MPM, which writes the solved pose back to RBD. Nexus advances the body and supplies
+its pose to rendering. A spatial triangle surface used for MPM preserves
+the authored winding, orientation flags and collider-local pose. Its visual
+mesh uses the same triangles.
+
+Applications can request compact measurements at a specified physics tick.
+Selected particles and bounded GPU reductions support measurements such as
+beam-tip deflection, passage through an opening and displacement of a
+material group. Each result identifies the tick, selected population and
+mapped byte count. Drawing, interacting with the camera and viewing the
+diagnostics HUD all work with observations disabled.
+
+The WebGPU adapter uses Bevy's device and queue on every supported platform.
+The upstream TileLang rigid-body runtime has its own execution and viewer
+integration. It adds no Python or TileLang dependency to Bevy applications.
+
 Applications use `NexusPhysicsPlugin` to author physics on Bevy entities and
 drive the solver with the app's fixed clock. The [gallery API](#next-milestone-for-the-bevy-api)
 describes that contract for bodies, visuals, joints and particles. The

@@ -6,6 +6,9 @@ pub mod gallery;
 #[cfg(feature = "gallery")]
 #[doc(hidden)]
 pub mod navigation;
+#[cfg(feature = "particle-measurement")]
+#[doc(hidden)]
+pub mod particle_measurement;
 #[cfg(feature = "timing")]
 #[doc(hidden)]
 pub mod timing;

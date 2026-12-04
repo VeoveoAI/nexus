@@ -9,7 +9,7 @@ publish = false
 [features]
 reference = ["bevy/bevy_winit", "bevy/x11", "dep:image", "dep:serde_json", "dep:wasm-bindgen"]
 mesh = ["bevy/bevy_pbr"]
-mpm = ["nexus3d/mpm"]
+mpm = ["nexus3d/mpm", "bevy_nexus_shared/particle-measurement"]
 gallery = ["reference", "mesh", "mpm", "bevy_nexus_shared/orbit-input", "dep:web-sys"]
 
 [[example]]

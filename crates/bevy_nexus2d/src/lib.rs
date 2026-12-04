@@ -38,6 +38,10 @@ mod collision_geometry;
 mod observation;
 mod presentation;
 
+pub use bevy_nexus_shared::particle_measurement::{
+    NexusParticleMeasurements, NexusParticlePlane, NexusParticlePosition, NexusParticleProbe,
+    NexusParticleRegion, NexusParticleRegionSample, NexusParticleSlot,
+};
 pub use collision_geometry::NexusCollisionGeometry;
 pub use nexus2d::rbd::pipeline::CollisionGeometryStats;
 pub use nexus2d::{
@@ -53,6 +57,8 @@ pub use presentation::NexusVisual;
 pub enum NexusRigidBody {
     Fixed,
     Dynamic,
+    /// Velocity-driven body that moves a coupled one-way MPM boundary.
+    KinematicVelocity,
 }
 
 #[derive(Component, Clone, Debug, PartialEq)]
@@ -115,8 +121,29 @@ impl NexusCollider {
 
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 #[component(immutable)]
-pub struct NexusMpmBoundary {
-    pub friction: f32,
+pub enum NexusMpmBoundary {
+    Stick,
+    Separate { friction: f32 },
+}
+
+impl NexusMpmBoundary {
+    fn condition(self) -> Option<BoundaryCondition> {
+        match self {
+            Self::Stick => Some(BoundaryCondition::stick()),
+            Self::Separate { friction } if friction.is_finite() && friction >= 0.0 => {
+                Some(BoundaryCondition::separate(friction))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Starting velocity of a planar body, in world units and radians per second.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+#[component(immutable)]
+pub struct NexusInitialVelocity {
+    pub linear: Vec2,
+    pub angular: f32,
 }
 
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -148,6 +175,22 @@ pub struct NexusMpmSettings {
     pub colors: Vec<Color>,
     /// Range and resolution for the optional surge-front observation.
     pub surge_histogram: Option<SurgeHistogram>,
+    /// Named slots and region measurements on explicitly requested observations.
+    pub particle_measurements: Option<NexusParticleMeasurements>,
+}
+
+impl Default for NexusMpmSettings {
+    fn default() -> Self {
+        Self {
+            particle_capacity: 65_536,
+            grid_capacity: 32_768,
+            cell_width: 1.0,
+            substeps: 20,
+            colors: Vec::new(),
+            surge_histogram: None,
+            particle_measurements: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -207,6 +250,8 @@ pub struct NexusPhysicsObservation {
     pub peak_pairs: u32,
     pub first_invalid_tick: Option<u32>,
     pub surge: Option<SurgeFront>,
+    pub measured_particles: Vec<NexusParticlePosition>,
+    pub particle_regions: Vec<NexusParticleRegionSample>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -337,6 +382,7 @@ struct BodyTopology {
     children: Vec<ChildCollider>,
     parented: bool,
     boundary: Option<NexusMpmBoundary>,
+    velocity: NexusInitialVelocity,
 }
 
 impl BodyTopology {
@@ -413,6 +459,8 @@ fn install_input(app: &mut App) {
         .add_observer(collider_removed::<NexusCollider>)
         .add_observer(body_inserted::<NexusMpmBoundary>)
         .add_observer(body_removed::<NexusMpmBoundary>)
+        .add_observer(body_inserted::<NexusInitialVelocity>)
+        .add_observer(body_removed::<NexusInitialVelocity>)
         .add_observer(collider_inserted::<ChildOf>)
         .add_observer(collider_removed::<ChildOf>)
         .add_observer(collider_inserted::<Transform>)
@@ -521,6 +569,7 @@ type Bodies<'w, 's> = Query<
         &'static Transform,
         Has<ChildOf>,
         Option<&'static NexusMpmBoundary>,
+        Option<&'static NexusInitialVelocity>,
         Option<&'static Children>,
     ),
 >;
@@ -559,7 +608,7 @@ impl Authored<'_, '_> {
         entity: Entity,
         cached: &mut EntityHashMap<(Entity, ChildCollider)>,
     ) -> Option<Body> {
-        let (_, kind, inline, transform, parented, boundary, children) =
+        let (_, kind, inline, transform, parented, boundary, velocity, children) =
             self.bodies.get(entity).ok()?;
         let children: Vec<_> = children
             .into_iter()
@@ -587,6 +636,7 @@ impl Authored<'_, '_> {
                 children,
                 parented,
                 boundary: boundary.copied(),
+                velocity: velocity.copied().unwrap_or_default(),
             },
         })
     }
@@ -866,6 +916,16 @@ fn initialize(
             status.fail("invalid Nexus planar MPM reservations or observation range");
             return;
         }
+        if mpm
+            .particle_measurements
+            .as_ref()
+            .is_some_and(|config| !config.validate(mpm.particle_capacity))
+        {
+            status.fail(
+                "Nexus particle measurements require at most 16 valid slots and 4 valid regions",
+            );
+            return;
+        }
         capacities = capacities
             .mpm_particles(mpm.particle_capacity)
             .mpm_grid_size(mpm.grid_capacity);
@@ -921,8 +981,20 @@ fn build_body(body: &Body) -> Result<(RigidBody, RbdCoupling), String> {
             .children
             .iter()
             .any(|child| child.collider.density > 0.0);
+    let velocity = topology.velocity;
+    if !velocity.linear.is_finite() || !velocity.angular.is_finite() {
+        return Err(format!("invalid initial planar velocity for {entity}"));
+    }
     let builder = match topology.kind {
         NexusRigidBody::Fixed => RigidBodyBuilder::fixed(),
+        NexusRigidBody::KinematicVelocity if topology.boundary.is_some() => {
+            RigidBodyBuilder::kinematic_velocity_based()
+        }
+        NexusRigidBody::KinematicVelocity => {
+            return Err(format!(
+                "Nexus velocity-driven body {entity} needs a one-way MPM boundary"
+            ));
+        }
         NexusRigidBody::Dynamic if has_mass => RigidBodyBuilder::dynamic(),
         NexusRigidBody::Dynamic => {
             return Err(format!(
@@ -930,23 +1002,27 @@ fn build_body(body: &Body) -> Result<(RigidBody, RbdCoupling), String> {
             ));
         }
     };
-    let coupling = match (topology.kind, topology.boundary) {
-        (NexusRigidBody::Fixed, Some(boundary))
-            if topology.collider.is_some()
+    let coupling = if let Some(boundary) = topology.boundary {
+        let condition = boundary.condition().filter(|_| {
+            topology.kind != NexusRigidBody::Dynamic
+                && topology.collider.is_some()
                 && topology.children.is_empty()
-                && boundary.friction.is_finite()
-                && boundary.friction >= 0.0 =>
-        {
-            RbdCoupling::MpmOneWay(BoundaryCondition::separate(boundary.friction))
-        }
-        (_, None) => RbdCoupling::None,
-        _ => {
+        });
+        let Some(condition) = condition else {
             return Err(format!(
-                "planar MPM boundary {entity} requires a fixed body with one inline collider and finite nonnegative friction"
+                "planar MPM boundary {entity} requires a fixed or velocity-driven body, one inline collider and valid boundary mode"
             ));
-        }
+        };
+        RbdCoupling::MpmOneWay(condition)
+    } else {
+        RbdCoupling::None
     };
-    Ok((builder.pose(pose).build(), coupling))
+    let rigid = builder
+        .pose(pose)
+        .linvel(velocity.linear)
+        .angvel(velocity.angular)
+        .build();
+    Ok((rigid, coupling))
 }
 
 fn build_collider(
@@ -1443,13 +1519,25 @@ fn sample_due(
     {
         let mut bridge = status.0.lock().expect("Nexus planar bridge");
         let periodic = *tick == 1 || tick.is_multiple_of(60);
-        let selection = bridge.exact.take_due(*tick, false).or_else(|| {
-            (std::mem::take(&mut bridge.inspect) || (periodic && audit.last_tick() != *tick))
-                .then(|| bridge.selection.clone())
-        });
+        let selection = bridge
+            .exact
+            .take_due(*tick, false)
+            .map(|entities| (entities, true))
+            .or_else(|| {
+                let requested = std::mem::take(&mut bridge.inspect);
+                (requested || (periodic && audit.last_tick() != *tick))
+                    .then(|| (bridge.selection.clone(), requested))
+            });
         drop(bridge);
-        if let Some(selection) = selection {
-            audit.sample(device, queue, state, &slots.positions, *tick, &selection)?;
+        if let Some((selection, measure_particles)) = selection {
+            audit.sample(
+                device,
+                queue,
+                state,
+                &slots.positions,
+                *tick,
+                (&selection, measure_particles),
+            )?;
         }
     }
     Ok(())
@@ -1668,6 +1756,34 @@ mod tests {
     }
 
     #[test]
+    fn kinematic_boundary_preserves_signed_angular_velocity() {
+        let mut body = Body {
+            entity: Entity::PLACEHOLDER,
+            transform: Transform::from_xyz(3., 1., 0.),
+            topology: BodyTopology {
+                kind: NexusRigidBody::KinematicVelocity,
+                collider: Some(NexusCollider::rectangle(Vec2::ONE)),
+                children: Vec::new(),
+                parented: false,
+                boundary: Some(NexusMpmBoundary::Stick),
+                velocity: NexusInitialVelocity {
+                    linear: Vec2::X,
+                    angular: -2.0,
+                },
+            },
+        };
+        let prepared = prepare_sealed_body(&body).unwrap();
+        assert!(prepared.rigid.is_kinematic());
+        assert_eq!(prepared.rigid.linvel(), Vec2::X);
+        assert_eq!(prepared.rigid.angvel(), -2.0);
+        assert!(
+            matches!(prepared.coupling, RbdCoupling::MpmOneWay(condition) if condition == BoundaryCondition::stick())
+        );
+        body.topology.boundary = None;
+        assert!(prepare_sealed_body(&body).is_err());
+    }
+
+    #[test]
     fn shared_surface_preflight_distinguishes_geometry_and_capacity() {
         assert_eq!(
             NexusCollisionGeometry::polyline(vec![Vec2::ZERO, Vec2::X], Some(vec![[0, 2]]))
@@ -1687,6 +1803,7 @@ mod tests {
                 children: Vec::new(),
                 parented: false,
                 boundary: None,
+                velocity: NexusInitialVelocity::default(),
             },
         };
         assert!(body.topology.requires_sealed_world());
@@ -1720,6 +1837,7 @@ mod tests {
                 children: Vec::new(),
                 parented: false,
                 boundary: None,
+                velocity: NexusInitialVelocity::default(),
             },
         };
 

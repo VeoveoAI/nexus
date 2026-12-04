@@ -34,6 +34,7 @@ fn main() -> AppExit {
                 cell_width: CELL_WIDTH,
                 substeps: 25,
                 colors,
+                particle_measurements: None,
                 surge_histogram: Some(SurgeHistogram {
                     minimum_x: -40.0,
                     bin_width: 0.05,
@@ -60,7 +61,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
         commands.spawn((
             NexusRigidBody::Fixed,
             NexusCollider::rectangle(half),
-            NexusMpmBoundary { friction: 0.0 },
+            NexusMpmBoundary::Separate { friction: 0.0 },
             NexusVisual(LinearRgba::new(0.23, 0.30, 0.37, 1.0)),
             Mesh2d(rectangle.clone()),
             Transform::from_translation(position.extend(0.0)).with_scale((half * 2.0).extend(1.0)),

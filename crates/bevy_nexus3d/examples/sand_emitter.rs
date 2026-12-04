@@ -60,7 +60,7 @@ fn setup(
         commands.spawn((
             NexusRigidBody::Fixed,
             NexusCollider::cuboid(half),
-            NexusMpmBoundary { friction: 1.0 },
+            NexusMpmBoundary::Separate { friction: 1.0 },
             Transform::from_translation(pos).with_scale(half * 2.0),
             NexusVisual::default(),
             Mesh3d(cube.clone()),

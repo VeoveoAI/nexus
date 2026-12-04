@@ -265,6 +265,14 @@ fn report(
             "created_tick": body.created_tick,
             "translation": body.translation.to_array(), "angle": body.angle,
         })).collect::<Vec<_>>(),
+        "particle_positions": sample.measured_particles.iter().map(|particle| json!({
+            "slot": particle.slot, "name": particle.name, "translation": &particle.translation[..2],
+        })).collect::<Vec<_>>(),
+        "particle_regions": sample.particle_regions.iter().map(|region| json!({
+            "name": region.name, "start": region.start, "end": region.end, "count": region.count,
+            "finite_count": region.finite_count, "min": region.min.map(|p| [p[0], p[1]]),
+            "max": region.max.map(|p| [p[0], p[1]]), "below_plane": region.below_plane,
+        })).collect::<Vec<_>>(),
         "missing": sample.missing.iter().map(|e| e.to_bits().to_string()).collect::<Vec<_>>(),
         "surge": sample.surge.as_ref().map(|surge| json!({
             "particles": surge.particles, "minimum_x": surge.minimum_x, "maximum_x": surge.maximum_x,

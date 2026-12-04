@@ -27,6 +27,8 @@ use crate::particles::{NexusMpmBoundary, NexusParticleBatch, NexusParticleEmitte
 pub enum NexusRigidBody {
     Fixed,
     Dynamic,
+    /// Velocity-driven body that moves a coupled one-way MPM boundary.
+    KinematicVelocity,
 }
 
 /// Inline primitives and prepared, shared geometry.

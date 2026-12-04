@@ -19,6 +19,8 @@ const POSE_BYTES: u64 = size_of::<Pose>() as u64;
 const BOUNDS_BYTES: u64 = size_of::<[u32; 8]>() as u64;
 const MULTIBODY_HEALTH_BYTES: u64 = size_of::<MultibodyHealth>() as u64;
 #[cfg(feature = "mpm")]
+use bevy_nexus_shared::particle_measurement::{ParticleSampleLayout, ParticleSampler};
+#[cfg(feature = "mpm")]
 use nexus3d::mpm::solver::ParticlePosition;
 #[cfg(feature = "mpm")]
 const PARTICLE_BYTES: u64 = size_of::<ParticlePosition>() as u64;
@@ -35,6 +37,8 @@ pub(super) struct Audit {
     bounds: Option<Bounds>,
     #[cfg(feature = "mpm")]
     observe_particles: bool,
+    #[cfg(feature = "mpm")]
+    particle_measurements: Option<ParticleSampler>,
 }
 
 #[repr(C)]
@@ -66,6 +70,8 @@ struct Pending {
     multibody_offset: Option<u64>,
     #[cfg(feature = "mpm")]
     particle_copy: Option<(u64, Vec<u32>)>,
+    #[cfg(feature = "mpm")]
+    particle_measurements: Option<(u64, ParticleSampleLayout)>,
 }
 
 impl Audit {
@@ -198,6 +204,12 @@ impl Audit {
                 .mpm
                 .as_ref()
                 .is_some_and(|mpm| mpm.observe_positions),
+            #[cfg(feature = "mpm")]
+            particle_measurements: settings
+                .mpm
+                .as_ref()
+                .and_then(|options| options.particle_measurements.clone())
+                .map(|config| ParticleSampler::new(device, config, PARTICLE_BYTES)),
         })
     }
 
@@ -239,12 +251,12 @@ impl Audit {
         scene: &nexus3d::prelude::NexusState,
         bodies: &BodySlots,
         tick: u64,
-        selection: &[Entity],
+        selection: (&[Entity], bool),
     ) -> Result<(), String> {
-        let mut entities = Vec::with_capacity(selection.len());
+        let mut entities = Vec::with_capacity(selection.0.len());
         let mut missing = Vec::new();
-        let mut indices = Vec::with_capacity(selection.len());
-        for &entity in selection {
+        let mut indices = Vec::with_capacity(selection.0.len());
+        for &entity in selection.0 {
             if let Some(slot) = bodies.by_entity.get(&entity) {
                 entities.push(entity);
                 indices.push(slot.index);
@@ -267,10 +279,23 @@ impl Audit {
             if last == 0 { vec![0] } else { vec![0, last] }
         });
         #[cfg(feature = "mpm")]
-        let base_size = rigid_bytes
+        let legacy_size = rigid_bytes
             + particle_slots
                 .as_ref()
                 .map_or(0, |indices| indices.len() as u64 * PARTICLE_BYTES);
+        #[cfg(feature = "mpm")]
+        let measurements = self
+            .particle_measurements
+            .as_ref()
+            .filter(|_| selection.1)
+            .zip(scene.mpm.as_ref())
+            .filter(|(_, mpm)| !mpm.particles.is_empty())
+            .map(|(sampler, mpm)| (sampler, mpm, sampler.layout(mpm.particles.len() as u32)));
+        #[cfg(feature = "mpm")]
+        let base_size = legacy_size
+            + measurements
+                .as_ref()
+                .map_or(0, |(_, _, layout)| layout.bytes());
         #[cfg(not(feature = "mpm"))]
         let base_size = rigid_bytes;
         let multibody_offset = self.multibody.as_ref().map(|_| base_size);
@@ -336,6 +361,20 @@ impl Audit {
                 );
             }
         }
+        #[cfg(feature = "mpm")]
+        let particle_measurements = if let Some((sampler, mpm, layout)) = measurements {
+            let positions = raw(mpm.particles.positions.buffer())?;
+            sampler.encode(
+                device,
+                &mut encoder,
+                &layout,
+                positions,
+                (&staging, legacy_size),
+            );
+            Some((legacy_size, layout))
+        } else {
+            None
+        };
         if let Some((multibody, offset)) = self.multibody.as_ref().zip(multibody_offset) {
             encoder.copy_buffer_to_buffer(
                 &multibody.state,
@@ -363,6 +402,8 @@ impl Audit {
             multibody_offset,
             #[cfg(feature = "mpm")]
             particle_copy: particle_slots.map(|indices| (rigid_bytes, indices)),
+            #[cfg(feature = "mpm")]
+            particle_measurements,
         });
         Ok(())
     }
@@ -444,8 +485,15 @@ impl Audit {
                 });
         #[cfg(not(feature = "mpm"))]
         let particle_positions: Vec<(u32, Vec3)> = Vec::new();
+        #[cfg(feature = "mpm")]
+        let measured = pending
+            .particle_measurements
+            .map(|(offset, layout)| layout.decode(&bytes[offset as usize..]))
+            .transpose();
         drop(bytes);
         pending.staging.unmap();
+        #[cfg(feature = "mpm")]
+        let measured = measured?.unwrap_or_default();
         if u64::from(health.ticks) != pending.tick {
             return Err(format!(
                 "Nexus audit reported tick {} for observation {}",
@@ -513,6 +561,10 @@ impl Audit {
                 )
             }),
             particle_positions,
+            #[cfg(feature = "mpm")]
+            measured_particles: measured.positions,
+            #[cfg(feature = "mpm")]
+            particle_regions: measured.regions,
         }))
     }
 }

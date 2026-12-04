@@ -57,8 +57,9 @@ pub use nexus_rbd3d::{
 pub use nexus_rbd3d::{parry::shape::TriMeshFlags, pipeline::CollisionGeometryStats};
 #[cfg(feature = "mpm")]
 pub use particles::{
-    NexusMpmBoundary, NexusMpmSettings, NexusParticleBatch, NexusParticleEmitter, Particle,
-    ParticleModel,
+    NexusMpmBoundary, NexusMpmSettings, NexusParticleBatch, NexusParticleEmitter,
+    NexusParticleMeasurements, NexusParticlePlane, NexusParticlePosition, NexusParticleProbe,
+    NexusParticleRegion, NexusParticleRegionSample, NexusParticleSlot, Particle, ParticleModel,
 };
 pub use physics::{
     NexusGpuStepTiming, NexusMultibodyContactAudit, NexusObservedPose, NexusPhysicsObservation,
