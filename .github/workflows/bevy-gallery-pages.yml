@@ -1,0 +1,100 @@
+name: Publish Bevy gallery
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published gallery release tag (bevy-gallery-<commit>)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: >-
+      github.repository == 'VeoveoAI/nexus' &&
+      github.ref == 'refs/heads/bevy-0.20.1' &&
+      github.event.repository.default_branch == 'bevy-0.20.1'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Verify and extract the released gallery
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$RELEASE_TAG" =~ ^bevy-gallery-[0-9a-f]{7,40}$ ]]; then
+            echo 'Expected a release tag named bevy-gallery-<commit>.' >&2
+            exit 1
+          fi
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq '.sha')
+          if [[ "$commit" != "${RELEASE_TAG#bevy-gallery-}"* ]]; then
+            echo 'Gallery release tag does not match its source commit.' >&2
+            exit 1
+          fi
+
+          archive_name=bevy-gallery.tar.gz
+          download_dir=$(mktemp -d "$RUNNER_TEMP/gallery-download.XXXXXX")
+          archive="$download_dir/$archive_name"
+          site="$RUNNER_TEMP/bevy-gallery-site"
+          if ! digest=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" |
+            jq -er --arg tag "$RELEASE_TAG" --arg name "$archive_name" '
+              select(.tag_name == $tag and .draft == false and .published_at != null)
+              | [.assets[] | select(.name == $name and .state == "uploaded")]
+              | select(length == 1) | .[0].digest | strings
+              | select(test("^sha256:[0-9a-f]{64}$"))
+            '); then
+            echo 'Expected one published bevy-gallery.tar.gz asset with a GitHub SHA-256 digest.' >&2
+            exit 1
+          fi
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$archive_name" --output "$archive"
+          printf '%s  %s\n' "${digest#sha256:}" "$archive" | sha256sum -c
+
+          mkdir "$site"
+          python3 - "$archive" "$site" <<'PY'
+          import sys
+          import tarfile
+
+          with tarfile.open(sys.argv[1], "r:gz") as archive:
+              for member in archive.getmembers():
+                  if not (member.isfile() or member.isdir()):
+                      raise SystemExit("Gallery archive may contain only files and directories.")
+              archive.extractall(sys.argv[2], filter="data")
+          PY
+
+          for file in index.html gallery.css gallery-nav.mjs \
+              _wasm/{2d,3d}/nexus_gallery{.js,_bg.wasm}; do
+            if [[ ! -s "$site/$file" ]]; then
+              printf 'Gallery archive is missing %s.\n' "$file" >&2
+              exit 1
+            fi
+          done
+
+      - name: Upload gallery for Pages
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ runner.temp }}/bevy-gallery-site
+
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy the gallery
+        id: deployment
+        uses: actions/deploy-pages@v5

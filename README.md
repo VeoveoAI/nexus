@@ -19,7 +19,7 @@ multiphysics engine, running compute shaders via WebGPU. Shaders are written in 
 This fork integrates Nexus with **Bevy 0.20.1**. Use Bevy entities, fixed-update
 systems and material handles to author a scene. Nexus runs physics on Bevy's
 WebGPU device. The gallery covers rigid bodies, joints and particle materials.
-[3D crate and examples](crates/bevy_nexus3d/README.md) · [Planar crate](crates/bevy_nexus2d) · [Fork scope](VEOVEO_FORK.md)
+[Open the live gallery](https://veoveoai.github.io/nexus/) · [3D crate and examples](crates/bevy_nexus3d/README.md) · [Planar crate](crates/bevy_nexus2d) · [Fork scope](VEOVEO_FORK.md)
 
 ## Physics modules
 

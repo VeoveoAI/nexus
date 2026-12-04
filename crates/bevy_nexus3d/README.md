@@ -289,6 +289,22 @@ Bevy framebuffer captures. To add a scene, register its route in
 put a HUD-free capture at `web/previews/<scene-slug>.webp`. The switcher
 reads names and categories from those catalog cards.
 
+The [public gallery](https://veoveoai.github.io/nexus/) is published from the
+qualified shared package. With GitHub Actions selected as the repository's
+Pages source, run these commands from the qualified source checkout. They
+attach its existing package to a release and dispatch the Pages workflow
+from the default `bevy-0.20.1` branch.
+
+```sh
+source_commit=$(git rev-parse HEAD)
+tag=bevy-gallery-$(git rev-parse --short=7 "$source_commit")
+archive=/tmp/bevy-gallery.tar.gz
+COPYFILE_DISABLE=1 tar -C dist/nexus-gallery -czf "$archive" .
+gh release create "$tag" "$archive" --repo VeoveoAI/nexus --target "$source_commit" \
+    --prerelease --latest=false --title "Bevy gallery $tag" --notes "Qualified shared gallery package."
+gh workflow run bevy-gallery-pages.yml --repo VeoveoAI/nexus --ref bevy-0.20.1 -f release_tag="$tag"
+```
+
 The [Erosion example](examples/scenes/erosion.rs) shows mixed water and sand
 particles, one-way MPM geometry and fixed-tick emission through public types.
 Select a `NexusMpmBoundary::Stick` or `::Separate { friction }` on a fixed

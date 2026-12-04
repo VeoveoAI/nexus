@@ -551,6 +551,14 @@ switch retires the obsolete JS and WASM pairs identified by the previous
 generated pages. The generated gallery entries and bundle paths are
 reserved for the packager. Other destination files are preserved.
 
+The fork opens on its Bevy integration branch. Its GitHub Pages project site
+serves the shared gallery at the project root. A maintainer attaches the
+qualified gallery directory as a gzip-compressed tar archive to a release
+tagged at its source commit. A manually dispatched Pages workflow publishes
+that release's archive. This lets the public site serve the same WebAssembly
+modules and previews that ran in qualification. Scene and asset URLs stay
+relative so the package also runs on a local server.
+
 The examples navigator uses lightweight previews derived from the actual
 Bevy framebuffer for each published scene. The catalog can be browsed,
 searched and filtered without starting WebGPU. Scene pages retain their
