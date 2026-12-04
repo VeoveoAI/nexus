@@ -108,8 +108,13 @@ impl MpmPointToolMotion {
 }
 
 struct PointToolGpu {
-    shader: GpuGridSphere,
+    shader: WgGridSphere,
     params: Tensor<GridSphere>,
+}
+
+#[derive(Shader)]
+struct WgGridSphere {
+    sphere: GpuGridSphere,
 }
 
 /// GPU-resident simulation state for MPM.
@@ -293,7 +298,7 @@ impl MpmState {
             }
             if self.point_tool_gpu.is_none() {
                 self.point_tool_gpu = Some(PointToolGpu {
-                    shader: GpuGridSphere::from_backend(backend)?,
+                    shader: WgGridSphere::from_backend(backend)?,
                     params: Tensor::scalar(
                         backend,
                         GridSphere::default(),
@@ -669,7 +674,7 @@ impl MpmPipeline {
                     .point_tool_gpu
                     .as_ref()
                     .expect("initialized MPM point tool");
-                tool.shader.call(
+                tool.shader.sphere.call(
                     &mut pass,
                     indirect_dispatch_tensor(&data.grid.indirect_n_g2p_p2g_groups),
                     &data.sim_params.params,
