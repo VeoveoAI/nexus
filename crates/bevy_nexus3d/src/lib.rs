@@ -2,6 +2,7 @@
 //! Add [`NexusPhysicsPlugin`] to a rendered app, configure [`NexusPhysicsSettings`],
 //! and author entities with [`NexusRigidBody`] and [`NexusCollider`].
 
+mod collision_geometry;
 mod control;
 mod fixed_input;
 mod graphics;
@@ -30,6 +31,7 @@ use khal::backend::{GpuBackend, webgpu::WebGpu};
 use nexus_rbd3d::pipeline::RbdPipeline;
 use web_time::Instant;
 
+pub use collision_geometry::NexusCollisionGeometry;
 pub use control::{
     GpuInfo, Metrics, NexusController, Observation, ObservedBody, PassClock, Phase, Status,
 };
@@ -52,6 +54,7 @@ pub use nexus_rbd3d::{
         geometry::{Group, InteractionGroups, InteractionTestMode},
     },
 };
+pub use nexus_rbd3d::{parry::shape::TriMeshFlags, pipeline::CollisionGeometryStats};
 #[cfg(feature = "mpm")]
 pub use particles::{
     NexusMpmBoundary, NexusMpmSettings, NexusParticleBatch, NexusParticleEmitter, Particle,

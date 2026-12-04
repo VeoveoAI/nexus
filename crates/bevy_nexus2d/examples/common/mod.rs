@@ -201,6 +201,14 @@ fn report(
     mut ui: Ui,
 ) {
     let progress = status.progress();
+    let collision_geometry = || {
+        serde_json::json!({
+            "packed_shapes": progress.collision_geometry.packed_shapes,
+            "collider_references": progress.collision_geometry.collider_references,
+            "vertex_elements": progress.collision_geometry.vertex_elements,
+            "index_elements": progress.collision_geometry.index_elements,
+        })
+    };
     if run.done {
         return;
     }
@@ -276,6 +284,7 @@ fn report(
                 "gpu_rigid_impulse_joints": progress.gpu_rigid_impulse_joints,
                 "additions": progress.additions, "removals": progress.removals, "moved_slots": progress.moved_slots,
                 "particles": progress.particles, "observation": observation,
+                "collision_geometry": collision_geometry(),
                 "gpu_step_timing": progress.gpu_step,
                 "diagnostics": ui.diagnostics.snapshot(),
                 "wall_frame_delta_ms": wall_frame_delta_ms,
@@ -342,7 +351,8 @@ fn report(
         "clock_frame_delta_ms": clock_frame_delta_ms,
         "gpu_step_timing": progress.gpu_step,
         "diagnostics": ui.diagnostics.snapshot(),
-        "observation": observation, "checkpoints": run.receipts, "complete": complete, "error": error,
+        "observation": observation,
+        "collision_geometry": collision_geometry(), "checkpoints": run.receipts, "complete": complete, "error": error,
         "capture": run.capture.as_ref().and_then(|result| result.as_ref().ok()),
     });
     #[cfg(target_arch = "wasm32")]

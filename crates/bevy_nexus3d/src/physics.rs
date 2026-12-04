@@ -109,6 +109,7 @@ pub struct NexusPhysicsProgress {
     pub submitted_tick: u64,
     pub active_bodies: usize,
     pub active_colliders: u32,
+    pub collision_geometry: crate::CollisionGeometryStats,
     pub additions: u64,
     pub removals: u64,
     pub moved_slots: u64,
@@ -895,16 +896,15 @@ impl Runtime {
             .slots
             .plan(packet.captures, &packet.removals, settings.body_capacity)?;
         let wants_sealed_layout = !packet.joints.is_empty()
-            || plan
-                .append
-                .iter()
-                .any(|body| body.is_coupled() || body.has_collider_children());
+            || plan.append.iter().any(|body| {
+                body.is_coupled() || body.has_collider_children() || body.has_shared_geometry()
+            });
         if packet.tick != 1
             && (wants_sealed_layout
                 || (self.sealed_topology && (!plan.append.is_empty() || !plan.remove.is_empty())))
         {
             return Err(
-                "live rigid-body topology edits are unsupported with joints, compound colliders or MPM boundaries".into(),
+                "live rigid-body topology edits are unsupported with joints, compound colliders, shared geometry or MPM boundaries".into(),
             );
         }
         let sealed = self.sealed_topology || wants_sealed_layout;
@@ -1058,6 +1058,7 @@ impl Runtime {
             let counts = self.scene.counts();
             let gpu = self.scene.rbd.as_ref().expect("finalized rigid topology");
             progress.impulse_joints = counts.impulse_joints;
+            progress.collision_geometry = gpu.collision_geometry();
             progress.multibodies = counts.multibodies;
             progress.multibody_dofs = counts.multibody_dofs;
             progress.multibody_joints = self
@@ -1234,7 +1235,11 @@ fn build_rigid_body(desc: &BodyDescription) -> Result<RigidBody, String> {
         .build())
 }
 
-fn build_collider(entity: Entity, material: NexusCollider) -> Result<(Collider, Pose), String> {
+fn build_collider(
+    entity: Entity,
+    material: &NexusCollider,
+    body: NexusRigidBody,
+) -> Result<(Collider, Pose), String> {
     if !material.density.is_finite()
         || material.density < 0.0
         || !material.friction.is_finite()
@@ -1250,9 +1255,9 @@ fn build_collider(entity: Entity, material: NexusCollider) -> Result<(Collider, 
     let capsule = |half_height: f32, radius: f32| {
         half_height.is_finite() && half_height > 0.0 && radius.is_finite() && radius > 0.0
     };
-    let collider = match material.shape {
-        NexusColliderShape::Ball { radius } if radius.is_finite() && radius > 0.0 => {
-            ColliderBuilder::ball(radius)
+    let collider = match &material.shape {
+        NexusColliderShape::Ball { radius } if radius.is_finite() && *radius > 0.0 => {
+            ColliderBuilder::ball(*radius)
         }
         NexusColliderShape::Cuboid { half_extents }
             if half_extents.is_finite() && half_extents.min_element() > 0.0 =>
@@ -1262,11 +1267,19 @@ fn build_collider(entity: Entity, material: NexusCollider) -> Result<(Collider, 
         NexusColliderShape::CapsuleY {
             half_height,
             radius,
-        } if capsule(half_height, radius) => ColliderBuilder::capsule_y(half_height, radius),
+        } if capsule(*half_height, *radius) => ColliderBuilder::capsule_y(*half_height, *radius),
         NexusColliderShape::CapsuleZ {
             half_height,
             radius,
-        } if capsule(half_height, radius) => ColliderBuilder::capsule_z(half_height, radius),
+        } if capsule(*half_height, *radius) => ColliderBuilder::capsule_z(*half_height, *radius),
+        NexusColliderShape::Shared(geometry) => {
+            if geometry.requires_fixed_body() && body != NexusRigidBody::Fixed {
+                return Err(format!(
+                    "Nexus trimesh collider {entity} requires a fixed body"
+                ));
+            }
+            ColliderBuilder::new(geometry.shape().clone())
+        }
         _ => return Err(format!("invalid collider dimensions for {entity}")),
     };
     Ok((
@@ -1288,7 +1301,10 @@ fn prepare_free_body(desc: &BodyDescription) -> Result<(RigidBody, Collider, Pos
     let body = build_rigid_body(desc)?;
     let (collider, local_pose) = build_collider(
         desc.entity,
-        desc.collider.expect("free body has one inline collider"),
+        desc.collider
+            .as_ref()
+            .expect("free body has one inline collider"),
+        desc.body,
     )?;
     Ok((body, collider, local_pose))
 }
@@ -1301,8 +1317,8 @@ struct PreparedSealedBody {
 fn prepare_sealed_body(desc: &BodyDescription) -> Result<PreparedSealedBody, String> {
     let body = build_rigid_body(desc)?;
     let mut colliders = Vec::with_capacity(desc.collider_count());
-    if let Some(material) = desc.collider {
-        let (mut collider, pose) = build_collider(desc.entity, material)?;
+    if let Some(material) = &desc.collider {
+        let (mut collider, pose) = build_collider(desc.entity, material, desc.body)?;
         collider.set_position(pose);
         colliders.push(collider);
     }
@@ -1321,7 +1337,7 @@ fn prepare_sealed_body(desc: &BodyDescription) -> Result<PreparedSealedBody, Str
             Vector::from_array(local.translation.to_array()),
             Rotation::from_array(local.rotation.to_array()),
         );
-        let (mut collider, shape_pose) = build_collider(child.entity, child.collider)?;
+        let (mut collider, shape_pose) = build_collider(child.entity, &child.collider, desc.body)?;
         collider.set_position(child_pose * shape_pose);
         colliders.push(collider);
     }
@@ -1430,6 +1446,38 @@ mod tests {
         assert!(prepare_sealed_body(&root).is_err());
         assert!(slots.plan(vec![root], &[], 2).is_err());
         assert_eq!(slots.in_slot.len(), 1);
+    }
+
+    #[test]
+    fn shared_surface_preflight_distinguishes_geometry_and_capacity() {
+        let mut world = World::new();
+        let mut body = description(&mut world);
+        let vertices = vec![Vec3::ZERO, Vec3::X, Vec3::Z];
+        assert_eq!(
+            crate::NexusCollisionGeometry::trimesh(
+                vertices.clone(),
+                vec![[0, 1, 3]],
+                crate::TriMeshFlags::MERGE_DUPLICATE_VERTICES,
+            )
+            .unwrap_err(),
+            "Nexus trimesh index is out of bounds",
+        );
+        let terrain = crate::NexusCollisionGeometry::trimesh(
+            vertices,
+            vec![[0, 1, 2]],
+            crate::TriMeshFlags::MERGE_DUPLICATE_VERTICES,
+        )
+        .unwrap();
+        let terrain_clone = terrain.clone();
+        assert_eq!(terrain, terrain_clone);
+        body.collider = Some(NexusCollider::shared(terrain));
+        assert!(body.has_shared_geometry());
+        let error = prepare_sealed_body(&body).err().unwrap();
+        assert!(error.contains("requires a fixed body"));
+        body.body = NexusRigidBody::Fixed;
+        assert!(prepare_sealed_body(&body).is_ok());
+        let error = BodySlots::default().plan(vec![body], &[], 0).err().unwrap();
+        assert!(error.contains("body reservation exceeded"));
     }
 
     #[test]

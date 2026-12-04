@@ -23,7 +23,8 @@ mod test_small_multibody_solver;
 #[cfg(feature = "dim3")]
 pub use rbd_state::RbdSnapshot;
 pub use rbd_state::{
-    DebugContact, DebugLbvhNode, RbdCapacities, RbdGraphKey, RbdResizePolicy, RbdState, RunStats,
+    CollisionGeometryStats, DebugContact, DebugLbvhNode, RbdCapacities, RbdGraphKey,
+    RbdResizePolicy, RbdState, RunStats,
 };
 pub use rbd_step::RbdPipeline;
 

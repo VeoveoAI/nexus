@@ -84,7 +84,7 @@ fn setup(
                 let mut parent = commands
                     .spawn((
                         NexusRigidBody::Fixed,
-                        collider,
+                        collider.clone(),
                         Transform::from_xyz(x, y, z),
                         NexusVisual::default(),
                         Mesh3d(cube.clone()),
@@ -98,7 +98,7 @@ fn setup(
                     let child = commands
                         .spawn((
                             NexusRigidBody::Dynamic,
-                            collider,
+                            collider.clone(),
                             Transform::from_xyz(x, y, z + (index + 1) as f32 * SHIFT),
                             NexusVisual::default(),
                             Mesh3d(cube.clone()),

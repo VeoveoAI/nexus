@@ -5,12 +5,14 @@ use crate::dynamics::GpuImpulseJointSet;
 #[cfg(feature = "dim3")]
 use crate::dynamics::GpuMultibodySet;
 use crate::math::{Pose, Vector};
+use crate::parry::shape::{SharedShape, TypedShape};
 use crate::queries::GpuColliderMaterial;
 use crate::shaders::broad_phase::ContactPlan;
 use crate::shaders::dynamics::{
     LocalMassProperties as GpuLocalMassProperties, RbdSimParams, Velocity as GpuVelocity,
     WorldMassProperties as GpuWorldMassProperties,
 };
+use crate::shaders::shapes::Shape;
 use crate::shaders::utils::BatchIndices;
 use crate::utils::PrefixSumWorkspace;
 
@@ -27,6 +29,47 @@ use {
     crate::shapes::shape_from_parry,
     std::collections::HashMap,
 };
+
+#[derive(Default)]
+struct PackedGeometry {
+    buffers: ShapeBuffers,
+    geometry: HashMap<usize, Shape>,
+    collider_references: usize,
+}
+
+impl PackedGeometry {
+    fn push(&mut self, shared: &SharedShape) -> Shape {
+        let shape = shared.as_ref();
+        let buffered = match shape.as_typed_shape() {
+            TypedShape::Polyline(_) | TypedShape::TriMesh(_) => true,
+            #[cfg(feature = "dim2")]
+            TypedShape::ConvexPolygon(_) => true,
+            #[cfg(feature = "dim3")]
+            TypedShape::ConvexPolyhedron(_) => true,
+            _ => false,
+        };
+        if !buffered {
+            return shape_from_parry(shape, &mut self.buffers).expect("Unsupported shape");
+        }
+
+        // All colliders in the source batches stay alive for conversion.
+        // Their immutable local geometry can share one GPU descriptor.
+        let key = std::sync::Arc::as_ptr(&shared.0) as *const () as usize;
+        self.collider_references += 1;
+        *self.geometry.entry(key).or_insert_with(|| {
+            shape_from_parry(shape, &mut self.buffers).expect("Unsupported shape")
+        })
+    }
+
+    fn stats(&self) -> CollisionGeometryStats {
+        CollisionGeometryStats {
+            packed_shapes: self.geometry.len(),
+            collider_references: self.collider_references,
+            vertex_elements: self.buffers.vertices.len(),
+            index_elements: self.buffers.indices.len(),
+        }
+    }
+}
 
 impl RbdState {
     /// Creates a new GPU physics state from per-environment Rapier data structures.
@@ -153,11 +196,7 @@ impl RbdState {
         // parents + one synthetic body per parentless collider). Used to assert
         // the equal-topology invariant and to set `BatchIndices::bodies_len`.
         let mut all_env_body_counts: Vec<usize> = Vec::new();
-        let mut shape_buffers = ShapeBuffers::default();
-        // A `SharedShape` cloned across envs (e.g. shared terrain) is
-        // serialized into `shape_buffers` once, keyed by its parry data
-        // pointer, and every clone reuses the resulting `Shape` descriptor.
-        let mut trimesh_cache: HashMap<usize, crate::shaders::shapes::Shape> = HashMap::new();
+        let mut packed_geometry = PackedGeometry::default();
         let mut joint_envs: Vec<(
             &ImpulseJointSet,
             HashMap<crate::rapier::dynamics::RigidBodyHandle, u32>,
@@ -306,24 +345,7 @@ impl RbdState {
                     }
                 };
 
-                let gpu_shape = match co.shape().as_typed_shape() {
-                    crate::parry::shape::TypedShape::TriMesh(tm) => {
-                        let key = tm as *const _ as *const u8 as usize;
-                        match trimesh_cache.get(&key) {
-                            Some(&s) => s,
-                            None => {
-                                let s = shape_from_parry(co.shape(), &mut shape_buffers)
-                                    .expect("Unsupported shape");
-                                trimesh_cache.insert(key, s);
-                                s
-                            }
-                        }
-                    }
-                    _ => {
-                        shape_from_parry(co.shape(), &mut shape_buffers).expect("Unsupported shape")
-                    }
-                };
-                all_shapes.push(gpu_shape);
+                all_shapes.push(packed_geometry.push(co.shared_shape()));
                 all_collider_local_poses.push(collider_local_pose);
                 all_collision_groups.push(co.collision_groups());
                 all_collider_materials.push(collider_material_from_rapier(co));
@@ -409,6 +431,9 @@ impl RbdState {
                  (env {env} has {count}, env 0 has {num_bodies})"
             );
         }
+
+        let collision_geometry = packed_geometry.stats();
+        let mut shape_buffers = packed_geometry.buffers;
 
         // NOTE: GPU doesn't like empty storage buffer bindings so add dummy data
         //       instead of leaving them empty (which is fine considering they are
@@ -852,6 +877,7 @@ impl RbdState {
             .unwrap(),
             vertex_buffers,
             index_buffers,
+            collision_geometry,
             shapes,
             collider_local_poses,
             collider_parent,
@@ -930,5 +956,42 @@ impl RbdState {
                 constraints_pending_colors,
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod packed_geometry_tests {
+    use super::*;
+
+    #[test]
+    fn shared_buffers_pack_once_per_geometry_allocation() {
+        let create = || SharedShape::polyline(vec![Point::ZERO, Point::X, Point::Y], None);
+        let geometry = create();
+        let mut packed = PackedGeometry::default();
+        let first = packed.push(&geometry);
+        let once = packed.stats();
+        let reused = packed.push(&geometry.clone());
+        assert_eq!(
+            reused.a.to_array().map(f32::to_bits),
+            first.a.to_array().map(f32::to_bits)
+        );
+        assert_eq!(packed.stats().vertex_elements, once.vertex_elements);
+        assert_eq!(packed.stats().index_elements, once.index_elements);
+
+        let independent = create();
+        let second = packed.push(&independent);
+        assert_ne!(
+            second.a.to_array().map(f32::to_bits),
+            first.a.to_array().map(f32::to_bits)
+        );
+        assert_eq!(
+            packed.stats(),
+            CollisionGeometryStats {
+                packed_shapes: 2,
+                collider_references: 3,
+                vertex_elements: once.vertex_elements * 2,
+                index_elements: once.index_elements * 2,
+            }
+        );
     }
 }

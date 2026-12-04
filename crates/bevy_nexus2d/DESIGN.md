@@ -82,6 +82,19 @@ The reservations are 4,003 bodies, 12,003 colliders and 40,000 pairs. Exact
 probes name the bodies at `(column, row)` coordinates `(10, 0)`, `(10, 1)`,
 `(10, 100)` and `(10, 199)`.
 
+A `NexusCollisionGeometry` is an owned, validated immutable Parry shape
+shared by cloning a collider descriptor. `NexusCollider` and
+`NexusColliderShape` implement `Clone`. The primitive cases stay inline.
+Shared geometry requires a sealed startup topology. Surface meshes/polylines
+are fixed colliders. The preflight rejects unsupported shapes, invalid
+geometry and capacity violations before building the solver state. The
+finalized `RbdState::from_rapier` path uploads local vertices and indices as
+read-only storage, shares ranges by Parry allocation identity, and keeps
+the transform and contact state per collider. It records packed and
+referenced shape counts and logical element counts once at startup.
+Both terrain examples reserve 200,000 pair candidates for fixed-budget
+execution.
+
 The Polyline gallery example ports the upstream fixed 40-point terrain
 and 30,000 falling bodies. Immutable polyline and seeded convex geometry
 can be prepared once and shared by authored colliders. The finalization

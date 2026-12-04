@@ -64,7 +64,7 @@ fn setup(
         let child = commands
             .spawn((
                 NexusRigidBody::Dynamic,
-                collider,
+                collider.clone(),
                 Transform::from_xyz(index as f32 * LINK_LENGTH, 0.0, 0.0),
                 NexusVisual::default(),
                 Mesh3d(link_mesh.clone()),

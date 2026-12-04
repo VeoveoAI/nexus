@@ -545,6 +545,19 @@ fixed ticks. Finite playback probes continue to own their clock.
 
 ### Shared immutable terrain geometry
 
+A `NexusCollisionGeometry` is an owned, validated immutable Parry shape
+shared by cloning a collider descriptor. `NexusCollider` and
+`NexusColliderShape` implement `Clone`. The primitive cases stay inline.
+Shared geometry requires a sealed startup topology. Surface meshes/polylines
+are fixed colliders. The preflight rejects unsupported shapes, invalid
+geometry and capacity violations before building the solver state. The
+finalized `RbdState::from_rapier` path uploads local vertices and indices as
+read-only storage, shares ranges by Parry allocation identity, and keeps
+the transform and contact state per collider. It records packed and
+referenced shape counts and logical element counts once at startup.
+Both terrain examples reserve 200,000 pair candidates for fixed-budget
+execution.
+
 The Trimesh example ports the upstream seeded hulls, primitives and fixed
 triangulated heightfield. Immutable collision geometry is prepared once and
 shared by ECS collider entities. Changes to that shared geometry require

@@ -80,6 +80,22 @@ Compound colliders reports 4,003 bodies, 12,003 colliders, a 40,000-pair
 reservation and four named body-origin samples. Try
 `--probe-ticks 1,2,60,240,600` to measure its falling rows and early contacts.
 
+[Polyline](examples/polyline.rs) drops 30,000 squares, capsules,
+seeded convex polygons and balls onto the upstream folded terrain. It
+reserves 200,000 pairs. Its visible rounded stroke follows the solver's
+0.4 m radius around each segment.
+
+```sh
+cargo run --locked --release -p bevy_nexus2d --features gallery --example polyline -- --probe-ticks 1,2,3,15,30,60,120,240,300,600
+```
+
+Prepare a `NexusCollisionGeometry` once for each convex polygon or fixed
+polyline. Use `NexusCollider::shared(geometry)` and clone the descriptor
+to reuse it. `NexusCollider` and `NexusColliderShape` implement `Clone`.
+Shared-geometry worlds seal at the first tick. The gallery's
+`collision_geometry` status reports the actual shared packing counts.
+Bevy visual meshes remain independently authored.
+
 Browser build and checkout instructions use the same gallery page.
 
 ```sh

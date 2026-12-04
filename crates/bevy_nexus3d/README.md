@@ -185,6 +185,24 @@ check still reports an error if convergence is unconfirmed.
 cargo run --locked --release -p bevy_nexus3d --features gallery --example pyramid -- --probe-ticks 1,60,240,600
 ```
 
+[Trimesh](examples/trimesh.rs) drops 14,200 cylinders, boxes, cones,
+capsules, spheres and seeded hulls onto the upstream triangulated
+heightfield. Its fixed reservation is 200,000 pairs. It uses Coulomb
+friction for tick one and Simplified friction from tick two.
+
+```sh
+cargo run --locked --release -p bevy_nexus3d --features gallery --example trimesh -- --probe-ticks 1,2,3,15,30,60,120,240,300,600
+```
+
+Prepare a `NexusCollisionGeometry` once for an immutable hull or fixed
+triangle mesh, then use `NexusCollider::shared(geometry)` at startup. Clone
+the collider descriptor when reusing it. `NexusCollider` and
+`NexusColliderShape` implement `Clone`. Shared-geometry worlds seal at the
+first tick. Each collider keeps its own body and material, and GPU
+geometry ranges are reused for clones. The gallery's
+`collision_geometry` status reports the packing counts. Mesh visuals
+use ordinary Bevy mesh assets.
+
 Use `-- --probe-ticks 1,2,3,999,1000 --fixed-per-frame 4 --screenshot /tmp/dynamic.png`
 for a finite native Dynamic insertion run. The examples emit a
 `NEXUS_GALLERY_REPORT` with actual checkpoint receipts, selected poses,

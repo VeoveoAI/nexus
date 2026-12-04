@@ -10,7 +10,10 @@ use bevy::{
 };
 use nexus_rbd3d::rapier::dynamics::GenericJoint;
 
-use crate::{FrictionModel, NexusInteractions, NexusPhysicsSettings, NexusPointSpring};
+use crate::{
+    FrictionModel, NexusCollisionGeometry, NexusInteractions, NexusPhysicsSettings,
+    NexusPointSpring,
+};
 use nexus_rbd3d::rapier::{dynamics::CoefficientCombineRule, geometry::InteractionGroups};
 
 #[cfg(feature = "mpm")]
@@ -26,19 +29,20 @@ pub enum NexusRigidBody {
     Dynamic,
 }
 
-/// Shapes supported by the incremental rigid-body path.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Inline primitives and prepared, shared geometry.
+#[derive(Clone, Debug, PartialEq)]
 pub enum NexusColliderShape {
     Ball { radius: f32 },
     Cuboid { half_extents: Vec3 },
     CapsuleY { half_height: f32, radius: f32 },
     CapsuleZ { half_height: f32, radius: f32 },
+    Shared(NexusCollisionGeometry),
 }
 
 /// Collider geometry and material. Dimensions do not inherit visual scale.
 /// On a body root, the local pose is relative to the body. On a collider
 /// child, it is relative to that child's initial local Transform.
-#[derive(Clone, Copy, Component, Debug, PartialEq)]
+#[derive(Clone, Component, Debug, PartialEq)]
 #[component(immutable)]
 pub struct NexusCollider {
     pub shape: NexusColliderShape,
@@ -72,6 +76,11 @@ impl NexusCollider {
             half_height,
             radius,
         })
+    }
+
+    /// Create a collider that reuses prepared geometry in a sealed scene.
+    pub fn shared(geometry: NexusCollisionGeometry) -> Self {
+        Self::new(NexusColliderShape::Shared(geometry))
     }
 
     fn new(shape: NexusColliderShape) -> Self {
@@ -128,7 +137,7 @@ pub struct NexusJoint {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, SystemSet)]
 pub struct NexusFixedInput;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ChildCollider {
     pub entity: Entity,
     pub collider: NexusCollider,
@@ -152,6 +161,12 @@ pub(crate) struct BodyDescription {
 impl BodyDescription {
     pub fn collider_count(&self) -> usize {
         usize::from(self.collider.is_some()) + self.child_colliders.len()
+    }
+
+    pub fn has_shared_geometry(&self) -> bool {
+        self.collider
+            .as_ref()
+            .is_some_and(|c| matches!(c.shape, NexusColliderShape::Shared(_)))
     }
 
     pub fn has_collider_children(&self) -> bool {
@@ -385,8 +400,8 @@ fn seal_tick(
     // authoring data and unrelated root edits must not promote them.
     for entity in std::mem::take(&mut dirty.changed_colliders) {
         let previous = dirty.collider_children.remove(&entity);
-        if let Some((owner, _)) = previous {
-            dirty.mark(owner);
+        if let Some((owner, _)) = &previous {
+            dirty.mark(*owner);
         }
         if let Ok((collider, transform, child_of)) = collider_children.get(entity)
             && bodies.contains(child_of.parent())
@@ -403,7 +418,7 @@ fn seal_tick(
                     owner,
                     ChildCollider {
                         entity,
-                        collider: *collider,
+                        collider: collider.clone(),
                         local_pose: retained_transform,
                     },
                 ),
@@ -435,15 +450,15 @@ fn seal_tick(
                 if let Some((owner, description)) = cached_children.get(&child)
                     && *owner == entity
                 {
-                    return Some(*description);
+                    return Some(description.clone());
                 }
                 let (collider, local_pose, _) = collider_children.get(child).ok()?;
                 let description = ChildCollider {
                     entity: child,
-                    collider: *collider,
+                    collider: collider.clone(),
                     local_pose: *local_pose,
                 };
-                cached_children.insert(child, (entity, description));
+                cached_children.insert(child, (entity, description.clone()));
                 Some(description)
             })
             .collect();
@@ -454,7 +469,7 @@ fn seal_tick(
         captures.push(BodyDescription {
             entity,
             body: *body,
-            collider: collider.copied(),
+            collider: collider.cloned(),
             child_colliders,
             initial_pose: *initial_pose,
             visual: visual.copied(),
@@ -669,7 +684,7 @@ mod tests {
         let inline = NexusCollider::ball(0.5);
         let original = app
             .world_mut()
-            .spawn((NexusRigidBody::Dynamic, inline))
+            .spawn((NexusRigidBody::Dynamic, inline.clone()))
             .id();
         let target = app.world_mut().spawn(NexusRigidBody::Dynamic).id();
         let local = Transform::from_xyz(2.0, 0.0, 0.0);

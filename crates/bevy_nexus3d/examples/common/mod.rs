@@ -224,6 +224,14 @@ fn report(
     mut ui: ReportUi,
 ) {
     let progress = status.progress();
+    let collision_geometry = || {
+        serde_json::json!({
+            "packed_shapes": progress.collision_geometry.packed_shapes,
+            "collider_references": progress.collision_geometry.collider_references,
+            "vertex_elements": progress.collision_geometry.vertex_elements,
+            "index_elements": progress.collision_geometry.index_elements,
+        })
+    };
     if let Some(error) = progress
         .error
         .as_ref()
@@ -346,6 +354,7 @@ fn report(
                 "gpu_step_timing": gpu_step,
                 "diagnostics": ui.diagnostics.snapshot(),
                 "observation": observation,
+                "collision_geometry": collision_geometry(),
             }));
             example.wait = None;
             if example.receipts.len() < example.checkpoints.len() {
@@ -410,6 +419,7 @@ fn report(
         "wall_frame_delta_ms": wall_frame_delta_ms,
         "clock_frame_delta_ms": clock_frame_delta_ms,
         "observation": observation,
+        "collision_geometry": collision_geometry(),
         "interaction": ui.interactions.as_ref().map(|data| data.status()),
     });
     #[cfg(target_arch = "wasm32")]

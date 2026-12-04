@@ -284,6 +284,18 @@ impl ColoringDispatch {
     }
 }
 
+/// Immutable geometry packed in the finalized GPU world's shared storage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CollisionGeometryStats {
+    /// Unique buffered shapes, keyed by their shared Parry allocation.
+    pub packed_shapes: usize,
+    /// Colliders referencing buffered shapes, across all batches.
+    pub collider_references: usize,
+    /// Logical elements, excluding dummy bindings for empty buffers.
+    pub vertex_elements: usize,
+    pub index_elements: usize,
+}
+
 /// GPU-resident physics simulation state containing all rigid bodies, shapes, and solver data.
 ///
 /// Holds all the buffers needed for a complete physics simulation on the GPU
@@ -319,6 +331,7 @@ pub struct RbdState {
     pub(super) hubs: HubState,
     pub(super) vertex_buffers: Tensor<PaddedVector>,
     pub(super) index_buffers: Tensor<u32>,
+    pub(super) collision_geometry: CollisionGeometryStats,
     pub(super) shapes: Tensor<Shape>,
     /// Per-collider local pose, relative to its parent rigid-body.
     pub(super) collider_local_poses: Tensor<Pose>,
@@ -961,9 +974,13 @@ impl RbdState {
         self.multibodies.constraint_caps_dirty = false;
     }
 
-    /// Returns a reference to the GPU buffer containing collision shapes.
-    ///
-    /// Each shape corresponds to one rigid body in the simulation.
+    /// Finalized local-geometry packing counts. Primitive-only incremental
+    /// worlds have no buffered shapes and report zeros.
+    pub fn collision_geometry(&self) -> CollisionGeometryStats {
+        self.collision_geometry
+    }
+
+    /// GPU buffer of shape descriptors indexed by collider.
     pub fn shapes(&self) -> &Tensor<Shape> {
         &self.shapes
     }

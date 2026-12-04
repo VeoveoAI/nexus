@@ -8,7 +8,7 @@ publish = false
 
 [features]
 gpu-timing = ["bevy_nexus_shared/timing"]
-gallery = ["gpu-timing", "bevy/bevy_winit", "bevy/x11", "bevy_nexus_shared/pan-input"]
+gallery = ["gpu-timing", "bevy/bevy_winit", "bevy/x11", "bevy_nexus_shared/pan-input", "dep:oorandom"]
 
 [[example]]
 name = "dam-break"
@@ -30,6 +30,11 @@ name = "compound-colliders-2d"
 path = "examples/compound_colliders_2d.rs"
 required-features = ["gallery"]
 
+[[example]]
+name = "polyline"
+path = "examples/polyline.rs"
+required-features = ["gallery"]
+
 [dependencies]
 bevy = { version = "=0.20.1", default-features = false, features = [
     "std", "async_executor", "bevy_asset", "bevy_camera", "bevy_core_pipeline",
@@ -39,6 +44,7 @@ bytemuck.workspace = true
 bevy_nexus_shared.workspace = true
 khal = { workspace = true, features = ["webgpu"] }
 nexus2d = { workspace = true, features = ["rbd", "mpm", "webgpu"] }
+oorandom = { workspace = true, optional = true }
 web-time.workspace = true
 wgpu = { version = "30", default-features = false, features = ["wgsl"] }
 

@@ -279,6 +279,7 @@ impl RbdState {
             collider_world_poses: Tensor::vector(backend, &all_poses, rw).unwrap(),
             vertex_buffers,
             index_buffers,
+            collision_geometry: Default::default(),
             shapes,
             collider_local_poses,
             collider_parent,

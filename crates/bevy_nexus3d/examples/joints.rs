@@ -87,6 +87,7 @@ impl Assembly<'_, '_, '_> {
                 Vec3::ONE,
                 Quat::from_rotation_x(FRAC_PI_2),
             ),
+            NexusColliderShape::Shared(_) => unreachable!("joint fixture uses inline primitives"),
         };
         let (body, material) = if fixed {
             (NexusRigidBody::Fixed, self.fixed.clone())
@@ -205,7 +206,7 @@ impl Assembly<'_, '_, '_> {
         let shift = Vec3::Z * 6.0;
         let base = self.cube(origin, true, 0.1);
         let platform = NexusCollider::cuboid(Vec3::new(4.0, 0.2, 2.0));
-        let first = self.body(origin + shift, false, platform);
+        let first = self.body(origin + shift, false, platform.clone());
         let second = self.body(origin + 2.0 * shift, false, platform);
         self.joint(
             base,
@@ -225,7 +226,11 @@ impl Assembly<'_, '_, '_> {
             friction: 1.0,
             ..NexusCollider::cuboid(Vec3::splat(0.6))
         };
-        self.body(origin + shift + Vec3::new(-2.0, 4.0, 0.0), false, falling);
+        self.body(
+            origin + shift + Vec3::new(-2.0, 4.0, 0.0),
+            false,
+            falling.clone(),
+        );
         self.body(
             origin + 2.0 * shift + Vec3::new(2.0, 16.0, 0.0),
             false,
@@ -270,7 +275,11 @@ impl Assembly<'_, '_, '_> {
         for k in 0..9 {
             for i in 0..9 {
                 let pinned = i == 0 && (k % 4 == 0 || k == 8);
-                let child = self.body(Vec3::new(k as f32, 0.0, i as f32 * 2.0), pinned, capsule);
+                let child = self.body(
+                    Vec3::new(k as f32, 0.0, i as f32 * 2.0),
+                    pinned,
+                    capsule.clone(),
+                );
                 columns[k][i] = child;
                 if i > 0 {
                     self.joint(

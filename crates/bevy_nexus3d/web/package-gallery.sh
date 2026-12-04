@@ -14,7 +14,7 @@ done
 mkdir -p "$gallery_destination"
 for gallery_example in dynamic-insertion dynamic-insertion-2d joints \
     multibody-pendulum prismatic-joints dam-break sand-emitter box-pile \
-    joint-lattice compound-colliders compound-colliders-2d pyramid; do
+    joint-lattice compound-colliders compound-colliders-2d pyramid trimesh polyline; do
     gallery_page="$gallery_destination/$gallery_example"
     wasm-bindgen --target web --no-typescript --out-name nexus_gallery \
         --out-dir "$gallery_page" \

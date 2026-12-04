@@ -34,9 +34,12 @@ use nexus2d::{
     },
 };
 
+mod collision_geometry;
 mod observation;
 mod presentation;
 
+pub use collision_geometry::NexusCollisionGeometry;
+pub use nexus2d::rbd::pipeline::CollisionGeometryStats;
 pub use nexus2d::{
     mpm::solver::{Particle, ParticleModel},
     rapier::prelude::{CoefficientCombineRule, Group, InteractionGroups, InteractionTestMode},
@@ -52,7 +55,7 @@ pub enum NexusRigidBody {
     Dynamic,
 }
 
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[derive(Component, Clone, Debug, PartialEq)]
 #[component(immutable)]
 /// A planar shape on its body root or a direct collider child.
 /// Child entities supply a unit-scale XY `Transform` and use the sealed startup layout.
@@ -68,10 +71,12 @@ pub struct NexusCollider {
     pub local_angle: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum NexusColliderShape {
     Rectangle { half_extents: Vec2 },
     Ball { radius: f32 },
+    CapsuleY { half_height: f32, radius: f32 },
+    Shared(NexusCollisionGeometry),
 }
 
 impl NexusCollider {
@@ -81,6 +86,18 @@ impl NexusCollider {
 
     pub fn ball(radius: f32) -> Self {
         Self::new(NexusColliderShape::Ball { radius })
+    }
+
+    pub fn capsule_y(half_height: f32, radius: f32) -> Self {
+        Self::new(NexusColliderShape::CapsuleY {
+            half_height,
+            radius,
+        })
+    }
+
+    /// Create a collider that reuses prepared geometry in a sealed scene.
+    pub fn shared(geometry: NexusCollisionGeometry) -> Self {
+        Self::new(NexusColliderShape::Shared(geometry))
     }
 
     fn new(shape: NexusColliderShape) -> Self {
@@ -198,6 +215,7 @@ pub struct NexusPhysicsProgress {
     pub submitted_tick: u64,
     pub active_bodies: usize,
     pub active_colliders: u32,
+    pub collision_geometry: CollisionGeometryStats,
     pub additions: u64,
     pub removals: u64,
     pub moved_slots: u64,
@@ -305,7 +323,7 @@ struct Body {
     topology: BodyTopology,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct ChildCollider {
     entity: Entity,
     collider: NexusCollider,
@@ -327,7 +345,12 @@ impl BodyTopology {
     }
 
     fn requires_sealed_world(&self) -> bool {
-        self.boundary.is_some() || !self.children.is_empty()
+        self.boundary.is_some()
+            || !self.children.is_empty()
+            || self
+                .collider
+                .as_ref()
+                .is_some_and(|c| matches!(c.shape, NexusColliderShape::Shared(_)))
     }
 }
 
@@ -525,7 +548,7 @@ impl Authored<'_, '_> {
             relation.parent(),
             ChildCollider {
                 entity,
-                collider: *collider,
+                collider: collider.clone(),
                 transform: *transform,
             },
         ))
@@ -545,10 +568,10 @@ impl Authored<'_, '_> {
                 if let Some((owner, descriptor)) = cached.get(&child)
                     && *owner == entity
                 {
-                    return Some(*descriptor);
+                    return Some(descriptor.clone());
                 }
                 let (owner, descriptor) = self.child(child)?;
-                cached.insert(child, (owner, descriptor));
+                cached.insert(child, (owner, descriptor.clone()));
                 Some(descriptor)
             })
             .collect();
@@ -560,7 +583,7 @@ impl Authored<'_, '_> {
             transform: *transform,
             topology: BodyTopology {
                 kind: *kind,
-                collider: inline.copied(),
+                collider: inline.cloned(),
                 children,
                 parented,
                 boundary: boundary.copied(),
@@ -573,8 +596,8 @@ fn refresh_collider_children(topology: &mut AuthoredTopology, authored: &Authore
     let mut dirty = std::mem::take(&mut topology.dirty_collider_children);
     for child in dirty.drain() {
         let previous = topology.collider_children.remove(&child);
-        if let Some((owner, _)) = previous {
-            topology.mark_body(owner);
+        if let Some((owner, _)) = &previous {
+            topology.mark_body(*owner);
         }
         if let Some((owner, mut descriptor)) = authored.child(child)
             && authored.bodies.contains(owner)
@@ -892,6 +915,7 @@ fn build_body(body: &Body) -> Result<(RigidBody, RbdCoupling), String> {
     };
     let has_mass = topology
         .collider
+        .as_ref()
         .is_some_and(|collider| collider.density > 0.0)
         || topology
             .children
@@ -925,7 +949,11 @@ fn build_body(body: &Body) -> Result<(RigidBody, RbdCoupling), String> {
     Ok((builder.pose(pose).build(), coupling))
 }
 
-fn build_collider(entity: Entity, shape: NexusCollider) -> Result<Collider, String> {
+fn build_collider(
+    entity: Entity,
+    shape: &NexusCollider,
+    body: NexusRigidBody,
+) -> Result<Collider, String> {
     if !shape.friction.is_finite()
         || shape.friction < 0.0
         || !shape.density.is_finite()
@@ -935,14 +963,32 @@ fn build_collider(entity: Entity, shape: NexusCollider) -> Result<Collider, Stri
     {
         return Err(format!("invalid planar collider {entity}"));
     }
-    let collider = match shape.shape {
+    let collider = match &shape.shape {
         NexusColliderShape::Rectangle { half_extents }
             if half_extents.is_finite() && half_extents.min_element() > 0.0 =>
         {
             ColliderBuilder::cuboid(half_extents.x, half_extents.y)
         }
-        NexusColliderShape::Ball { radius } if radius.is_finite() && radius > 0.0 => {
-            ColliderBuilder::ball(radius)
+        NexusColliderShape::Ball { radius } if radius.is_finite() && *radius > 0.0 => {
+            ColliderBuilder::ball(*radius)
+        }
+        NexusColliderShape::CapsuleY {
+            half_height,
+            radius,
+        } if half_height.is_finite()
+            && *half_height > 0.0
+            && radius.is_finite()
+            && *radius > 0.0 =>
+        {
+            ColliderBuilder::capsule_y(*half_height, *radius)
+        }
+        NexusColliderShape::Shared(geometry) => {
+            if geometry.requires_fixed_body() && body != NexusRigidBody::Fixed {
+                return Err(format!(
+                    "Nexus polyline collider {entity} requires a fixed body"
+                ));
+            }
+            ColliderBuilder::new(geometry.shape().clone())
         }
         _ => return Err(format!("invalid planar collider dimensions for {entity}")),
     }
@@ -962,7 +1008,9 @@ fn prepare_free_body(body: &Body) -> Result<(RigidBody, Collider, Pose), String>
         body.entity,
         body.topology
             .collider
+            .as_ref()
             .expect("free body needs an inline collider"),
+        body.topology.kind,
     )?;
     let local_pose = *collider.position();
     Ok((rigid_body, collider, local_pose))
@@ -977,8 +1025,8 @@ struct PreparedBody {
 fn prepare_sealed_body(body: &Body) -> Result<PreparedBody, String> {
     let (rigid, coupling) = build_body(body)?;
     let mut colliders = Vec::with_capacity(body.topology.collider_count());
-    if let Some(shape) = body.topology.collider {
-        colliders.push(build_collider(body.entity, shape)?);
+    if let Some(shape) = &body.topology.collider {
+        colliders.push(build_collider(body.entity, shape, body.topology.kind)?);
     }
     for child in &body.topology.children {
         let Some(local) = planar_pose(child.transform)
@@ -989,7 +1037,7 @@ fn prepare_sealed_body(body: &Body) -> Result<PreparedBody, String> {
                 child.entity
             ));
         };
-        let mut collider = build_collider(child.entity, child.collider)?;
+        let mut collider = build_collider(child.entity, &child.collider, body.topology.kind)?;
         collider.set_position(local * *collider.position());
         colliders.push(collider);
     }
@@ -1356,6 +1404,14 @@ impl Runtime {
             .as_ref()
             .expect("active planar RBD")
             .num_active_colliders();
+        if self.tick == 1 {
+            bridge.progress.collision_geometry = self
+                .state
+                .rbd
+                .as_ref()
+                .expect("active planar RBD")
+                .collision_geometry();
+        }
         bridge.progress.additions += body_additions as u64;
         bridge.progress.removals += body_removals as u64;
         bridge.progress.moved_slots += moved_slots;
@@ -1523,11 +1579,11 @@ mod tests {
         let collider = NexusCollider::rectangle(Vec2::ONE);
         let body = app
             .world_mut()
-            .spawn((NexusRigidBody::Fixed, collider))
+            .spawn((NexusRigidBody::Fixed, collider.clone()))
             .id();
         let other = app
             .world_mut()
-            .spawn((NexusRigidBody::Dynamic, collider))
+            .spawn((NexusRigidBody::Dynamic, collider.clone()))
             .id();
         let joint = NexusFixedJoint {
             first: body,
@@ -1541,15 +1597,15 @@ mod tests {
         app.add_systems(
             FixedUpdate,
             (move |mut commands: Commands| {
-                commands.spawn(collider);
+                commands.spawn(collider.clone());
                 commands
-                    .spawn((NexusRigidBody::Dynamic, collider))
+                    .spawn((NexusRigidBody::Dynamic, collider.clone()))
                     .despawn();
                 commands.spawn(joint).despawn();
                 commands
                     .entity(body)
                     .remove::<NexusCollider>()
-                    .insert(collider);
+                    .insert(collider.clone());
             })
             .in_set(NexusFixedInput),
         );
@@ -1612,6 +1668,42 @@ mod tests {
     }
 
     #[test]
+    fn shared_surface_preflight_distinguishes_geometry_and_capacity() {
+        assert_eq!(
+            NexusCollisionGeometry::polyline(vec![Vec2::ZERO, Vec2::X], Some(vec![[0, 2]]))
+                .unwrap_err(),
+            "Nexus polyline needs valid segment indices",
+        );
+        assert!(NexusCollisionGeometry::polyline(vec![Vec2::ZERO, Vec2::ZERO], None).is_err());
+        let geometry = NexusCollisionGeometry::polyline(vec![Vec2::ZERO, Vec2::X], None).unwrap();
+        assert_eq!(geometry, geometry.clone());
+        let collider = NexusCollider::shared(geometry);
+        let mut body = Body {
+            entity: Entity::PLACEHOLDER,
+            transform: Transform::default(),
+            topology: BodyTopology {
+                kind: NexusRigidBody::Dynamic,
+                collider: Some(collider),
+                children: Vec::new(),
+                parented: false,
+                boundary: None,
+            },
+        };
+        assert!(body.topology.requires_sealed_world());
+        let error = prepare_sealed_body(&body).err().unwrap();
+        assert!(error.contains("requires a fixed body"));
+        body.topology.kind = NexusRigidBody::Fixed;
+        assert!(prepare_sealed_body(&body).is_ok());
+        let settings = NexusPhysicsSettings {
+            collider_capacity: Some(0),
+            ..default()
+        };
+        let error =
+            validate_reservations(1, body.topology.collider_count(), &settings).unwrap_err();
+        assert!(error.contains("collider reservation exceeded"));
+    }
+
+    #[test]
     fn collider_local_pose_does_not_shift_the_body_origin() {
         let entity = World::new().spawn_empty().id();
         let collider = NexusCollider {
@@ -1624,7 +1716,7 @@ mod tests {
             transform: Transform::from_xyz(4.0, 5.0, 0.0),
             topology: BodyTopology {
                 kind: NexusRigidBody::Fixed,
-                collider: Some(collider),
+                collider: Some(collider.clone()),
                 children: Vec::new(),
                 parented: false,
                 boundary: None,
