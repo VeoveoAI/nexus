@@ -1,8 +1,6 @@
 //! The seeded upstream 4,000-box pile, with standard Bevy meshes and materials.
 
 use crate::common;
-#[path = "box_pile/grab.rs"]
-mod grab;
 
 use bevy::prelude::*;
 use bevy_nexus3d::{
@@ -23,7 +21,6 @@ pub(crate) fn run() -> AppExit {
             ..default()
         },
     );
-    grab::install(&mut app);
     app.add_systems(Startup, setup)
         .add_systems(
             FixedUpdate,

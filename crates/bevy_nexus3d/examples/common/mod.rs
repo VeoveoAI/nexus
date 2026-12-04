@@ -17,15 +17,20 @@ use bevy::{
 };
 use bevy_nexus_shared::{
     gallery::{
-        ColoringStats, GalleryDiagnostics, GalleryDiagnosticsPlugin, MultibodyContactStats,
-        ObservationStats, PhysicsStats,
+        ColoringStats, GalleryDiagnostics, GalleryDiagnosticsPlugin, GrabStats,
+        MultibodyContactStats, ObservationStats, PhysicsStats,
     },
-    navigation::{GalleryNavigationPlugin, GalleryPlayback, orbit_camera},
+    navigation::{
+        GalleryGrabGesture, GalleryGrabProbe, GalleryNavigationPlugin, GalleryPlayback,
+        orbit_camera,
+    },
 };
 use bevy_nexus3d::{
-    FrictionModel, NexusFixedInput, NexusInteractions, NexusPhysicsPlugin, NexusPhysicsSettings,
-    NexusPhysicsStatus, nexus_wgpu_settings,
+    FrictionModel, NexusFixedInput, NexusInteractionPlugin, NexusInteractions, NexusPhysicsPlugin,
+    NexusPhysicsSettings, NexusPhysicsStatus, nexus_wgpu_settings,
 };
+
+mod grab;
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
@@ -101,9 +106,14 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
     .init_resource::<Inspect>()
     .add_plugins((
         NexusPhysicsPlugin,
+        NexusInteractionPlugin,
         GalleryDiagnosticsPlugin,
         GalleryNavigationPlugin,
     ))
+    .insert_resource(GalleryGrabProbe(
+        option("inspect-grab").as_deref() == Some("true"),
+    ))
+    .add_systems(PreUpdate, grab::grab.in_set(GalleryGrabGesture))
     .add_systems(FixedUpdate, checkpoint.after(NexusFixedInput))
     .add_systems(Update, report);
 
@@ -302,6 +312,7 @@ fn report(
                     first_overflow_tick: audit.first_overflow_tick,
                 }),
         });
+    let interaction = ui.interactions.as_ref().map(|data| data.status());
     ui.diagnostics.record(PhysicsStats {
         authored_tick: example.authored_tick,
         submitted_tick: progress.submitted_tick,
@@ -336,6 +347,15 @@ fn report(
         gpu_solver_sample: progress.gpu_step,
         mapped_readback_bytes: progress.mapped_readback_bytes,
         observation: observation_stats,
+        grab: interaction.map(|status| GrabStats {
+            requests: status.pick_requests,
+            completed: status.pick_completions,
+            readback_bytes: status.pick_readback_bytes,
+            outcome: status.pick.map(|pick| pick.outcome),
+            holding_body: status
+                .spring
+                .is_some_and(|spring| spring.released_tick.is_none()),
+        }),
     });
     if let Some((tick, started)) = example.wait {
         if progress.submitted_tick > tick {
@@ -425,7 +445,7 @@ fn report(
         "clock_frame_delta_ms": clock_frame_delta_ms,
         "observation": observation,
         "collision_geometry": collision_geometry(),
-        "interaction": ui.interactions.as_ref().map(|data| data.status()),
+        "interaction": interaction,
     });
     #[cfg(target_arch = "wasm32")]
     STATUS.with_borrow_mut(|status| *status = report.to_string());

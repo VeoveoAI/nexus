@@ -18,7 +18,7 @@ use bevy::{
 use serde::Serialize;
 use web_time::Instant;
 
-use crate::timing::NexusGpuStepTiming;
+use crate::{interaction::PickOutcome, timing::NexusGpuStepTiming};
 
 #[derive(Default, Serialize)]
 pub struct PhysicsStats {
@@ -45,6 +45,16 @@ pub struct PhysicsStats {
     pub gpu_solver_sample: Option<NexusGpuStepTiming>,
     pub mapped_readback_bytes: u64,
     pub observation: Option<ObservationStats>,
+    pub grab: Option<GrabStats>,
+}
+
+#[derive(Serialize)]
+pub struct GrabStats {
+    pub requests: u64,
+    pub completed: u64,
+    pub readback_bytes: u64,
+    pub outcome: Option<PickOutcome>,
+    pub holding_body: bool,
 }
 
 #[derive(Serialize)]
@@ -155,6 +165,23 @@ impl Snapshot {
             "{rate}\n{execution} | {device}\nTick {tick} | {:.0} Hz fixed{paused}\nBodies {} | colliders {}\nJoints {joint_count} | particles {}\nNexus CPU step {cpu} | GPU {gpu}\nBevy Update {update} | Render {render}\nH HUD | D details | Space pause | N step",
             physics.fixed_hz, physics.bodies, physics.colliders, physics.particles,
         );
+        if let Some(grab) = &physics.grab {
+            let action = if grab.requests > grab.completed {
+                "picking"
+            } else if grab.holding_body {
+                "holding body"
+            } else {
+                "grab body"
+            };
+            let _ = write!(text, "\nShift+left drag | {action}");
+            if detail && grab.requests > 0 {
+                let _ = write!(
+                    text,
+                    " | picks {} | mapped {} B",
+                    grab.completed, grab.readback_bytes
+                );
+            }
+        }
         if detail {
             let entities = frame
                 .entity_count

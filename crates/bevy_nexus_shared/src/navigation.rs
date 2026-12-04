@@ -1,20 +1,18 @@
 use std::time::Duration;
 
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, input::InputSystems, prelude::*, window::PrimaryWindow};
 
 #[cfg(feature = "pan-input")]
-use bevy::camera_controller::pan_camera::{PanCamera, PanCameraPlugin};
+use bevy::{
+    camera_controller::pan_camera::{PanCamera, PanCameraPlugin},
+    picking::PickingSystems,
+};
 #[cfg(feature = "orbit-input")]
 use bevy::{
     camera_controller::pan_orbit_camera::prelude::{
         MinimalPanOrbitCameraPlugin, OrbitConstraint, PanOrbitCamera,
     },
-    ecs::system::SystemParam,
-    input::{
-        InputSystems,
-        mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollPixelsPerLine},
-    },
-    window::PrimaryWindow,
+    input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollPixelsPerLine},
 };
 
 /// Finite qualification runs own their clock and ignore playback input.
@@ -26,20 +24,81 @@ pub struct GalleryPlayback {
 pub struct GalleryNavigationPlugin;
 
 /// An optional gallery gesture can own the left mouse button before camera navigation.
-#[derive(Default, Resource)]
+#[derive(Default, PartialEq, Resource)]
 pub struct GalleryPointerCapture(pub bool);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
 pub struct GalleryCameraInput;
 
+/// Shared ordering for a scene's grab gesture before camera navigation.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
+pub struct GalleryGrabGesture;
+
+#[derive(SystemParam)]
+pub struct GalleryGrabPointer<'w, 's> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    buttons: Res<'w, ButtonInput<MouseButton>>,
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    playback: Res<'w, GalleryPlayback>,
+    capture: ResMut<'w, GalleryPointerCapture>,
+}
+
+impl GalleryGrabPointer<'_, '_> {
+    pub fn sample(&mut self) -> Option<(Vec2, bool)> {
+        let capture = self.playback.interactive
+            && self
+                .keys
+                .any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+            && self.buttons.pressed(MouseButton::Left);
+        self.capture.set_if_neq(GalleryPointerCapture(capture));
+        if !capture || self.keys.just_pressed(KeyCode::Escape) {
+            return None;
+        }
+        let window = self.windows.single().ok().filter(|window| window.focused)?;
+        Some((
+            window.cursor_position()?,
+            self.buttons.just_pressed(MouseButton::Left),
+        ))
+    }
+}
+
+/// Holds one asynchronous pick or one authored drag across input frames.
+pub enum GalleryGrab<P, A> {
+    Idle,
+    Pending { id: u64, projection: P },
+    Held { action: A },
+}
+
+impl<P, A> Default for GalleryGrab<P, A> {
+    fn default() -> Self {
+        Self::Idle
+    }
+}
+
+/// Enables extra selected-pose receipts for an explicit grab probe.
+#[derive(Resource)]
+pub struct GalleryGrabProbe(pub bool);
+
 impl Plugin for GalleryNavigationPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            RunFixedMainLoop,
-            playback.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
-        );
+        app.init_resource::<GalleryPointerCapture>()
+            .configure_sets(
+                PreUpdate,
+                GalleryGrabGesture
+                    .after(InputSystems)
+                    .before(GalleryCameraInput),
+            )
+            .add_systems(
+                RunFixedMainLoop,
+                playback.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+            );
         #[cfg(feature = "pan-input")]
-        app.add_plugins(PanCameraPlugin);
+        app.add_plugins(PanCameraPlugin).add_systems(
+            PreUpdate,
+            gate_planar_pan
+                .in_set(GalleryCameraInput)
+                .before(PickingSystems::Hover),
+        );
         #[cfg(feature = "orbit-input")]
         app.add_plugins(MinimalPanOrbitCameraPlugin).add_systems(
             PreUpdate,
@@ -48,6 +107,26 @@ impl Plugin for GalleryNavigationPlugin {
                 .in_set(GalleryCameraInput)
                 .before(PanOrbitCamera::update_camera_positions),
         );
+    }
+}
+
+#[cfg(feature = "pan-input")]
+fn gate_planar_pan(
+    capture: Res<GalleryPointerCapture>,
+    mut cameras: Query<(Entity, &mut PanCamera)>,
+    mut overridden: Local<Option<(Entity, bool)>>,
+) {
+    if capture.0 {
+        if overridden.is_none()
+            && let Ok((entity, mut camera)) = cameras.single_mut()
+        {
+            *overridden = Some((entity, camera.mouse_pan_settings.enabled));
+            camera.mouse_pan_settings.enabled = false;
+        }
+    } else if let Some((entity, enabled)) = overridden.take()
+        && let Ok((_, mut camera)) = cameras.get_mut(entity)
+    {
+        camera.mouse_pan_settings.enabled = enabled;
     }
 }
 

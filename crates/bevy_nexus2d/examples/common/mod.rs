@@ -13,15 +13,22 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use bevy_nexus_shared::{
-    gallery::{GalleryDiagnostics, GalleryDiagnosticsPlugin, ObservationStats, PhysicsStats},
-    navigation::{GalleryNavigationPlugin, GalleryPlayback, planar_camera},
+    gallery::{
+        GalleryDiagnostics, GalleryDiagnosticsPlugin, GrabStats, ObservationStats, PhysicsStats,
+    },
+    navigation::{
+        GalleryGrabGesture, GalleryGrabProbe, GalleryNavigationPlugin, GalleryPlayback,
+        planar_camera,
+    },
 };
 use bevy_nexus2d::{
-    NexusFixedInput, NexusPhysicsPlugin, NexusPhysicsSettings, NexusPhysicsStatus,
-    nexus_wgpu_settings,
+    NexusFixedInput, NexusInteractionPlugin, NexusInteractions, NexusPhysicsPlugin,
+    NexusPhysicsSettings, NexusPhysicsStatus, nexus_wgpu_settings,
 };
 use serde_json::{Value, json};
 use web_time::Instant;
+
+mod grab;
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
@@ -101,9 +108,14 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
     .init_resource::<Inspect>()
     .add_plugins((
         NexusPhysicsPlugin,
+        NexusInteractionPlugin,
         GalleryDiagnosticsPlugin,
         GalleryNavigationPlugin,
     ))
+    .insert_resource(GalleryGrabProbe(
+        option("inspect-grab").as_deref() == Some("true"),
+    ))
+    .add_systems(PreUpdate, grab::grab.in_set(GalleryGrabGesture))
     .add_systems(FixedUpdate, checkpoint.after(NexusFixedInput))
     .add_systems(Update, report);
 
@@ -185,6 +197,7 @@ fn checkpoint(
 #[derive(SystemParam)]
 struct Ui<'w, 's> {
     diagnostics: ResMut<'w, GalleryDiagnostics>,
+    interactions: Option<Res<'w, NexusInteractions>>,
     settings: Res<'w, NexusPhysicsSettings>,
     fixed: Res<'w, Time<Fixed>>,
     exit: MessageWriter<'w, AppExit>,
@@ -227,6 +240,7 @@ fn report(
             readback_bytes: sample.readback_bytes,
             multibody_contacts: None,
         });
+    let interaction = ui.interactions.as_ref().map(|data| data.status());
     ui.diagnostics.record(PhysicsStats {
         authored_tick: run.authored,
         submitted_tick: progress.submitted_tick,
@@ -255,6 +269,15 @@ fn report(
         gpu_solver_sample: progress.gpu_step,
         mapped_readback_bytes: progress.mapped_readback_bytes,
         observation: observation_stats,
+        grab: interaction.map(|status| GrabStats {
+            requests: status.pick_requests,
+            completed: status.pick_completions,
+            readback_bytes: status.pick_readback_bytes,
+            outcome: status.pick.map(|pick| pick.outcome),
+            holding_body: status
+                .spring
+                .is_some_and(|spring| spring.released_tick.is_none()),
+        }),
     });
     let observation = progress.latest_observation.as_ref().map(|sample| json!({
         "tick": sample.tick, "readback_bytes": sample.readback_bytes, "peak_pairs": sample.peak_pairs,
@@ -359,6 +382,7 @@ fn report(
         "clock_frame_delta_ms": clock_frame_delta_ms,
         "gpu_step_timing": progress.gpu_step,
         "diagnostics": ui.diagnostics.snapshot(),
+        "interaction": interaction,
         "observation": observation,
         "collision_geometry": collision_geometry(), "checkpoints": run.receipts, "complete": complete, "error": error,
         "capture": run.capture.as_ref().and_then(|result| result.as_ref().ok()),
