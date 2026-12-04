@@ -9,6 +9,7 @@ use bevy::{
     camera_controller::pan_orbit_camera::prelude::{
         MinimalPanOrbitCameraPlugin, OrbitConstraint, PanOrbitCamera,
     },
+    ecs::system::SystemParam,
     input::{
         InputSystems,
         mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollPixelsPerLine},
@@ -24,6 +25,13 @@ pub struct GalleryPlayback {
 
 pub struct GalleryNavigationPlugin;
 
+/// An optional gallery gesture can own the left mouse button before camera navigation.
+#[derive(Default, Resource)]
+pub struct GalleryPointerCapture(pub bool);
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
+pub struct GalleryCameraInput;
+
 impl Plugin for GalleryNavigationPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
@@ -37,6 +45,7 @@ impl Plugin for GalleryNavigationPlugin {
             PreUpdate,
             orbit_input
                 .after(InputSystems)
+                .in_set(GalleryCameraInput)
                 .before(PanOrbitCamera::update_camera_positions),
         );
     }
@@ -101,12 +110,19 @@ enum Drag {
 }
 
 #[cfg(feature = "orbit-input")]
+#[derive(SystemParam)]
+struct PointerMotion<'w> {
+    buttons: Res<'w, ButtonInput<MouseButton>>,
+    motion: Res<'w, AccumulatedMouseMotion>,
+    scroll: Res<'w, AccumulatedMouseScroll>,
+    conversion: Res<'w, MouseScrollPixelsPerLine>,
+    capture: Option<Res<'w, GalleryPointerCapture>>,
+}
+
+#[cfg(feature = "orbit-input")]
 fn orbit_input(
     window: Single<&Window, With<PrimaryWindow>>,
-    buttons: Res<ButtonInput<MouseButton>>,
-    motion: Res<AccumulatedMouseMotion>,
-    scroll: Res<AccumulatedMouseScroll>,
-    conversion: Res<MouseScrollPixelsPerLine>,
+    input: PointerMotion,
     mut views: Query<&mut PanOrbitCamera>,
     mut drag: Local<Option<Drag>>,
 ) {
@@ -120,9 +136,11 @@ fn orbit_input(
         *drag = None;
         return;
     }
-    let desired = if buttons.pressed(MouseButton::Right) {
+    let desired = if input.buttons.pressed(MouseButton::Right) {
         Some(Drag::Orbit)
-    } else if buttons.pressed(MouseButton::Left) {
+    } else if input.buttons.pressed(MouseButton::Left)
+        && !input.capture.is_some_and(|capture| capture.0)
+    {
         Some(Drag::Pan)
     } else {
         None
@@ -138,9 +156,9 @@ fn orbit_input(
         }
         *drag = desired;
     }
-    let zoom = scroll.to_lines(&conversion).delta.y * 120.0;
+    let zoom = input.scroll.to_lines(&input.conversion).delta.y * 120.0;
     if desired.is_some() {
-        camera.send_screenspace_input(motion.delta);
+        camera.send_screenspace_input(input.motion.delta);
         camera.send_zoom_input(zoom);
     } else if zoom != 0.0 {
         if !camera.current_motion.is_zooming_only() {

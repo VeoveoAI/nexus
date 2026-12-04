@@ -100,6 +100,15 @@ In [Dynamic insertion](examples/dynamic_insertion.rs) one fixed-update system
 spawns a batch of balls and boxes. In [Box pile](examples/box_pile.rs) a
 startup system uses the same components to create the entire stack.
 
+In Box pile, hold Shift and drag with the left mouse button to pull a dynamic
+body at the picked point. Release the button or Shift, leave the canvas, or
+press Escape to release. Picking uses the shared GPU and downloads one 48-byte
+result. The spring is applied before the solver on each fixed tick while held.
+The public `NexusInteractionPlugin` provides `NexusInteractions::request_pick`
+and the `NexusPointSpring` component for applications. Picking supports spheres,
+cuboids, and capsules in live free-body worlds. Finite gallery runs leave input
+disabled so they can serve as no-interaction controls.
+
 After installing the shader toolchain below, run either example from the
 workspace root.
 

@@ -5,6 +5,7 @@
 mod control;
 mod fixed_input;
 mod graphics;
+mod interaction;
 #[cfg(feature = "mpm")]
 mod particles;
 mod physics;
@@ -35,6 +36,10 @@ pub use control::{
 pub use fixed_input::{
     NexusCollider, NexusColliderShape, NexusFixedInput, NexusInitialVelocity, NexusJoint,
     NexusJointKind, NexusRigidBody, NexusVisual,
+};
+pub use interaction::{
+    NexusInteractionPlugin, NexusInteractionStatus, NexusInteractions, NexusPick, NexusPickHit,
+    NexusPickOutcome, NexusPointSpring, NexusSpringStatus,
 };
 pub use nexus_rbd3d::rapier::prelude::{
     FixedJointBuilder, GenericJoint, JointAxis, MotorModel, PrismaticJointBuilder,

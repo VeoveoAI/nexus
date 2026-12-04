@@ -10,7 +10,7 @@ use bevy::{
 };
 use nexus_rbd3d::rapier::dynamics::GenericJoint;
 
-use crate::{FrictionModel, NexusPhysicsSettings};
+use crate::{FrictionModel, NexusInteractions, NexusPhysicsSettings, NexusPointSpring};
 use nexus_rbd3d::rapier::{dynamics::CoefficientCombineRule, geometry::InteractionGroups};
 
 #[cfg(feature = "mpm")]
@@ -167,6 +167,7 @@ pub(crate) struct FixedPacket {
     pub captures: Vec<BodyDescription>,
     pub removals: Vec<Entity>,
     pub joints: Vec<(Entity, Option<NexusJoint>)>,
+    pub spring: Option<NexusPointSpring>,
     #[cfg(feature = "mpm")]
     pub particles: Vec<NexusParticleBatch>,
 }
@@ -332,6 +333,8 @@ struct AuthoredInputs<'w, 's> {
     bodies: AuthoredBodyQuery<'w, 's>,
     collider_children: ColliderChildQuery<'w, 's>,
     joints: Query<'w, 's, (Entity, &'static NexusJoint)>,
+    interactions: Option<Res<'w, NexusInteractions>>,
+    springs: Query<'w, 's, &'static NexusPointSpring>,
     #[cfg(feature = "mpm")]
     particles: ResMut<'w, Messages<NexusParticleBatch>>,
     #[cfg(feature = "mpm")]
@@ -352,6 +355,8 @@ fn seal_tick(
         bodies,
         collider_children,
         joints,
+        interactions,
+        springs,
         #[cfg(feature = "mpm")]
         mut particles,
         #[cfg(feature = "mpm")]
@@ -490,6 +495,19 @@ fn seal_tick(
         return;
     }
     let tick = shared.sealed + 1;
+    let spring = interactions.and_then(|interactions| {
+        let mut springs = springs.iter().copied();
+        let spring = springs.next();
+        if springs.next().is_some() {
+            interactions.warn("Nexus supports one active point spring");
+            None
+        } else if spring.is_some_and(|spring| !spring.valid()) {
+            interactions.warn("invalid Nexus point spring parameters");
+            None
+        } else {
+            spring
+        }
+    });
     shared.packets.push_back(FixedPacket {
         tick,
         duration: time.delta(),
@@ -497,6 +515,7 @@ fn seal_tick(
         captures,
         removals,
         joints,
+        spring,
         #[cfg(feature = "mpm")]
         particles,
     });

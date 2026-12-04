@@ -318,6 +318,7 @@ mod tests {
     fn hidden_body_disables_write_when_its_mesh_slot_is_reused() {
         let body = Slot {
             index: 7,
+            created_tick: 1,
             body: NexusRigidBody::Dynamic,
             collider: Some(NexusCollider::ball(0.5)),
             child_colliders: Vec::new(),

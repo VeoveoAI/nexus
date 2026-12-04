@@ -23,8 +23,8 @@ use bevy_nexus_shared::{
     navigation::{GalleryNavigationPlugin, GalleryPlayback, orbit_camera},
 };
 use bevy_nexus3d::{
-    FrictionModel, NexusFixedInput, NexusPhysicsPlugin, NexusPhysicsSettings, NexusPhysicsStatus,
-    nexus_wgpu_settings,
+    FrictionModel, NexusFixedInput, NexusInteractions, NexusPhysicsPlugin, NexusPhysicsSettings,
+    NexusPhysicsStatus, nexus_wgpu_settings,
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -207,6 +207,7 @@ fn checkpoint(
 #[derive(SystemParam)]
 struct ReportUi<'w, 's> {
     diagnostics: ResMut<'w, GalleryDiagnostics>,
+    interactions: Option<Res<'w, NexusInteractions>>,
     settings: Res<'w, NexusPhysicsSettings>,
     fixed: Res<'w, Time<Fixed>>,
     exit: MessageWriter<'w, AppExit>,
@@ -409,6 +410,7 @@ fn report(
         "wall_frame_delta_ms": wall_frame_delta_ms,
         "clock_frame_delta_ms": clock_frame_delta_ms,
         "observation": observation,
+        "interaction": ui.interactions.as_ref().map(|data| data.status()),
     });
     #[cfg(target_arch = "wasm32")]
     STATUS.with_borrow_mut(|status| *status = report.to_string());

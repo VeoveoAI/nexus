@@ -81,3 +81,14 @@ with an inline base and two direct collider children in upstream order.
 The reservations are 4,003 bodies, 12,003 colliders and 40,000 pairs. Exact
 probes name the bodies at `(column, row)` coordinates `(10, 0)`, `(10, 1)`,
 `(10, 100)` and `(10, 199)`.
+
+The Polyline gallery example ports the upstream fixed 40-point terrain
+and 30,000 falling bodies. Immutable polyline and seeded convex geometry
+can be prepared once and shared by authored colliders. The finalization
+path reuses backing vertex and index data while per-collider pose and
+contact state remain separate. Geometry-backed scenes seal at startup
+and validate missing, unsupported or invalid geometry before simulation.
+The same authored local coordinates supply the Bevy terrain and object
+meshes. The default box, capsule, hull and ball observations sample
+`(column, row)` coordinates `(50, 0)`, `(51, 1)`, `(49, 2)` and `(52, 3)`.
+GPU pointer picking and point springs are introduced in the spatial adapter.

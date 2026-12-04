@@ -503,6 +503,59 @@ examples under one local index. Each entry uses the same standalone page
 and its own generated Wasm bundle. The in-canvas diagnostics supply the live
 statistics.
 
+### Opt-in GPU picking and point springs
+
+`NexusInteractionPlugin` enables a public ray query resource and an ECS
+`NexusPointSpring` component. The app converts its pointer to a world ray
+using Bevy's camera API. The query intersects current Nexus poses and
+collider-local shapes on the shared GPU. A bounded reduction selects the
+nearest supported collider, breaking distance ties by solver slot. A fixed
+collider blocks the ray and is reported separately from a movable hit.
+The initial implementation supports the sphere, box and capsule colliders
+of a free single-collider scene. Jointed, compound and particle-coupled
+scenes do not accept this interaction. Results name the exact sampled tick,
+entity incarnation, body-local point and corresponding world point.
+
+At most one query can be pending. Its compact asynchronous readback contains
+one result. A shared snapshot of the slot identities resolves the sampled slot, and its
+incarnation must still be live when the result arrives. Slot remapping does
+not change a surviving body's identity or local anchor. Removed bodies and
+stale query IDs cannot acquire a spring. The plugin allocates no GPU query
+resources until used and submits no interaction GPU work on idle frames.
+
+An application creates a point spring from a movable hit and sets its world
+target. The adapter seals the current spring in its ordinary fixed input
+packet after deferred changes. Each active packet applies a single bounded
+impulse before the solver step. Its force is proportional to target error
+and damped by the velocity at the actual grab point. The impulse changes
+linear and angular velocity using the live center of mass and world inertia.
+It does not set the body's pose or reset velocity on release. The first
+interaction path accepts one active spring, reports conflicting or invalid
+requests, and retires a spring when its named incarnation ends. The status
+record tags acquisition, first and last applied ticks, release, and mapped
+bytes. Physics observations still sample only selected bodies.
+
+The Box pile gallery binds Shift+left drag to this interaction. It uses
+a camera-facing plane through the returned hit as the drag target and owns
+left-button input for that gesture. The ordinary camera bindings are
+available outside it. Releasing Shift or the mouse button, leaving the
+window, losing focus, or pressing Escape cancels the gesture. While paused,
+a request may hit a current pose but the spring applies only on authored
+fixed ticks. Finite playback probes continue to own their clock.
+
+### Shared immutable terrain geometry
+
+The Trimesh example ports the upstream seeded hulls, primitives and fixed
+triangulated heightfield. Immutable collision geometry is prepared once and
+shared by ECS collider entities. Changes to that shared geometry require
+new authored geometry and an unsealed scene. The finalized GPU conversion
+reuses immutable shape backing data while each collider retains its own
+body, placement and mutable contact state. Collision geometry and Bevy
+mesh assets remain separate. The app derives both from the same authored
+vertices, and reports the distinct reused shapes.
+The default selected bodies are the cylinder at `(layer, x, z) = (0, 0, 0)`,
+box at `(1, 0, 0)`, ball at `(4, 0, 0)`, and hull at `(5, 1, 1)`.
+
 The Pyramid example follows the 50-layer upstream `rbd_pyramid3.rs`.
 It authors a fixed floor followed by 42,925 cuboids in ascending layer,
 row and column order. It reserves 42,926 bodies and 170,000 collision pairs

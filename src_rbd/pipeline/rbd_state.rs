@@ -697,6 +697,11 @@ impl RbdState {
         &self.collider_world_poses
     }
 
+    /// Collider-local poses, indexed like [`Self::shapes`] and relative to [`Self::collider_parent`].
+    pub fn collider_local_poses(&self) -> &Tensor<Pose> {
+        &self.collider_local_poses
+    }
+
     /// Per-body world-origin pose (matches rapier's `RigidBody::position`).
     pub fn body_poses(&self) -> &Tensor<Pose> {
         &self.body_poses
@@ -714,6 +719,11 @@ impl RbdState {
     /// Per-body world-space velocities, indexed like [`Self::body_poses`].
     pub fn vels(&self) -> &Tensor<GpuVelocity> {
         &self.vels
+    }
+
+    /// Body-local centers of mass and inertia, indexed like [`Self::body_poses`].
+    pub fn local_mass_properties(&self) -> &Tensor<GpuLocalMassProperties> {
+        &self.local_mprops
     }
 
     /// Mutable access to the per-body velocities, for teleports and resets.

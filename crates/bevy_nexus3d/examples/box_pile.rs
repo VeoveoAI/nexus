@@ -1,6 +1,8 @@
 //! The seeded upstream 4,000-box pile, with standard Bevy meshes and materials.
 
 mod common;
+#[path = "box_pile/grab.rs"]
+mod grab;
 
 use bevy::prelude::*;
 use bevy_nexus3d::{
@@ -10,7 +12,7 @@ use bevy_nexus3d::{
 };
 
 fn main() -> AppExit {
-    common::app(
+    let mut app = common::app(
         "Box pile (4,000)",
         NexusPhysicsSettings {
             body_capacity: 4_001,
@@ -20,13 +22,14 @@ fn main() -> AppExit {
             gravity: Vec3::new(0.0, 0.0, -10.0),
             ..default()
         },
-    )
-    .add_systems(Startup, setup)
-    .add_systems(
-        FixedUpdate,
-        common::match_upstream_friction.in_set(NexusFixedInput),
-    )
-    .run()
+    );
+    grab::install(&mut app);
+    app.add_systems(Startup, setup)
+        .add_systems(
+            FixedUpdate,
+            common::match_upstream_friction.in_set(NexusFixedInput),
+        )
+        .run()
 }
 
 fn setup(

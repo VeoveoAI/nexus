@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use bevy::{
-    ecs::entity::EntityHashMap,
+    ecs::{entity::EntityHashMap, system::SystemParam},
     prelude::*,
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
@@ -24,6 +24,7 @@ use nexus3d::prelude::{
 
 #[path = "physics/audit.rs"]
 mod audit;
+mod interaction_gpu;
 
 const AUDIT_INTERVAL: u64 = 60;
 
@@ -34,6 +35,7 @@ use crate::{
         NexusColliderShape, NexusInitialVelocity, NexusJoint, NexusJointKind, NexusRigidBody,
         NexusVisual,
     },
+    interaction::NexusInteractions,
 };
 
 #[cfg(feature = "mpm")]
@@ -184,6 +186,14 @@ pub struct NexusPhysicsStatus {
 }
 
 impl NexusPhysicsStatus {
+    /// Latest fixed tick submitted on the shared device.
+    pub fn submitted_tick(&self) -> u64 {
+        self.progress
+            .lock()
+            .expect("Nexus progress lock")
+            .submitted_tick
+    }
+
     pub fn progress(&self) -> NexusPhysicsProgress {
         let mut result = self.progress.lock().expect("Nexus progress lock").clone();
         result.error = self
@@ -293,6 +303,7 @@ struct Runtime {
     slots: BodySlots,
     next_tick: u64,
     audit: Option<audit::Audit>,
+    interactions: Option<interaction_gpu::Interactions>,
     timing: GpuStepTimer,
     last_sampled_tick: Option<u64>,
     #[cfg(feature = "mesh")]
@@ -304,11 +315,12 @@ struct Runtime {
 #[derive(Default)]
 struct BodySlots {
     by_entity: EntityHashMap<Slot>,
-    in_slot: Vec<Entity>,
+    in_slot: Arc<Vec<Entity>>,
 }
 
 struct Slot {
     index: u32,
+    created_tick: u64,
     body: NexusRigidBody,
     collider: Option<NexusCollider>,
     child_colliders: Vec<ChildCollider>,
@@ -319,15 +331,25 @@ struct Slot {
     boundary: Option<NexusMpmBoundary>,
 }
 
+#[derive(SystemParam)]
+struct RuntimeSettings<'w> {
+    physics: Res<'w, NexusPhysicsSettings>,
+    interactions: Option<Res<'w, NexusInteractions>>,
+}
+
 fn initialize(
     mut commands: Commands,
     instance: Res<RenderInstance>,
     adapter: Res<RenderAdapter>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
-    settings: Res<NexusPhysicsSettings>,
+    configuration: RuntimeSettings,
     status: Res<NexusPhysicsStatus>,
 ) {
+    let RuntimeSettings {
+        physics: settings,
+        interactions,
+    } = configuration;
     if settings.body_capacity == 0
         || settings.collision_pair_capacity == 0
         || !(1..=63).contains(&settings.solver_colors)
@@ -412,6 +434,8 @@ fn initialize(
         slots: BodySlots::default(),
         next_tick: 1,
         audit: None,
+        interactions: interactions
+            .map(|resource| interaction_gpu::Interactions::new((*resource).clone())),
         timing,
         last_sampled_tick: None,
         #[cfg(feature = "mesh")]
@@ -449,6 +473,19 @@ fn advance(
         return;
     }
     let previous_tick = runtime.next_tick - 1;
+    if previous_tick != 0 {
+        let runtime = &mut *runtime;
+        let supported = runtime.supports_interaction();
+        if let Some(interactions) = &mut runtime.interactions {
+            interactions.pick(
+                device,
+                &queue,
+                supported.then(|| runtime.scene.rbd.as_ref().expect("begun world")),
+                &runtime.slots,
+                previous_tick,
+            );
+        }
+    }
     if previous_tick != 0
         && let Err(error) = runtime.request_sample(device, &queue, &status, previous_tick)
     {
@@ -549,24 +586,26 @@ impl BodySlots {
         for &(entity, _) in removed {
             self.by_entity.remove(&entity);
         }
+        let slots = Arc::make_mut(&mut self.in_slot);
         for &(from, to) in remaps {
-            let survivor = self.in_slot[from as usize];
-            self.in_slot[to as usize] = survivor;
+            let survivor = slots[from as usize];
+            slots[to as usize] = survivor;
             self.by_entity
                 .get_mut(&survivor)
                 .expect("live survivor")
                 .index = to;
         }
-        self.in_slot.truncate(self.in_slot.len() - removed.len());
+        slots.truncate(slots.len() - removed.len());
     }
 
-    fn add(&mut self, body: BodyDescription, index: u32) {
+    fn add(&mut self, body: BodyDescription, index: u32, created_tick: u64) {
         debug_assert_eq!(self.in_slot.len(), index as usize);
-        self.in_slot.push(body.entity);
+        Arc::make_mut(&mut self.in_slot).push(body.entity);
         self.by_entity.insert(
             body.entity,
             Slot {
                 index,
+                created_tick,
                 body: body.body,
                 collider: body.collider,
                 child_colliders: body.child_colliders,
@@ -581,6 +620,13 @@ impl BodySlots {
 }
 
 impl Runtime {
+    fn supports_interaction(&self) -> bool {
+        #[cfg(feature = "mpm")]
+        if self.scene.mpm.is_some() {
+            return false;
+        }
+        !self.sealed_topology
+    }
     fn step(
         &mut self,
         tick: u64,
@@ -803,7 +849,7 @@ impl Runtime {
             }
             ordered.sort_unstable_by_key(|(index, _)| *index);
             for (index, body) in ordered {
-                self.slots.add(body, index);
+                self.slots.add(body, index, 1);
                 #[cfg(feature = "mesh")]
                 self.changed_visual_slots.push(index);
             }
@@ -942,7 +988,7 @@ impl Runtime {
                 .append_bodies_with_local_poses(&self.backend, &pairs)
                 .map_err(|error| error.to_string())?;
             for (body, index) in plan.append.into_iter().zip(slots) {
-                self.slots.add(body, index);
+                self.slots.add(body, index, packet.tick);
                 #[cfg(feature = "mesh")]
                 self.changed_visual_slots.push(index);
             }
@@ -960,6 +1006,17 @@ impl Runtime {
         }
         #[cfg(feature = "mpm")]
         self.add_particle_batches(packet.particles, settings.mpm.as_ref(), seconds)?;
+        let supported = self.supports_interaction();
+        if let Some(interactions) = &mut self.interactions {
+            interactions.spring(
+                device,
+                queue,
+                supported.then(|| self.scene.rbd.as_ref().expect("begun world")),
+                &self.slots,
+                (packet.tick, seconds),
+                packet.spring,
+            );
+        }
         self.step(
             packet.tick,
             seconds,
@@ -1368,7 +1425,7 @@ mod tests {
         assert!(actual.abs_diff_eq(Vec3::new(1.0, 2.4, 0.0), 1.0e-6));
 
         let mut slots = BodySlots::default();
-        slots.add(root.clone(), 0);
+        slots.add(root.clone(), 0, 1);
         root.child_colliders[0].local_pose.scale = Vec3::splat(2.0);
         assert!(prepare_sealed_body(&root).is_err());
         assert!(slots.plan(vec![root], &[], 2).is_err());
@@ -1383,22 +1440,31 @@ mod tests {
         let second = description(&mut world);
         let third = description(&mut world);
         let fourth = description(&mut world);
-        slots.add(first.clone(), 0);
-        slots.add(second.clone(), 1);
-        slots.add(third.clone(), 2);
+        slots.add(first.clone(), 0, 1);
+        slots.add(second.clone(), 1, 1);
+        slots.add(third.clone(), 2, 1);
 
         let rejected = slots.plan(vec![fourth.clone()], &[], 3);
         assert!(rejected.is_err());
         assert_eq!(slots.by_entity[&third.entity].index, 2);
         assert_eq!(slots.in_slot.len(), 3);
 
+        let sampled_identity = slots.in_slot.clone();
         let plan = slots
             .plan(vec![fourth.clone()], &[first.entity], 3)
             .unwrap();
         slots.remove(&plan.remove, &[(2, 0)]);
-        slots.add(fourth.clone(), 2);
+        slots.add(fourth.clone(), 2, 3);
+        assert_eq!(
+            sampled_identity.as_slice(),
+            [first.entity, second.entity, third.entity]
+        );
+        assert_eq!(slots.by_entity[&fourth.entity].created_tick, 3);
         assert!(!slots.by_entity.contains_key(&first.entity));
-        assert_eq!(slots.in_slot, [third.entity, second.entity, fourth.entity]);
+        assert_eq!(
+            slots.in_slot.as_slice(),
+            [third.entity, second.entity, fourth.entity]
+        );
         assert_eq!(slots.by_entity[&third.entity].index, 0);
         assert_eq!(slots.by_entity[&second.entity].index, 1);
         assert_eq!(slots.by_entity[&fourth.entity].index, 2);

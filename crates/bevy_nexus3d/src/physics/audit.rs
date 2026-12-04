@@ -391,7 +391,11 @@ impl Audit {
         let mut poses = Vec::with_capacity(pending.entities.len());
         let mut discarded = Vec::new();
         for (index, entity) in pending.entities.into_iter().enumerate() {
-            if !bodies.by_entity.contains_key(&entity) {
+            if bodies
+                .by_entity
+                .get(&entity)
+                .is_none_or(|body| body.created_tick > pending.tick)
+            {
                 discarded.push(entity);
                 continue;
             }
