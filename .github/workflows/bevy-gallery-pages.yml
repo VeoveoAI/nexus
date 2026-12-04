@@ -58,7 +58,7 @@ jobs:
           fi
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern "$archive_name" --output "$archive"
-          printf '%s  %s\n' "${digest#sha256:}" "$archive" | sha256sum -c
+          printf '%s  %s\n' "${digest#sha256:}" "$archive" | sha256sum -c -
 
           mkdir "$site"
           python3 - "$archive" "$site" <<'PY'
