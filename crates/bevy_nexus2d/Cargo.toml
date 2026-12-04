@@ -35,6 +35,46 @@ name = "polyline"
 path = "examples/polyline.rs"
 required-features = ["gallery"]
 
+[[example]]
+name = "cantilever-beam-2d"
+path = "examples/cantilever_beam_2d.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "sand-2d"
+path = "examples/sand_2d.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "sand-emitter-2d"
+path = "examples/sand_emitter_2d.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "elasticity"
+path = "examples/elasticity.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "elastic-cut-2d"
+path = "examples/elastic_cut_2d.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "cohesion-sweep"
+path = "examples/cohesion_sweep.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "snowballs"
+path = "examples/snowballs.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "hourglass"
+path = "examples/hourglass.rs"
+required-features = ["gallery"]
+
 [dependencies]
 bevy = { version = "=0.20.1", default-features = false, features = [
     "std", "async_executor", "bevy_asset", "bevy_camera", "bevy_core_pipeline",
