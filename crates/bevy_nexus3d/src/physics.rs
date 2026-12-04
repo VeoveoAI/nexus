@@ -490,12 +490,11 @@ fn advance(
     let previous_tick = runtime.next_tick - 1;
     if previous_tick != 0 {
         let runtime = &mut *runtime;
-        let supported = runtime.supports_interaction();
         if let Some(interactions) = &mut runtime.interactions {
             interactions.pick(
                 device,
                 &queue,
-                supported.then(|| runtime.scene.rbd.as_ref().expect("begun world")),
+                runtime.scene.rbd.as_ref(),
                 &runtime.slots,
                 previous_tick,
             );

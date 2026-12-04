@@ -1,9 +1,11 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use bevy::prelude::*;
+use bevy_nexus_shared::picking::{
+    PICK_BYTES, PendingPick, PickGeometry, PickPass, PickSample, Ray,
+};
 use bytemuck::{Pod, Zeroable};
 use nexus_rbd3d::{LocalMassProperties, Velocity, math::Pose, pipeline::RbdState};
-use wgpu::util::DeviceExt;
 
 use super::BodySlots;
 use crate::{
@@ -20,25 +22,6 @@ const _: () = assert!(
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct RayInput {
-    origin: [f32; 3],
-    max_distance: f32,
-    direction: [f32; 3],
-    count: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Hit {
-    local_point: [f32; 3],
-    distance: f32,
-    world_point: [f32; 3],
-    slot: u32,
-    padding: [u32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
 struct SpringInput {
     local_point: [f32; 3],
     slot: u32,
@@ -50,15 +33,11 @@ struct SpringInput {
     padding: f32,
 }
 
-const HIT_BYTES: u64 = size_of::<Hit>() as u64;
-type Mapping = Arc<Mutex<Option<Result<(), wgpu::BufferAsyncError>>>>;
-
 struct Pending {
     request: PickRequest,
     sampled_tick: u64,
     identity: Arc<Vec<Entity>>,
-    staging: wgpu::Buffer,
-    mapping: Mapping,
+    mapping: PendingPick,
 }
 
 struct SpringPass {
@@ -70,7 +49,7 @@ struct SpringPass {
 pub(super) struct Interactions {
     shared: NexusInteractions,
     pending: Option<Pending>,
-    picking: Option<wgpu::ComputePipeline>,
+    picking: Option<PickPass>,
     spring: Option<SpringPass>,
     previously_applied: bool,
 }
@@ -124,72 +103,34 @@ impl Interactions {
         request: PickRequest,
         tick: u64,
     ) -> Result<(), &'static str> {
-        let pipeline = self.picking.get_or_insert_with(|| {
-            compute(
-                device,
-                "Nexus pick primitives",
-                include_str!("pick.wgsl"),
-                "pick",
-            )
-        });
-        let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Nexus pick ray"),
-            contents: bytemuck::bytes_of(&RayInput {
+        let error = |_| "Nexus pick requires the shared WebGPU buffers";
+        let geometry = PickGeometry {
+            count: state.num_active_colliders(),
+            poses: raw(state.body_poses().buffer()).map_err(error)?,
+            local_poses: raw(state.collider_local_poses().buffer()).map_err(error)?,
+            shapes: raw(state.shapes().buffer()).map_err(error)?,
+            parents: raw(state.collider_parent().buffer()).map_err(error)?,
+            vertices: raw(state.shape_vertices().buffer()).map_err(error)?,
+            indices: raw(state.shape_indices().buffer()).map_err(error)?,
+            mass: None,
+        };
+        let picking = self
+            .picking
+            .get_or_insert_with(|| PickPass::new(device, include_str!("pick.wgsl")));
+        let mapping = picking.submit(
+            device,
+            queue,
+            geometry,
+            Ray {
                 origin: request.ray.origin.to_array(),
                 max_distance: request.max_distance,
                 direction: request.ray.direction.as_vec3().to_array(),
-                count: state.num_active_colliders(),
-            }),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let output = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Nexus compact hit"),
-            size: HIT_BYTES,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let error = |_| "Nexus pick requires the shared WebGPU buffers";
-        let binding = storage_group(
-            device,
-            pipeline,
-            &[
-                raw(state.body_poses().buffer()).map_err(error)?,
-                raw(state.collider_local_poses().buffer()).map_err(error)?,
-                raw(state.shapes().buffer()).map_err(error)?,
-                raw(state.collider_parent().buffer()).map_err(error)?,
-                &input,
-                &output,
-            ],
+            },
         );
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Nexus pick staging"),
-            size: HIT_BYTES,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Nexus pick and bounded copy"),
-        });
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &binding, &[]);
-            pass.dispatch_workgroups(1, 1, 1);
-        }
-        encoder.copy_buffer_to_buffer(&output, 0, &staging, 0, HIT_BYTES);
-        queue.submit([encoder.finish()]);
-        let mapping = Arc::new(Mutex::new(None));
-        let callback = mapping.clone();
-        staging
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                *callback.lock().expect("Nexus pick map lock") = Some(result);
-            });
         self.pending = Some(Pending {
             request,
             sampled_tick: tick,
             identity: bodies.in_slot.clone(),
-            staging,
             mapping,
         });
         Ok(())
@@ -197,17 +138,10 @@ impl Interactions {
 
     fn poll_pick(&mut self, bodies: &BodySlots) {
         let Some(pending) = &self.pending else { return };
-        let result = pending.mapping.lock().expect("Nexus pick map lock").take();
-        let Some(result) = result else { return };
+        let Some(sample) = pending.mapping.poll() else {
+            return;
+        };
         let pending = self.pending.take().expect("completed Nexus pick");
-        let mapped = result.is_ok();
-        let sample = result.ok().and_then(|()| {
-            let bytes = pending.staging.slice(..).get_mapped_range().ok()?;
-            Some(bytemuck::pod_read_unaligned::<Hit>(&bytes))
-        });
-        if mapped {
-            pending.staging.unmap();
-        }
         let (outcome, hit) = sample.map_or((NexusPickOutcome::Error, None), |sample| {
             decode_hit(
                 sample,
@@ -222,7 +156,7 @@ impl Interactions {
             pending.sampled_tick,
             outcome,
             hit,
-            if sample.is_some() { HIT_BYTES } else { 0 },
+            if sample.is_some() { PICK_BYTES } else { 0 },
         );
     }
 
@@ -330,7 +264,7 @@ impl SpringPass {
 }
 
 fn decode_hit(
-    sample: Hit,
+    sample: PickSample,
     request_id: u64,
     tick: u64,
     identity: &[Entity],
@@ -397,7 +331,7 @@ mod tests {
             boundary: None,
         };
         bodies.by_entity.insert(survivor, slot(1));
-        let sample = Hit {
+        let sample = PickSample {
             local_point: [1., 0., 0.],
             distance: 2.,
             world_point: [1., 0., 0.],
@@ -408,7 +342,7 @@ mod tests {
         assert_eq!(outcome, NexusPickOutcome::Hit);
         assert_eq!(hit.unwrap().entity, survivor);
 
-        let sample = Hit { slot: 0, ..sample };
+        let sample = PickSample { slot: 0, ..sample };
         assert_eq!(
             decode_hit(sample, 1, 2, &sampled_identities, &bodies).0,
             NexusPickOutcome::Stale
@@ -423,9 +357,83 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore = "requires a native WebGPU device"]
+    fn pick_crosses_workgroups_and_respects_composed_collider_poses() {
+        use bevy::render::{renderer::initialize_renderer, settings::RenderResources};
+        use wgpu::util::DeviceExt;
+
+        let RenderResources(device, queue, ..) = bevy::tasks::block_on(initialize_renderer(
+            wgpu::Backends::PRIMARY,
+            None,
+            &crate::nexus_wgpu_settings(),
+        ));
+        let device = device.wgpu_device();
+        let buffer = |label, contents| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        };
+        let pose = |position: [f32; 4]| [[0., 0., 0., 1.], position];
+        let poses = buffer(
+            "body pose",
+            bytemuck::cast_slice(&[pose([10_f32, 0., 0., 0.]), pose([0., 0., 0., 0.])]),
+        );
+        let mut local_poses = [pose([0_f32, 0., 4., 0.]); 65];
+        local_poses[0] = pose([-5., 0., 0., 0.]);
+        local_poses[64] = pose([3., 0., 0., 0.]);
+        let local_poses = buffer("collider poses", bytemuck::cast_slice(&local_poses));
+        let mut shapes = [[[0.5_f32, 0., 0., 0.], [0.; 4], [0.; 4]]; 65];
+        shapes[64] = [[0.5, 0.5, 0.5, f32::from_bits(1)], [0.; 4], [0.; 4]];
+        let shapes = buffer("collider shapes", bytemuck::cast_slice(&shapes));
+        let mut parents = [0_u32; 65];
+        parents[64] = 1;
+        let parents = buffer("collider parents", bytemuck::cast_slice(&parents));
+        let vertices = buffer("unused vertices", &[0; 16]);
+        let indices = buffer("unused indices", &[0; 4]);
+        let pass = PickPass::new(device, include_str!("pick.wgsl"));
+        let sample = |z| {
+            let pending = pass.submit(
+                device,
+                &queue,
+                PickGeometry {
+                    count: 65,
+                    poses: &poses,
+                    local_poses: &local_poses,
+                    shapes: &shapes,
+                    parents: &parents,
+                    vertices: &vertices,
+                    indices: &indices,
+                    mass: None,
+                },
+                Ray {
+                    origin: [0., 0., z],
+                    max_distance: 30.,
+                    direction: [1., 0., 0.],
+                },
+            );
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(10)),
+                })
+                .unwrap();
+            pending.poll().unwrap().unwrap()
+        };
+        let nearest = sample(0.);
+        assert_eq!(nearest.slot, 1);
+        assert_eq!(nearest.distance, 2.5);
+        assert_eq!(nearest.local_point, [2.5, 0., 0.]);
+        assert_eq!(sample(12.).slot, u32::MAX);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a native WebGPU device"]
     fn point_spring_shader_applies_angular_impulse_at_an_offset() {
         use bevy::render::{renderer::initialize_renderer, settings::RenderResources};
         use nexus_rbd3d::math::Vector;
+        use wgpu::util::DeviceExt;
 
         let RenderResources(device, queue, ..) = bevy::tasks::block_on(initialize_renderer(
             wgpu::Backends::PRIMARY,

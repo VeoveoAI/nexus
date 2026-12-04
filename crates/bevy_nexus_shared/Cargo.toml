@@ -7,6 +7,7 @@ publish = false
 
 [features]
 particle-measurement = ["dep:bytemuck", "dep:serde", "dep:wgpu"]
+picking = ["dep:bytemuck", "dep:wgpu"]
 timing = ["dep:khal", "dep:web-time"]
 gallery = ["timing", "dep:bevy", "dep:serde"]
 pan-input = ["gallery", "bevy/bevy_camera_controller", "bevy/pan_camera"]

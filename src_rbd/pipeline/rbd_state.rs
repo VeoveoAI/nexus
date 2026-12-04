@@ -986,6 +986,17 @@ impl RbdState {
         &self.shapes
     }
 
+    /// Packed local geometry vertices, including the bounds used by surface BVHs.
+    /// Offsets and ranges are encoded by the corresponding shape descriptor.
+    pub fn shape_vertices(&self) -> &Tensor<PaddedVector> {
+        &self.vertex_buffers
+    }
+
+    /// Packed local geometry indices, including the traversal used by surface BVHs.
+    pub fn shape_indices(&self) -> &Tensor<u32> {
+        &self.index_buffers
+    }
+
     /// Per-collider parent rigid-body slot map (env-local). For debugging.
     pub fn collider_parent(&self) -> &Tensor<u32> {
         &self.collider_parent

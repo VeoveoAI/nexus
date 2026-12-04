@@ -9,6 +9,9 @@ pub mod navigation;
 #[cfg(feature = "particle-measurement")]
 #[doc(hidden)]
 pub mod particle_measurement;
+#[cfg(feature = "picking")]
+#[doc(hidden)]
+pub mod picking;
 #[cfg(feature = "timing")]
 #[doc(hidden)]
 pub mod timing;
