@@ -9,7 +9,7 @@ use nexus3d::mpm::pipeline::{MpmPointToolMotion, MpmState};
 
 use bevy::prelude::*;
 use bevy_nexus_shared::picking::{
-    PICK_BYTES, PendingPick, PickGeometry, PickPass, PickSample, Ray,
+    BufferBindCache, PICK_BYTES, PendingPick, PickGeometry, PickPass, PickSample, Ray,
 };
 use bytemuck::{Pod, Zeroable};
 use nexus_rbd3d::shaders::dynamics::{
@@ -20,7 +20,7 @@ use nexus_rbd3d::{LocalMassProperties, Velocity, math::Pose, pipeline::RbdState}
 use super::BodySlots;
 use crate::{
     NexusInteractions, NexusPickHit, NexusPickOutcome, NexusPointSpring, NexusRigidBody,
-    graphics::{compute, raw, storage_group, submit_compute},
+    graphics::{compute, raw, submit_compute},
     interaction::PickRequest,
 };
 
@@ -52,7 +52,7 @@ struct Pending {
 
 struct SpringPass {
     pipeline: wgpu::ComputePipeline,
-    binding: wgpu::BindGroup,
+    binding: BufferBindCache<4>,
     input: wgpu::Buffer,
 }
 
@@ -73,6 +73,7 @@ struct WrenchInput {
 
 struct WrenchPass {
     pipeline: wgpu::ComputePipeline,
+    binding: BufferBindCache<3>,
     input: wgpu::Buffer,
     saved: wgpu::Buffer,
 }
@@ -327,13 +328,18 @@ impl Interactions {
                 },
             )));
         }
-        if self.spring.is_none() {
-            self.spring = Some(
-                SpringPass::new(device, state)
-                    .map_err(|_| "Nexus point spring requires shared WebGPU buffers")?,
-            );
-        }
-        let pass = self.spring.as_ref().expect("initialized spring pass");
+        let error = |_| "Nexus point spring requires shared WebGPU buffers";
+        let pass = self.spring.get_or_insert_with(|| SpringPass::new(device));
+        let binding = pass.binding.get(
+            device,
+            &pass.pipeline,
+            [
+                raw(state.body_poses().buffer()).map_err(error)?,
+                raw(state.local_mass_properties().buffer()).map_err(error)?,
+                raw(state.vels().buffer()).map_err(error)?,
+                &pass.input,
+            ],
+        );
         let input = SpringInput {
             local_point: spring.local_point.to_array(),
             slot: slot.index,
@@ -349,7 +355,7 @@ impl Interactions {
             device,
             queue,
             &pass.pipeline,
-            &pass.binding,
+            binding,
             "Nexus fixed-tick point spring",
             1,
             None,
@@ -361,6 +367,7 @@ impl Interactions {
 impl WrenchPass {
     fn new(device: &wgpu::Device) -> Self {
         Self {
+            binding: BufferBindCache::default(),
             pipeline: compute(
                 device,
                 "Nexus articulated point spring",
@@ -383,7 +390,7 @@ impl WrenchPass {
     }
 
     fn apply(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         poses: &wgpu::Buffer,
@@ -392,13 +399,15 @@ impl WrenchPass {
     ) -> WrenchRestore {
         let offset = u64::from(input.force) * size_of::<[f32; 4]>() as u64;
         queue.write_buffer(&self.input, 0, bytemuck::bytes_of(&input));
-        let binding = storage_group(device, &self.pipeline, &[poses, workspace, &self.input]);
+        let binding = self
+            .binding
+            .get(device, &self.pipeline, [poses, workspace, &self.input]);
         let mut encoder = device.create_command_encoder(&Default::default());
         encoder.copy_buffer_to_buffer(workspace, offset, &self.saved, 0, WRENCH_BYTES);
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &binding, &[]);
+            pass.set_bind_group(0, binding, &[]);
             pass.dispatch_workgroups(1, 1, 1);
         }
         queue.submit([encoder.finish()]);
@@ -420,7 +429,7 @@ impl WrenchRestore {
 }
 
 impl SpringPass {
-    fn new(device: &wgpu::Device, state: &RbdState) -> Result<Self, String> {
+    fn new(device: &wgpu::Device) -> Self {
         let pipeline = compute(
             device,
             "Nexus point spring",
@@ -433,21 +442,11 @@ impl SpringPass {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let binding = storage_group(
-            device,
-            &pipeline,
-            &[
-                raw(state.body_poses().buffer())?,
-                raw(state.local_mass_properties().buffer())?,
-                raw(state.vels().buffer())?,
-                &input,
-            ],
-        );
-        Ok(Self {
+        Self {
             pipeline,
-            binding,
+            binding: BufferBindCache::default(),
             input,
-        })
+        }
     }
 }
 
@@ -616,7 +615,130 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore = "requires a native WebGPU device"]
+    fn articulated_spring_moves_a_hinged_link_and_restores_authored_wrench() {
+        use bevy::render::{renderer::initialize_renderer, settings::RenderResources};
+        use khal::backend::{Backend, GpuBackend, webgpu::WebGpu};
+        use nexus_rbd3d::rapier::prelude::{
+            ColliderBuilder, RevoluteJointBuilder, RigidBodyBuilder,
+        };
+        use nexus3d::prelude::{BuiltInNexusPipeline, NexusCapacities, NexusState, RbdCoupling};
+
+        bevy::tasks::block_on(async {
+            let RenderResources(device, queue, _, adapter, instance, ..) =
+                initialize_renderer(wgpu::Backends::PRIMARY, None, &crate::nexus_wgpu_settings())
+                    .await;
+            let raw_device = device.wgpu_device();
+            let backend = GpuBackend::WebGpu(WebGpu::from_device(
+                (*instance).clone(),
+                (*adapter).clone(),
+                raw_device.clone(),
+                (*queue).clone(),
+            ));
+            let mut pipeline = BuiltInNexusPipeline::default();
+            let mut wrench = WrenchPass::new(raw_device);
+            let mut end_y = Vec::new();
+            for apply_spring in [false, true] {
+                let mut scene = NexusState::new(
+                    NexusCapacities::default()
+                        .rbd_bodies(2)
+                        .rbd_collisions(1024),
+                );
+                scene.set_rbd_gravity(&backend, [0.0; 3]);
+                scene.set_rbd_timestep(1.0 / 60.0, 4);
+                scene.set_deterministic(&backend, true);
+                let root = scene.insert_body(RigidBodyBuilder::fixed().build(), RbdCoupling::None);
+                let link = scene.insert_body(
+                    RigidBodyBuilder::dynamic().translation(Vec3::X).build(),
+                    RbdCoupling::None,
+                );
+                scene.insert_collider_in(0, ColliderBuilder::ball(0.1).build(), Some(root));
+                scene.insert_collider_in(
+                    0,
+                    ColliderBuilder::cuboid(0.5, 0.17, 0.17).build(),
+                    Some(link),
+                );
+                scene
+                    .insert_multibody_joint(
+                        root,
+                        link,
+                        RevoluteJointBuilder::new(Vec3::Z).local_anchor2(-Vec3::X),
+                    )
+                    .unwrap();
+                scene.finalize_now(&backend).unwrap();
+                let slot = scene.rigid_body_gpu_index(0, link).unwrap();
+                let rbd = scene.rbd.as_mut().unwrap();
+                let [mb, link] = rbd.multibodies().link_of_body(0, slot);
+                assert_ne!(mb, u32::MAX);
+                let layout = rbd.multibodies().multibody_layout(0, mb).unwrap();
+                let address = WsAddr::new(layout.first_link as usize, 1, 0);
+                let at = |quad| address.at(link, quad);
+                rbd.multibodies_mut()
+                    .set_link_external_wrench(
+                        &backend,
+                        0,
+                        mb,
+                        link,
+                        Vec3::X * 0.08,
+                        Vec3::ZERO,
+                        0.75,
+                    )
+                    .unwrap();
+
+                for tick in 0..20 {
+                    let restore = (apply_spring && tick < 16).then(|| {
+                        let rbd = scene.rbd.as_ref().unwrap();
+                        wrench.apply(
+                            raw_device,
+                            &queue,
+                            raw(rbd.body_poses().buffer()).unwrap(),
+                            raw(rbd.multibodies().links_workspace().buffer()).unwrap(),
+                            WrenchInput {
+                                local_point: [0.; 3],
+                                body: slot,
+                                goal: [0.9, 0.7, 0.0],
+                                stiffness: 30.0,
+                                damping: 2.0,
+                                max_force: 40.0,
+                                com: at(WS_WORLD_COM) as u32,
+                                velocity: at(WS_RB_VELS) as u32,
+                                force: at(WS_EXT_FORCE) as u32,
+                                padding: [0; 3],
+                            },
+                        )
+                    });
+                    pipeline.simulate_step(&backend, &mut scene, None).unwrap();
+                    if let Some(restore) = restore {
+                        restore.restore(raw_device, &queue);
+                    }
+                    if tick == 15 || tick == 19 {
+                        let rbd = scene.rbd.as_ref().unwrap();
+                        let workspace = backend
+                            .slow_read_vec(rbd.multibodies().links_workspace().buffer())
+                            .await
+                            .unwrap();
+                        assert_eq!(workspace[at(WS_EXT_FORCE)], Vec4::new(0.08, 0.0, 0.0, 0.75));
+                        assert_eq!(workspace[at(WS_EXT_TORQUE)], Vec4::ZERO);
+                    }
+                }
+                let poses = backend
+                    .slow_read_vec(scene.rbd.as_ref().unwrap().body_poses().buffer())
+                    .await
+                    .unwrap();
+                let pose = poses[slot as usize];
+                let anchor_error = (pose.translation + pose.rotation * -Vec3::X).length();
+                assert!(anchor_error < 0.01, "hinge anchor error: {anchor_error}");
+                end_y.push(pose.translation.y);
+            }
+            println!("hinged link final Y, authored wrench only then dragged/released: {end_y:?}");
+            assert!(end_y[1] - end_y[0] > 0.15);
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a native WebGPU device"]
     fn point_spring_shader_applies_angular_impulse_at_an_offset() {
+        use crate::graphics::storage_group;
         use bevy::render::{renderer::initialize_renderer, settings::RenderResources};
         use nexus_rbd3d::math::Vector;
         use wgpu::util::DeviceExt;

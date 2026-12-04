@@ -62,6 +62,56 @@ pub struct PendingPick {
     mapping: Arc<Mutex<Option<Result<(), gpu::BufferAsyncError>>>>,
 }
 
+/// Reuses a group while the solver buffers retain their identity.
+pub struct BufferBindCache<const N: usize> {
+    current: Option<BoundBuffers<N>>,
+}
+
+struct BoundBuffers<const N: usize> {
+    buffers: [gpu::Buffer; N],
+    group: gpu::BindGroup,
+}
+
+impl<const N: usize> Default for BufferBindCache<N> {
+    fn default() -> Self {
+        Self { current: None }
+    }
+}
+
+impl<const N: usize> BufferBindCache<N> {
+    pub fn get(
+        &mut self,
+        device: &gpu::Device,
+        pipeline: &gpu::ComputePipeline,
+        buffers: [&gpu::Buffer; N],
+    ) -> &gpu::BindGroup {
+        if self.current.as_ref().is_none_or(|current| {
+            current
+                .buffers
+                .iter()
+                .zip(buffers)
+                .any(|(old, new)| old != new)
+        }) {
+            self.current = Some(BoundBuffers {
+                buffers: buffers.map(gpu::Buffer::clone),
+                group: group(
+                    device,
+                    pipeline,
+                    buffers
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, buffer)| (index as u32, buffer)),
+                ),
+            });
+        }
+        &self
+            .current
+            .as_ref()
+            .expect("Nexus cached buffer binding")
+            .group
+    }
+}
+
 impl PickPass {
     pub fn new(device: &gpu::Device, source: &str) -> Self {
         let shader = device.create_shader_module(gpu::ShaderModuleDescriptor {

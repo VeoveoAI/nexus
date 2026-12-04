@@ -6,7 +6,7 @@ use nexus2d::mpm::pipeline::{MpmPointToolMotion, MpmState};
 
 use bevy::prelude::*;
 use bevy_nexus_shared::picking::{
-    PICK_BYTES, PendingPick, PickGeometry, PickPass, PickSample, Ray,
+    BufferBindCache, PICK_BYTES, PendingPick, PickGeometry, PickPass, PickSample, Ray,
 };
 use bytemuck::{Pod, Zeroable};
 use nexus2d::rbd::{LocalMassProperties, PaddedVector, Velocity, pipeline::RbdState};
@@ -45,6 +45,7 @@ struct Pending {
 struct SpringPass {
     pipeline: wgpu::ComputePipeline,
     input: wgpu::Buffer,
+    binding: BufferBindCache<4>,
 }
 
 pub(crate) struct Interactions {
@@ -247,7 +248,6 @@ impl Interactions {
             raw(state.body_poses().buffer()).map_err(error)?,
             raw(state.local_mass_properties().buffer()).map_err(error)?,
             raw(state.vels().buffer()).map_err(error)?,
-            &pass.input,
         ];
         let input = SpringInput {
             local_point: spring.local_point.to_array(),
@@ -271,6 +271,7 @@ impl SpringPass {
             source: wgpu::ShaderSource::Wgsl(include_str!("point_spring.wgsl").into()),
         });
         Self {
+            binding: BufferBindCache::default(),
             pipeline: device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some("Nexus planar point spring"),
                 layout: None,
@@ -289,27 +290,23 @@ impl SpringPass {
     }
 
     fn submit(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        buffers: [&wgpu::Buffer; 4],
+        [poses, masses, velocities]: [&wgpu::Buffer; 3],
         input: SpringInput,
     ) {
         queue.write_buffer(&self.input, 0, bytemuck::bytes_of(&input));
-        let entries = std::array::from_fn::<_, 4, _>(|i| wgpu::BindGroupEntry {
-            binding: i as u32,
-            resource: buffers[i].as_entire_binding(),
-        });
-        let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Nexus planar point spring"),
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &entries,
-        });
+        let binding = self.binding.get(
+            device,
+            &self.pipeline,
+            [poses, masses, velocities, &self.input],
+        );
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &binding, &[]);
+            pass.set_bind_group(0, binding, &[]);
             pass.dispatch_workgroups(1, 1, 1);
         }
         queue.submit([encoder.finish()]);
@@ -447,11 +444,11 @@ mod tests {
         assert_eq!(sample(0., 1.).slot, 0);
         assert_eq!(sample(6., 6.).slot, u32::MAX);
 
-        let spring = SpringPass::new(device);
+        let mut spring = SpringPass::new(device);
         spring.submit(
             device,
             &queue,
-            [&poses, &masses, &velocities, &spring.input],
+            [&poses, &masses, &velocities],
             SpringInput {
                 local_point: [1., 1.],
                 goal: [1., 2.],
