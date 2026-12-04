@@ -1,11 +1,11 @@
 # Planar Nexus for Bevy 0.20.1
 
-The [Dam break](examples/dam_break.rs) uses 80,000 water particles and five
-rigid boundaries. The [Joint lattice](examples/joint_lattice.rs) connects
+The [Dam break](examples/scenes/dam_break.rs) uses 80,000 water particles and five
+rigid boundaries. The [Joint lattice](examples/scenes/joint_lattice.rs) connects
 4,096 rectangles with 8,064 welded joints. [Dynamic insertion
-(2D)](examples/dynamic_insertion_2d.rs) adds up to 20,000 balls and squares
+(2D)](examples/scenes/dynamic_insertion_2d.rs) adds up to 20,000 balls and squares
 to a running scene in fixed-tick batches.
-[Compound colliders (2D)](examples/compound_colliders_2d.rs) drops 4,000
+[Compound colliders (2D)](examples/scenes/compound_colliders_2d.rs) drops 4,000
 U-shaped bodies with three rectangle colliders each.
 
 Add the fork to your app's `Cargo.toml` with the exact Bevy 0.20.1 pin.
@@ -80,7 +80,7 @@ Compound colliders reports 4,003 bodies, 12,003 colliders, a 40,000-pair
 reservation and four named body-origin samples. Try
 `--probe-ticks 1,2,60,240,600` to measure its falling rows and early contacts.
 
-[Polyline](examples/polyline.rs) drops 30,000 squares, capsules,
+[Polyline](examples/scenes/polyline.rs) drops 30,000 squares, capsules,
 seeded convex polygons and balls onto the upstream folded terrain. It
 reserves 200,000 pairs. Its visible rounded stroke follows the solver's
 0.4 m radius around each segment.
@@ -114,3 +114,9 @@ requests from a WebGPU-capable browser. The page provides
 
 The [gallery packager](../bevy_nexus3d/README.md#package-the-gallery)
 builds all planar and 3D examples under one local index.
+
+
+The [Hourglass](examples/scenes/hourglass.rs) demonstrates an opt-in particle
+measurement with a below-plane count. [Sand](examples/scenes/sand_2d.rs)
+uses fixed and kinematic one-way boundaries. Sand, Elasticity and Elastic
+Cut each use the registered upstream 490,000-particle populations.

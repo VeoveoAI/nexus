@@ -5,7 +5,11 @@
 The registered MPM scenes in the two upstream example catalogs define the
 gallery's material models, particle distributions, colliders, fixed-step
 inputs and physical units. Each scene has a standalone Cargo entry point
-and a stable gallery URL. An application can construct the same physics
+and a stable gallery URL. Each dimension can package its scenes in one
+optional WASM runner with a single diagnostics export. Both packaging
+modes run the same scene functions. The shared pages retain their URLs
+and fetch one module per dimension for reuse across pages in that set.
+An application can construct the same physics
 with public adapter types from a separate Cargo workspace.
 
 An emitter submits a batch in the fixed input set. Each particle carries

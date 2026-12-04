@@ -7,6 +7,7 @@ description = "Nexus GPU rigid bodies, joints and particles for Bevy 0.20.1"
 publish = false
 
 [features]
+shared-gallery = ["gallery"]
 reference = ["bevy/bevy_winit", "bevy/x11", "dep:image", "dep:serde_json", "dep:wasm-bindgen"]
 mesh = ["bevy/bevy_pbr"]
 mpm = ["nexus3d/mpm", "bevy_nexus_shared/particle-measurement"]
@@ -96,6 +97,11 @@ required-features = ["gallery"]
 name = "jelly-drop"
 path = "examples/jelly_drop.rs"
 required-features = ["gallery"]
+
+[[example]]
+name = "gallery-3d"
+path = "examples/gallery_3d.rs"
+required-features = ["shared-gallery"]
 
 [dependencies]
 bevy = { version = "=0.20.1", default-features = false, features = [

@@ -41,7 +41,8 @@ canvas.addEventListener("pointerdown", () => canvas.focus({ preventScroll: true 
 canvas.addEventListener("contextmenu", event => event.preventDefault());
 canvas.addEventListener("wheel", event => event.preventDefault(), { passive: false });
 try {
-    const app = await import("./nexus_gallery.js");
+    const bundle = document.documentElement.dataset.bundle ?? "./nexus_gallery.js";
+    const app = await import(bundle);
     await app.default();
     window.nexusGallery = { status: () => JSON.parse(app.status_json() || "null") };
     function update() {

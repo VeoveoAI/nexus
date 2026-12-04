@@ -96,8 +96,8 @@ includes topology edits, encode and submission. Nexus GPU time sums timed
 solver passes at the displayed sample tick. Bevy Update and Render timings
 measure their separate host schedule intervals. The browser offers the same
 HUD text below the canvas. Probe screenshots exclude the HUD.
-In [Dynamic insertion](examples/dynamic_insertion.rs) one fixed-update system
-spawns a batch of balls and boxes. In [Box pile](examples/box_pile.rs) a
+In [Dynamic insertion](examples/scenes/dynamic_insertion.rs) one fixed-update system
+spawns a batch of balls and boxes. In [Box pile](examples/scenes/box_pile.rs) a
 startup system uses the same components to create the entire stack.
 
 In Box pile, hold Shift and drag with the left mouse button to pull a dynamic
@@ -117,9 +117,9 @@ cargo run --locked --release -p bevy_nexus3d --features gallery --example dynami
 cargo run --locked --release -p bevy_nexus3d --features gallery --example box-pile
 ```
 
-The [Joints example](examples/joints.rs) spawns a `NexusJoint` entity with two
+The [Joints example](examples/scenes/joints.rs) spawns a `NexusJoint` entity with two
 body entity references, local frames, and a joint kind. Add all joints and their
-bodies before the first fixed tick. The [Sand emitter](examples/sand_emitter.rs)
+bodies before the first fixed tick. The [Sand emitter](examples/scenes/sand_emitter.rs)
 uses the optional `mpm` feature, marks the floor and walls as one-way particle
 boundaries, and submits particle batches in `NexusFixedInput`. Each batch names
 the ECS emitter that produced it. The upstream material model and the numerical
@@ -130,9 +130,9 @@ cargo run --locked --release -p bevy_nexus3d --features gallery --example joints
 cargo run --locked --release -p bevy_nexus3d --features gallery --example sand-emitter
 ```
 
-[Multibody Pendulum](examples/multibody_pendulum.rs) swings the upstream
+[Multibody Pendulum](examples/scenes/multibody_pendulum.rs) swings the upstream
 20-link chain about Z-axis hinges. Its exact observations include the root,
-first two links, and tip. [Prismatic Joints](examples/prismatic_joints.rs)
+first two links, and tip. [Prismatic Joints](examples/scenes/prismatic_joints.rs)
 keeps all 12,000 chains and 120,000 limited impulse sliders. It observes
 the anchor and first three links of the first chain. Add `--inspect tail`
 to observe the four distal pendulum links or the same four bodies in the
@@ -149,7 +149,7 @@ cargo run --locked --release -p bevy_nexus3d --features gallery --example prisma
 The [joint frames and named positions](DESIGN.md#standalone-pendulum-and-prismatic-chains)
 describe how to check hinge motion, joint-anchor error, and signed slider travel.
 
-[Compound colliders](examples/compound_colliders.rs) gives each U-shaped
+[Compound colliders](examples/scenes/compound_colliders.rs) gives each U-shaped
 body three collider children. Attach ordinary direct `ChildOf` entities
 with a `NexusCollider` and a unit-scale local `Transform`. A root may also
 have an inline collider. Set the optional `collider_capacity` separately
@@ -169,7 +169,7 @@ change rigid contact friction for that iteration. Box pile and Compound
 colliders begin with Coulomb and switch to Simplified before tick 2,
 matching the upstream viewer.
 
-[Pyramid](examples/pyramid.rs) uses the same friction sequence for the
+[Pyramid](examples/scenes/pyramid.rs) uses the same friction sequence for the
 upstream 50-layer stack. It reserves 42,926 bodies including the floor and
 170,000 collision pairs. It schedules up to 128 coloring rounds with the
 same 63-color reservation. The exact probe records four cubes from base
@@ -185,7 +185,7 @@ check still reports an error if convergence is unconfirmed.
 cargo run --locked --release -p bevy_nexus3d --features gallery --example pyramid -- --probe-ticks 1,60,240,600
 ```
 
-[Trimesh](examples/trimesh.rs) drops 14,200 cylinders, boxes, cones,
+[Trimesh](examples/scenes/trimesh.rs) drops 14,200 cylinders, boxes, cones,
 capsules, spheres and seeded hulls onto the upstream triangulated
 heightfield. Its fixed reservation is 200,000 pairs. It uses Coulomb
 friction for tick one and Simplified friction from tick two.
@@ -261,8 +261,30 @@ sh crates/bevy_nexus3d/web/package-gallery.sh dist/nexus-gallery
 python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/nexus-gallery
 ```
 
-Open `http://127.0.0.1:8765/` for the complete gallery. Each example's
-subdirectory contains its standalone page and Wasm bundle.
+Open `http://127.0.0.1:8765/` for the complete gallery. Each of its 29 URLs
+can use either individual bundles or one reusable module per dimension.
+To package the shared modules, choose a separate output directory:
+
+```sh
+sh crates/bevy_nexus3d/web/package-gallery.sh dist/nexus-gallery-shared shared
+python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/nexus-gallery-shared
+```
+
+Both modes run the same scene source. Shared pages reuse their dimension's
+downloaded WASM asset. Direct Cargo examples and individual WASM bundles
+remain available.
+
+The [Erosion example](examples/scenes/erosion.rs) shows mixed water and sand
+particles, one-way MPM geometry and fixed-tick emission through public types.
+Select a `NexusMpmBoundary::Stick` or `::Separate { friction }` on a fixed
+or, with initial velocity, a `NexusRigidBody::KinematicVelocity` entity.
+To sample MPM positions and regions, configure
+`NexusMpmSettings::particle_measurements` and request an observation for an
+exact tick. Regions use stable append slots and optionally count particles
+below a world-space plane. The capacity is 16 named positions and 4 regions
+per observation. Use `--particle-measurements off` (or
+`?particle-measurements=off`) to run a gallery probe without those transfers.
+
 
 ## Native reference
 

@@ -7,6 +7,7 @@ description = "Shared WebGPU planar physics for Bevy 0.20.1"
 publish = false
 
 [features]
+shared-gallery = ["gallery"]
 gpu-timing = ["bevy_nexus_shared/timing"]
 gallery = ["gpu-timing", "bevy/bevy_winit", "bevy/x11", "bevy_nexus_shared/pan-input"]
 
@@ -74,6 +75,11 @@ required-features = ["gallery"]
 name = "hourglass"
 path = "examples/hourglass.rs"
 required-features = ["gallery"]
+
+[[example]]
+name = "gallery-2d"
+path = "examples/gallery_2d.rs"
+required-features = ["shared-gallery"]
 
 [dependencies]
 bevy = { version = "=0.20.1", default-features = false, features = [
