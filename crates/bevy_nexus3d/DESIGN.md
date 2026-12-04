@@ -544,7 +544,9 @@ authored limits of ±0.2 radians.
 Both gallery profiles use the same HTML page template and local index. Each
 entry reports live statistics from the in-canvas diagnostics through the
 same browser status interface. The packager stages both dimensions and all
-generated files before publishing to the destination. An in-place profile
+generated files before publishing to the destination. The destination root
+may be a directory symlink. The packager resolves it once before staging
+and serializes publication by the resolved directory. An in-place profile
 switch retires the obsolete JS and WASM pairs identified by the previous
 generated pages. The generated gallery entries and bundle paths are
 reserved for the packager. Other destination files are preserved.

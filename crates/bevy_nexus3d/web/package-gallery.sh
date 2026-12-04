@@ -16,12 +16,46 @@ case "$gallery_profile" in
     *) printf 'Unknown gallery profile %s. Use standalone or shared.\n' "$gallery_profile" >&2; exit 2 ;;
 esac
 
-# A sibling staging directory keeps publication on the destination filesystem.
+# Accept a directory alias at the root. Stage and lock the resolved output.
+if [ -d "$gallery_destination" ]; then
+    gallery_destination=$(CDPATH= cd "$gallery_destination" && pwd -P)
+else
+    if [ -e "$gallery_destination" ] || [ -L "$gallery_destination" ]; then
+        printf 'Gallery destination is not a directory: %s\n' "$gallery_destination" >&2
+        exit 1
+    fi
+    gallery_name=$(basename "$gallery_destination")
+    gallery_parent=$(dirname "$gallery_destination")
+    mkdir -p "$gallery_parent"
+    gallery_parent=$(CDPATH= cd "$gallery_parent" && pwd -P)
+    gallery_destination="$gallery_parent/$gallery_name"
+fi
+
 gallery_parent=$(dirname "$gallery_destination")
-mkdir -p "$gallery_parent"
 gallery_stage=$(mktemp -d "$gallery_parent/.nexus-gallery.XXXXXXXX")
-trap 'rm -rf "$gallery_stage"' 0
+gallery_lock="$gallery_parent/.$(basename "$gallery_destination").nexus-gallery.lock"
+gallery_lock_owned=false
+cleanup_gallery() {
+    if [ "$gallery_lock_owned" = true ]; then
+        rmdir "$gallery_lock"
+    fi
+    rm -rf "$gallery_stage"
+}
+trap cleanup_gallery 0
 trap 'exit 1' 1 2 15
+
+lock_publication() {
+    remaining=60
+    while ! mkdir "$gallery_lock" 2>/dev/null; do
+        if [ "$remaining" -eq 0 ] || [ -L "$gallery_lock" ] || { [ -e "$gallery_lock" ] && [ ! -d "$gallery_lock" ]; }; then
+            printf 'Could not acquire gallery publication lock: %s\n' "$gallery_lock" >&2
+            exit 1
+        fi
+        remaining=$((remaining - 1))
+        sleep 1
+    done
+    gallery_lock_owned=true
+}
 
 gallery_assets='nexus_gallery.js nexus_gallery_bg.wasm'
 
@@ -148,6 +182,7 @@ stage_dimension 2d $scenes_2d
 stage_dimension 3d $scenes_3d
 cp "$gallery_web/gallery-index.html" "$gallery_stage/index.html"
 
+lock_publication
 check_destination "$gallery_destination" -d directory
 check_files index.html
 check_dimension 2d $scenes_2d

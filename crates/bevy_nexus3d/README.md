@@ -275,8 +275,10 @@ Both profiles run the same scene source at the same URLs. To switch
 profiles in place, run the packager again with the same output directory.
 It keeps the existing gallery until both builds and bundle generation
 succeed, then installs the new pages and removes obsolete generated
-bundles. Files outside the generated gallery paths are preserved. Each
-scene also has an individual Cargo example.
+bundles. A directory symlink can point to the package. Concurrent builds
+take turns publishing to the resolved directory. Files outside the
+generated gallery paths are preserved. Each scene also has an individual
+Cargo example.
 
 The [Erosion example](examples/scenes/erosion.rs) shows mixed water and sand
 particles, one-way MPM geometry and fixed-tick emission through public types.
