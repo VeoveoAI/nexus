@@ -87,9 +87,10 @@ bevy = { version = "=0.20.1", default-features = false, features = [
     "bevy_image", "bevy_log", "bevy_render", "bevy_sprite_render", "webgpu",
 ] }
 bytemuck.workspace = true
-bevy_nexus_shared = { workspace = true, features = ["particle-measurement"] }
+bevy_nexus_shared = { workspace = true, features = ["particle-measurement", "picking"] }
 khal = { workspace = true, features = ["webgpu"] }
 nexus2d = { workspace = true, features = ["rbd", "mpm", "webgpu"] }
+serde = { version = "1", features = ["derive"] }
 web-time.workspace = true
 wgpu = { version = "30", default-features = false, features = ["wgsl"] }
 

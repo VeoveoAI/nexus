@@ -634,13 +634,6 @@ impl BodySlots {
 }
 
 impl Runtime {
-    fn supports_interaction(&self) -> bool {
-        #[cfg(feature = "mpm")]
-        if self.scene.mpm.is_some() {
-            return false;
-        }
-        !self.sealed_topology
-    }
     fn step(
         &mut self,
         tick: u64,
@@ -1019,23 +1012,26 @@ impl Runtime {
         }
         #[cfg(feature = "mpm")]
         self.add_particle_batches(packet.particles, settings.mpm.as_ref(), seconds)?;
-        let supported = self.supports_interaction();
-        if let Some(interactions) = &mut self.interactions {
+        let restore = self.interactions.as_mut().and_then(|interactions| {
             interactions.spring(
                 device,
                 queue,
-                supported.then(|| self.scene.rbd.as_ref().expect("begun world")),
+                self.scene.rbd.as_ref(),
                 &self.slots,
                 (packet.tick, seconds),
                 packet.spring,
-            );
-        }
-        self.step(
+            )
+        });
+        let stepped = self.step(
             packet.tick,
             seconds,
             settings.substeps,
             packet.friction_model,
-        )?;
+        );
+        if let Some(wrench) = restore {
+            wrench.restore(device, queue);
+        }
+        stepped?;
         self.audit.as_ref().expect("Nexus tick audit").record(
             device,
             queue,

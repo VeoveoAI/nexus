@@ -1386,6 +1386,7 @@ dependencies = [
  "khal",
  "nexus2d",
  "oorandom",
+ "serde",
  "serde_json",
  "wasm-bindgen",
  "web-sys",

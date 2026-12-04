@@ -35,6 +35,8 @@ use nexus2d::{
 };
 
 mod collision_geometry;
+mod interaction;
+mod interaction_gpu;
 mod observation;
 mod presentation;
 
@@ -43,6 +45,10 @@ pub use bevy_nexus_shared::particle_measurement::{
     NexusParticleRegion, NexusParticleRegionSample, NexusParticleSlot,
 };
 pub use collision_geometry::NexusCollisionGeometry;
+pub use interaction::{
+    NexusInteractionPlugin, NexusInteractionStatus, NexusInteractions, NexusPick, NexusPickHit,
+    NexusPickOutcome, NexusPointSpring, NexusSpringStatus,
+};
 pub use nexus2d::rbd::pipeline::CollisionGeometryStats;
 pub use nexus2d::{
     mpm::solver::{Particle, ParticleModel},
@@ -282,6 +288,15 @@ pub struct NexusPhysicsProgress {
 pub struct NexusPhysicsStatus(Arc<Mutex<Bridge>>);
 
 impl NexusPhysicsStatus {
+    /// Latest fixed tick submitted on the shared device.
+    pub fn submitted_tick(&self) -> u64 {
+        self.0
+            .lock()
+            .expect("Nexus planar bridge")
+            .progress
+            .submitted_tick
+    }
+
     pub fn progress(&self) -> NexusPhysicsProgress {
         self.0.lock().expect("Nexus planar bridge").progress.clone()
     }
@@ -349,6 +364,7 @@ struct Tick {
     scene: Option<Scene>,
     edits: BodyEdits,
     batches: Vec<NexusParticleBatch>,
+    spring: Option<NexusPointSpring>,
 }
 
 struct Scene {
@@ -588,6 +604,7 @@ struct Authored<'w, 's> {
     joints: Query<'w, 's, (Entity, &'static NexusFixedJoint)>,
     emitters: Query<'w, 's, (), With<NexusParticleEmitter>>,
     batches: ResMut<'w, Messages<NexusParticleBatch>>,
+    springs: Query<'w, 's, &'static NexusPointSpring>,
 }
 
 impl Authored<'_, '_> {
@@ -676,6 +693,7 @@ fn seal(
     limit: Res<PendingTicks>,
     mut topology: ResMut<AuthoredTopology>,
     mut authored: Authored,
+    interactions: Option<Res<NexusInteractions>>,
 ) {
     let mut bridge = status.0.lock().expect("Nexus planar bridge");
     if !check_capacity(&mut bridge, limit.0) {
@@ -741,12 +759,26 @@ fn seal(
     );
     bridge.sealed += 1;
     let number = bridge.sealed;
+    let spring = interactions.and_then(|interactions| {
+        let mut springs = authored.springs.iter().copied();
+        let spring = springs.next();
+        if springs.next().is_some() {
+            interactions.warn("Nexus supports one active planar point spring");
+            None
+        } else if spring.is_some_and(|spring| !spring.valid()) {
+            interactions.warn("invalid Nexus planar point spring parameters");
+            None
+        } else {
+            spring
+        }
+    });
     bridge.deck.push_back(Tick {
         number,
         duration: time.delta(),
         scene,
         edits,
         batches,
+        spring,
     });
     topology.dirty_body_order.clear();
     topology.dirty_bodies.clear();
@@ -800,23 +832,25 @@ fn collect_body_edits(
 struct BodySlot {
     index: u32,
     created_tick: u64,
+    kind: NexusRigidBody,
 }
 
 #[derive(Default)]
 struct BodySlots {
     positions: EntityHashMap<BodySlot>,
-    entities: Vec<Entity>,
+    entities: Arc<Vec<Entity>>,
 }
 
 impl BodySlots {
-    fn add(&mut self, entity: Entity, index: u32, created_tick: u64) {
+    fn add(&mut self, entity: Entity, index: u32, created_tick: u64, kind: NexusRigidBody) {
         debug_assert_eq!(self.entities.len(), index as usize);
-        self.entities.push(entity);
+        Arc::make_mut(&mut self.entities).push(entity);
         self.positions.insert(
             entity,
             BodySlot {
                 index,
                 created_tick,
+                kind,
             },
         );
     }
@@ -827,17 +861,18 @@ impl BodySlots {
         remaps: &[(u32, u32)],
         visual_deltas: &mut EntityHashMap<Option<u32>>,
     ) {
+        let ordered = Arc::make_mut(&mut self.entities);
         for entity in entities {
             self.positions.remove(entity);
             visual_deltas.insert(*entity, None);
         }
         for &(from, into) in remaps {
-            let entity = self.entities[from as usize];
-            self.entities[into as usize] = entity;
+            let entity = ordered[from as usize];
+            ordered[into as usize] = entity;
             self.positions.get_mut(&entity).expect("live remap").index = into;
             visual_deltas.insert(entity, Some(into));
         }
-        self.entities.truncate(self.entities.len() - entities.len());
+        ordered.truncate(ordered.len() - entities.len());
     }
 }
 
@@ -856,17 +891,30 @@ struct Runtime {
     #[cfg(feature = "gpu-timing")]
     timing: GpuStepTimer,
     presentation: Option<presentation::Particles>,
+    interactions: Option<interaction_gpu::Interactions>,
+}
+
+#[derive(SystemParam)]
+struct InitializationDevice<'w> {
+    device: Res<'w, RenderDevice>,
+    adapter: Res<'w, RenderAdapter>,
+    instance: Res<'w, RenderInstance>,
+    queue: Res<'w, RenderQueue>,
 }
 
 fn initialize(
     mut commands: Commands,
     settings: Res<NexusPhysicsSettings>,
     status: Res<NexusPhysicsStatus>,
-    device: Res<RenderDevice>,
-    adapter: Res<RenderAdapter>,
-    instance: Res<RenderInstance>,
-    queue: Res<RenderQueue>,
+    graphics: InitializationDevice,
+    interactions: Option<Res<NexusInteractions>>,
 ) {
+    let InitializationDevice {
+        device,
+        adapter,
+        instance,
+        queue,
+    } = graphics;
     if settings.body_capacity == 0
         || settings.collision_pair_capacity == 0
         || settings.substeps == 0
@@ -948,6 +996,7 @@ fn initialize(
         #[cfg(feature = "gpu-timing")]
         timing,
         presentation: None,
+        interactions: interactions.map(|hub| interaction_gpu::Interactions::new((*hub).clone())),
     });
     let mut bridge = status.0.lock().expect("Nexus planar bridge");
     bridge.progress.shared_device = true;
@@ -1232,14 +1281,14 @@ impl Runtime {
             for collider in prepared.colliders {
                 self.state.insert_collider_in(0, collider, Some(handle));
             }
-            ids.insert(body.entity, handle);
+            ids.insert(body.entity, (handle, body.topology.kind));
         }
         let authored_joints = scene.joints.len();
         for joint in scene.joints {
-            let Some((&first, &second)) = ids
+            let Some((&(first, _), &(second, _))) = ids
                 .get(&joint.first)
                 .zip(ids.get(&joint.second))
-                .filter(|(a, b)| a != b)
+                .filter(|(a, b)| a.0 != b.0)
             else {
                 return Err("Nexus planar fixed joint requires two distinct live bodies".into());
             };
@@ -1261,16 +1310,16 @@ impl Runtime {
             .finalize_now(&self.backend)
             .map_err(|error| error.to_string())?;
         let mut ordered_slots = Vec::with_capacity(ids.len());
-        for (entity, handle) in ids {
+        for (entity, (handle, kind)) in ids {
             let slot = self
                 .state
                 .rigid_body_gpu_index(0, handle)
                 .ok_or_else(|| format!("missing planar body GPU slot for {entity}"))?;
-            ordered_slots.push((slot, entity));
+            ordered_slots.push((slot, entity, kind));
         }
-        ordered_slots.sort_unstable_by_key(|&(slot, _)| slot);
-        for (slot, entity) in ordered_slots {
-            self.slots.add(entity, slot, 1);
+        ordered_slots.sort_unstable_by_key(|&(slot, _, _)| slot);
+        for (slot, entity, kind) in ordered_slots {
+            self.slots.add(entity, slot, 1, kind);
         }
         self.joint_count = self.state.counts().impulse_joints;
         self.gpu_joint_count = self
@@ -1306,7 +1355,7 @@ impl Runtime {
             .append_bodies_with_local_poses(&self.backend, pairs)
             .map_err(|error| error.to_string())?;
         for (body, slot) in bodies.into_iter().zip(slots) {
-            self.slots.add(body.entity, slot, tick);
+            self.slots.add(body.entity, slot, tick, body.topology.kind);
         }
         Ok(())
     }
@@ -1442,6 +1491,16 @@ impl Runtime {
         }
         if let Some(mpm) = &mut self.state.mpm {
             mpm.base_dt = dt;
+        }
+        if let Some(interactions) = &mut self.interactions {
+            interactions.spring(
+                device,
+                queue,
+                self.state.rbd.as_ref(),
+                &self.slots,
+                (packet.number, dt),
+                packet.spring,
+            );
         }
         if !self.slots.entities.is_empty() || self.state.mpm.is_some() {
             #[cfg(feature = "gpu-timing")]
@@ -1581,6 +1640,20 @@ fn advance(
             bridge.progress.latest_observation = Some(observation);
             if let Some(tick) = invalid {
                 return Err(format!("Nexus planar physics audit failed at tick {tick}"));
+            }
+        }
+        {
+            let runtime = &mut *runtime;
+            if runtime.tick != 0
+                && let Some(interactions) = &mut runtime.interactions
+            {
+                interactions.pick(
+                    device,
+                    &queue,
+                    runtime.state.rbd.as_ref(),
+                    &runtime.slots,
+                    runtime.tick,
+                );
             }
         }
         sample_due(&mut runtime, device, &queue, &status)?;
@@ -2047,12 +2120,12 @@ mod tests {
 
         let mut slots = BodySlots::default();
         for (index, &entity) in first_batch.iter().enumerate() {
-            slots.add(entity, index as u32, 1);
+            slots.add(entity, index as u32, 1, NexusRigidBody::Dynamic);
         }
         let pending = slots.positions[&retired];
         let mut deltas = EntityHashMap::default();
         slots.remove(&[retired], &[(3, 1)], &mut deltas);
-        slots.add(retired, 3, 3);
+        slots.add(retired, 3, 3, NexusRigidBody::Dynamic);
         assert_eq!(deltas[&first_batch[3]], Some(1));
         assert_eq!(deltas[&retired], None);
         assert_eq!(slots.positions[&first_batch[3]].created_tick, 1);

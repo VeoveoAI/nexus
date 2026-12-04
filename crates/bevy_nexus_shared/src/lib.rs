@@ -3,6 +3,9 @@
 #[cfg(feature = "gallery")]
 #[doc(hidden)]
 pub mod gallery;
+#[cfg(feature = "picking")]
+#[doc(hidden)]
+pub mod interaction;
 #[cfg(feature = "gallery")]
 #[doc(hidden)]
 pub mod navigation;

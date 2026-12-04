@@ -5,6 +5,9 @@ use bevy_nexus_shared::picking::{
     PICK_BYTES, PendingPick, PickGeometry, PickPass, PickSample, Ray,
 };
 use bytemuck::{Pod, Zeroable};
+use nexus_rbd3d::shaders::dynamics::{
+    WS_EXT_FORCE, WS_EXT_TORQUE, WS_RB_VELS, WS_WORLD_COM, WsAddr,
+};
 use nexus_rbd3d::{LocalMassProperties, Velocity, math::Pose, pipeline::RbdState};
 
 use super::BodySlots;
@@ -46,11 +49,42 @@ struct SpringPass {
     input: wgpu::Buffer,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct WrenchInput {
+    local_point: [f32; 3],
+    body: u32,
+    goal: [f32; 3],
+    stiffness: f32,
+    damping: f32,
+    max_force: f32,
+    com: u32,
+    velocity: u32,
+    force: u32,
+    padding: [u32; 3],
+}
+
+struct WrenchPass {
+    pipeline: wgpu::ComputePipeline,
+    input: wgpu::Buffer,
+    saved: wgpu::Buffer,
+}
+
+const WRENCH_BYTES: u64 = 2 * size_of::<[f32; 4]>() as u64;
+const _: () = assert!(WS_EXT_TORQUE == WS_EXT_FORCE + 1);
+
+pub(super) struct WrenchRestore {
+    workspace: wgpu::Buffer,
+    saved: wgpu::Buffer,
+    offset: u64,
+}
+
 pub(super) struct Interactions {
     shared: NexusInteractions,
     pending: Option<Pending>,
     picking: Option<PickPass>,
     spring: Option<SpringPass>,
+    wrench: Option<WrenchPass>,
     previously_applied: bool,
 }
 
@@ -61,6 +95,7 @@ impl Interactions {
             pending: None,
             picking: None,
             spring: None,
+            wrench: None,
             previously_applied: false,
         }
     }
@@ -122,9 +157,9 @@ impl Interactions {
             queue,
             geometry,
             Ray {
-                origin: request.ray.origin.to_array(),
-                max_distance: request.max_distance,
-                direction: request.ray.direction.as_vec3().to_array(),
+                origin: request.query.ray.origin.to_array(),
+                max_distance: request.query.max_distance,
+                direction: request.query.ray.direction.as_vec3().to_array(),
             },
         );
         self.pending = Some(Pending {
@@ -168,14 +203,26 @@ impl Interactions {
         bodies: &BodySlots,
         step: (u64, f32),
         spring: Option<NexusPointSpring>,
-    ) {
+    ) -> Option<WrenchRestore> {
         let (tick, dt) = step;
-        let applied =
-            spring.filter(|spring| self.apply_spring(device, queue, state, bodies, dt, *spring));
+        let mut restore = None;
+        let applied = spring.filter(|spring| {
+            match self.apply_spring(device, queue, state, bodies, dt, *spring) {
+                Ok(saved) => {
+                    restore = saved;
+                    true
+                }
+                Err(error) => {
+                    self.shared.warn(error);
+                    false
+                }
+            }
+        });
         if self.previously_applied || applied.is_some() {
             self.shared.report_spring(tick, applied);
         }
         self.previously_applied = applied.is_some();
+        restore
     }
 
     fn apply_spring(
@@ -186,25 +233,49 @@ impl Interactions {
         bodies: &BodySlots,
         dt: f32,
         spring: NexusPointSpring,
-    ) -> bool {
-        let Some(state) = state else {
-            self.shared
-                .warn("Nexus point springs require a free rigid-body world");
-            return false;
-        };
-        let Some(slot) = bodies.by_entity.get(&spring.entity).filter(|slot| {
-            slot.created_tick == spring.created_tick && slot.body == NexusRigidBody::Dynamic
-        }) else {
-            self.shared.warn("Nexus point spring body has retired");
-            return false;
-        };
+    ) -> Result<Option<WrenchRestore>, &'static str> {
+        let state = state.ok_or("Nexus point spring requires a rigid-body world")?;
+        let slot = bodies
+            .by_entity
+            .get(&spring.entity)
+            .filter(|slot| {
+                slot.created_tick == spring.created_tick && slot.body == NexusRigidBody::Dynamic
+            })
+            .ok_or("Nexus point spring body has retired")?;
+        let multibodies = state.multibodies();
+        let [body, link] = multibodies.link_of_body(0, slot.index);
+        if body != u32::MAX {
+            let layout = multibodies
+                .multibody_layout(0, body)
+                .ok_or("Nexus multibody spring has an invalid link mapping")?;
+            let address = WsAddr::new(layout.first_link as usize, 1, 0);
+            let offsets = |quad| address.at(link, quad) as u32;
+            let error = |_| "Nexus multibody spring requires shared WebGPU buffers";
+            let pass = self.wrench.get_or_insert_with(|| WrenchPass::new(device));
+            return Ok(Some(pass.apply(
+                device,
+                queue,
+                raw(state.body_poses().buffer()).map_err(error)?,
+                raw(multibodies.links_workspace().buffer()).map_err(error)?,
+                WrenchInput {
+                    local_point: spring.local_point.to_array(),
+                    body: slot.index,
+                    goal: spring.target.to_array(),
+                    stiffness: spring.stiffness,
+                    damping: spring.damping,
+                    max_force: spring.max_force,
+                    com: offsets(WS_WORLD_COM),
+                    velocity: offsets(WS_RB_VELS),
+                    force: offsets(WS_EXT_FORCE),
+                    padding: [0; 3],
+                },
+            )));
+        }
         if self.spring.is_none() {
-            let Ok(pass) = SpringPass::new(device, state) else {
-                self.shared
-                    .warn("Nexus point spring requires shared WebGPU buffers");
-                return false;
-            };
-            self.spring = Some(pass);
+            self.spring = Some(
+                SpringPass::new(device, state)
+                    .map_err(|_| "Nexus point spring requires shared WebGPU buffers")?,
+            );
         }
         let pass = self.spring.as_ref().expect("initialized spring pass");
         let input = SpringInput {
@@ -227,7 +298,68 @@ impl Interactions {
             1,
             None,
         );
-        true
+        Ok(None)
+    }
+}
+
+impl WrenchPass {
+    fn new(device: &wgpu::Device) -> Self {
+        Self {
+            pipeline: compute(
+                device,
+                "Nexus articulated point spring",
+                include_str!("articulated_spring.wgsl"),
+                "apply_wrench",
+            ),
+            input: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Nexus articulated spring input"),
+                size: size_of::<WrenchInput>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            saved: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Nexus authored wrench backup"),
+                size: WRENCH_BYTES,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            }),
+        }
+    }
+
+    fn apply(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        poses: &wgpu::Buffer,
+        workspace: &wgpu::Buffer,
+        input: WrenchInput,
+    ) -> WrenchRestore {
+        let offset = u64::from(input.force) * size_of::<[f32; 4]>() as u64;
+        queue.write_buffer(&self.input, 0, bytemuck::bytes_of(&input));
+        let binding = storage_group(device, &self.pipeline, &[poses, workspace, &self.input]);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(workspace, offset, &self.saved, 0, WRENCH_BYTES);
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &binding, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        queue.submit([encoder.finish()]);
+        WrenchRestore {
+            workspace: workspace.clone(),
+            saved: self.saved.clone(),
+            offset,
+        }
+    }
+}
+
+impl WrenchRestore {
+    /// Restore the preexisting user wrench after the solver consumes this tick.
+    pub(super) fn restore(self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(&self.saved, 0, &self.workspace, self.offset, WRENCH_BYTES);
+        queue.submit([encoder.finish()]);
     }
 }
 
