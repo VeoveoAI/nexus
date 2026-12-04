@@ -173,7 +173,7 @@ pub(super) fn grab(
                     ray,
                     transform.translation(),
                     normal,
-                    orbit.last_anchor_depth() as f32,
+                    orbit.last_anchor_depth(),
                 ) {
                     let entity = scene.tool.spawn(&mut commands, point, radius);
                     if probe.0 {
@@ -247,11 +247,16 @@ pub(super) fn grab(
     }
 }
 
-fn particle_tool_point(ray: Ray3d, camera: Vec3, normal: Dir3, depth: f32) -> Option<Vec3> {
+fn particle_tool_point(
+    ray: Ray3d,
+    camera: Vec3,
+    forward: Dir3,
+    anchor_view_z: f64,
+) -> Option<Vec3> {
     // An enclosure surface can block a rigid pick. The particle tool instead
     // lives at the scene's authored orbit anchor, even behind a transparent wall.
-    let center = camera + normal.as_vec3() * depth;
-    ray.plane_intersection_point(center, InfinitePlane3d::new(normal))
+    let center = camera - forward.as_vec3() * anchor_view_z as f32;
+    ray.plane_intersection_point(center, InfinitePlane3d::new(forward))
 }
 
 #[cfg(test)]
@@ -264,7 +269,9 @@ mod tests {
         let ray = Ray3d::new(Vec3::new(1., 1., 5.9), Dir3::NEG_Z);
         let wall = ray.plane_intersection_point(Vec3::Z * 3., InfinitePlane3d::new(Dir3::Z));
         assert!(wall.is_some_and(|point| (point.z - 3.).abs() < 1.0e-5));
-        let chosen = particle_tool_point(ray, camera, Dir3::NEG_Z, 6.).unwrap();
+        let orbit = PanOrbitCamera::default().with_initial_anchor_depth(6.);
+        let chosen =
+            particle_tool_point(ray, camera, Dir3::NEG_Z, orbit.last_anchor_depth()).unwrap();
         assert!(chosen.abs_diff_eq(Vec3::new(1., 1., 0.), 1.0e-5));
     }
 }
