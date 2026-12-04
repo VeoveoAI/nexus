@@ -6,6 +6,14 @@ gallery_destination=${1:-dist/nexus-gallery}
 gallery_profile=${2:-shared}
 gallery_target=${CARGO_TARGET_DIR:-target}
 gallery_web=crates/bevy_nexus3d/web
+source_revision=bevy-0.20.1
+if git_root=$(git rev-parse --show-toplevel 2>/dev/null) &&
+    [ "$(CDPATH= cd "$git_root" && pwd -P)" = "$(pwd -P)" ] &&
+    source_commit=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null); then
+    source_revision=$source_commit
+fi
+source_root="https://github.com/VeoveoAI/nexus/blob/$source_revision"
+
 scenes_2d='dynamic-insertion-2d dam-break joint-lattice compound-colliders-2d polyline
 cantilever-beam-2d sand-2d sand-emitter-2d elasticity elastic-cut-2d cohesion-sweep snowballs hourglass'
 scenes_3d='dynamic-insertion joints multibody-pendulum prismatic-joints sand-emitter box-pile
@@ -60,6 +68,39 @@ lock_publication() {
 gallery_assets='nexus_gallery.js nexus_gallery_bg.wasm'
 navigation_assets='gallery.css gallery-nav.mjs'
 
+scene_source_url() {
+    module=$(printf '%s' "$2" | tr '-' '_')
+    printf '%s/crates/bevy_nexus%s/examples/scenes/%s.rs' "$source_root" "$1" "$module"
+}
+
+scene_source_link() {
+    source_label=$(printf '%s' "${2%-$1}" | tr '-' ' ')
+    source_dimension=$(printf '%s' "$1" | tr 'd' 'D')
+    printf '<a class="source-link" href="%s" target="_blank" rel="noopener" aria-label="Rust source for %s, %s (opens in a new tab)">Rust source <span aria-hidden="true">↗</span></a>' \
+        "$(scene_source_url "$1" "$2")" "$source_label" "$source_dimension"
+}
+
+write_source_slots() {
+    slot_dimension=$1
+    shift
+    for slot_slug in "$@"; do
+        printf 's|<!-- scene-source %s -->|%s|\n' "$slot_slug" "$(scene_source_link "$slot_dimension" "$slot_slug")"
+    done
+}
+
+stage_catalog() {
+    source_slots="$gallery_stage/.source-slots.sed"
+    catalog="$gallery_stage/index.html"
+    write_source_slots 2d $scenes_2d >"$source_slots"
+    write_source_slots 3d $scenes_3d >>"$source_slots"
+    sed -f "$source_slots" "$gallery_web/gallery-index.html" >"$catalog"
+    if [ "$(grep -Fc 'class="source-link"' "$catalog" || :)" -ne "$(wc -l <"$source_slots")" ] ||
+        grep -Fq '<!-- scene-source ' "$catalog"; then
+        printf 'Catalog source slots must match the gallery scene routes.\n' >&2
+        exit 1
+    fi
+}
+
 stage_navigation() {
     mkdir -p "$gallery_stage/previews"
     for asset in $navigation_assets; do
@@ -68,7 +109,7 @@ stage_navigation() {
     for slug in "$@"; do
         cp "$gallery_web/previews/$slug.webp" "$gallery_stage/previews/$slug.webp"
     done
-    cp "$gallery_web/gallery-index.html" "$gallery_stage/index.html"
+    stage_catalog
 }
 
 bind_gallery() {
@@ -89,6 +130,7 @@ stage_dimension() {
     fi
     for example in "$@"; do
         page="$gallery_stage/$example"
+        source_link=$(scene_source_link "$dimension" "$example")
         mkdir -p "$page"
         bundle_attribute=
         if [ "$gallery_profile" = shared ]; then
@@ -100,6 +142,7 @@ stage_dimension() {
             -e "s|<html lang=\"en\">|<html lang=\"en\" data-scene=\"$example\"$bundle_attribute>|" \
             -e 's|<!-- packaged-navigation -->|<link rel="stylesheet" href="../gallery.css"><script type="module" src="../gallery-nav.mjs"></script>|' \
             -e 's|id="player-navigation" hidden|id="player-navigation"|' \
+            -e "s|<!-- scene-source -->|$source_link|" \
             -e "s|<!-- scene-preview -->|<img id=\"scene-poster\" class=\"scene-poster\" src=\"../previews/$example.webp\" alt=\"\" fetchpriority=\"high\">|" \
             "$gallery_web/gallery.html" >"$page/index.html"
     done

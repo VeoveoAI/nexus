@@ -572,6 +572,10 @@ reuse the cached module for that dimension, and leaving a simulation
 releases its document and live runtime. Both packaging profiles include
 the navigator and the same previews.
 
+Each catalog card and player links to the Rust scene module used by that
+example. Published links point to the fork at the gallery's source commit,
+so readers can inspect the Bevy setup and systems for the version they ran.
+
 ### Opt-in GPU picking and point springs
 
 `NexusInteractionPlugin` enables a public ray query resource and an ECS

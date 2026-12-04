@@ -264,6 +264,8 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/nexus-gallery
 Open `http://127.0.0.1:8765/` for all 29 scenes. Search by name or description
 and filter by category or dimension. Each simulation links back to your
 catalog position and offers a keyboard-accessible scene switcher.
+Each card and player links to its Rust scene module at the packaged Git
+commit. Packages built from an exported source tree link to `bevy-0.20.1`.
 The default package shares one downloadable WASM module among the pages
 in each dimension. To package
 an individual WASM bundle per scene, choose the `standalone` profile. A
