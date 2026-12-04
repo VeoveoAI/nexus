@@ -2,7 +2,7 @@
 
 Upstream: https://github.com/dimforge/nexus
 
-Base revision: `c94e14bd1a8a20408a1fb159364b57a5347c0198` (Nexus 0.7.0).
+Base revision: `523fe683f1a173b607bde9c219efc8a55f13127b` (Nexus 0.7.0 with the TileLang port).
 
 The optional `bevy_nexus3d` and `bevy_nexus2d` workspace crates target
 **Bevy =0.20.1**. Both share Bevy's WebGPU device and queue and use the app's
@@ -16,7 +16,8 @@ collider poses during incremental insertion. Dense scenes can raise the
 Topo-GC round budget independently of the solver color reservation.
 The simulation pipeline can
 submit from a synchronous Bevy render system. Existing async callers and the
-Bevy runtime use the same submission implementation. Appending continuum
+Bevy runtime use the same built-in solver submission implementation. TileLang
+and other custom drivers use the async API. Appending continuum
 particles preserves the live buffers for coupled rigid boundaries.
 
 The packed multibody shaders use stepped iteration and bounded ancestry reads

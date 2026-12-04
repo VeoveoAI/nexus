@@ -41,6 +41,7 @@ default-members = [
     "crates/nexus_mpm3d",
     "crates/nexus_python3d",
 ]
+exclude = ["ports/tilelang/native"]
 resolver = "2"
 
 [workspace.package]

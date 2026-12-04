@@ -5,6 +5,23 @@ use crate::rbd::utils::ComputeGraphPlan;
 use crate::state::NexusState;
 use khal::backend::{Backend, Encoder, GpuBackend, GpuBackendError, GpuGraph, GpuTimestamps};
 
+/// A solver that owns simulation execution while using Nexus scene storage.
+///
+/// The application installs it on [`NexusPipeline`]; rendering does not drive it.
+/// Errors are returned directly, without falling back to the native solver.
+#[cfg(feature = "custom-solver")]
+pub trait SimulationDriver {
+    fn simulate<'a>(
+        &'a mut self,
+        backend: &'a GpuBackend,
+        state: &'a mut NexusState,
+        timestamps: Option<&'a mut GpuTimestamps>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), GpuBackendError>> + 'a>>;
+
+    /// Begin a fresh scene, retaining reusable compiled resources.
+    fn reset(&mut self);
+}
+
 bitflags::bitflags! {
     /// A bit mask identifying nexus pipelines.
     #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -16,6 +33,10 @@ bitflags::bitflags! {
 
 #[derive(Default)]
 pub struct NexusPipeline {
+    /// Optional solver selected by the application. Without one, the native
+    /// rigid-body and MPM pipelines execute normally.
+    #[cfg(feature = "custom-solver")]
+    pub simulation_driver: Option<Box<dyn SimulationDriver>>,
     pub rbd_pipeline: Option<RbdPipeline>,
     #[cfg(feature = "mpm")]
     pub mpm_pipeline: Option<MpmPipeline>,
@@ -73,17 +94,27 @@ impl NexusPipeline {
         state: &mut NexusState,
         timestamps: Option<&mut GpuTimestamps>,
     ) -> Result<(), GpuBackendError> {
+        #[cfg(feature = "custom-solver")]
+        if let Some(driver) = self.simulation_driver.as_mut() {
+            return driver.simulate(backend, state, timestamps).await;
+        }
         self.simulate_step(backend, state, timestamps)
     }
 
-    /// Submits one simulation step without waiting for GPU completion.
-    /// This has the same queue ordering and result as async simulate.
+    /// Submits one step of the built-in solver without waiting for GPU completion.
+    /// A custom simulation driver requires the asynchronous [`Self::simulate`] API.
     pub fn simulate_step(
         &mut self,
         backend: &GpuBackend,
         state: &mut NexusState,
         timestamps: Option<&mut GpuTimestamps>,
     ) -> Result<(), GpuBackendError> {
+        #[cfg(feature = "custom-solver")]
+        if self.simulation_driver.is_some() {
+            return Err(GpuBackendError::Unsupported(
+                "custom simulation drivers require NexusPipeline::simulate",
+            ));
+        }
         state.finalize_now(backend)?;
 
         let t0 = web_time::Instant::now();
