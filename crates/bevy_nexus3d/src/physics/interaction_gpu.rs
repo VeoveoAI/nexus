@@ -375,10 +375,8 @@ mod tests {
             })
         };
         let pose = |position: [f32; 4]| [[0., 0., 0., 1.], position];
-        let poses = buffer(
-            "body pose",
-            bytemuck::cast_slice(&[pose([10_f32, 0., 0., 0.]), pose([0., 0., 0., 0.])]),
-        );
+        let live_poses = [pose([10_f32, 0., 0., 0.]), pose([0., 0., 0., 0.])];
+        let poses = buffer("body pose", bytemuck::cast_slice(&live_poses));
         let mut local_poses = [pose([0_f32, 0., 4., 0.]); 65];
         local_poses[0] = pose([-5., 0., 0., 0.]);
         local_poses[64] = pose([3., 0., 0., 0.]);
