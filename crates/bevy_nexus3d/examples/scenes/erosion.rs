@@ -5,7 +5,7 @@ use crate::mpm;
 use bevy::prelude::*;
 use bevy_nexus3d::{
     NexusFixedInput, NexusMpmBoundary, NexusMpmSettings, NexusParticleBatch, NexusParticleEmitter,
-    NexusParticleProbe, NexusParticleRegion, Particle, ParticleModel,
+    NexusParticleMeasurements, NexusParticleProbe, NexusParticleRegion, Particle, ParticleModel,
 };
 
 const CELL: f32 = 0.6;
@@ -24,11 +24,17 @@ struct Jet {
 pub(crate) fn run() -> AppExit {
     let sand = mound();
     let dry = sand.len() as u32;
-    let positions = vec![
-        NexusParticleProbe::at("dry-jet", nearest(&sand, Vec3::new(0., 8.25, 4.))),
-        NexusParticleProbe::at("dry-outer", nearest(&sand, Vec3::new(9., 1.05, -6.))),
-        NexusParticleProbe::latest("latest"),
-    ];
+    let particle_measurements = mpm::measurements_enabled().then(|| NexusParticleMeasurements {
+        positions: vec![
+            NexusParticleProbe::at("dry-jet", nearest(&sand, Vec3::new(0., 8.25, 4.))),
+            NexusParticleProbe::at("dry-outer", nearest(&sand, Vec3::new(9., 1.05, -6.))),
+            NexusParticleProbe::latest("latest"),
+        ],
+        regions: vec![
+            NexusParticleRegion::range("dry", 0..dry),
+            NexusParticleRegion::from("water", dry),
+        ],
+    });
     let mut app = mpm::app(
         "Erosion",
         5,
@@ -41,13 +47,7 @@ pub(crate) fn run() -> AppExit {
                 Color::linear_rgb(0.72, 0.56, 0.34),
                 Color::linear_rgb(0.25, 0.55, 0.95),
             ],
-            particle_measurements: mpm::measurements(
-                positions,
-                vec![
-                    NexusParticleRegion::range("dry", 0..dry),
-                    NexusParticleRegion::from("water", dry),
-                ],
-            ),
+            particle_measurements,
             ..default()
         },
     );

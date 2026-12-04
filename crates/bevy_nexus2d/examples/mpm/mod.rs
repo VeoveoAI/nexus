@@ -41,12 +41,14 @@ pub fn add_initial(app: &mut App, particles: Vec<Particle>) {
 pub struct Initial(Option<Vec<Particle>>);
 
 pub fn emit_initial(
+    mut commands: Commands,
     mut initial: Query<(Entity, &mut Initial)>,
     mut batches: MessageWriter<NexusParticleBatch>,
 ) {
     for (emitter, mut initial) in &mut initial {
         if let Some(particles) = initial.0.take() {
             batches.write(NexusParticleBatch { emitter, particles });
+            commands.entity(emitter).remove::<Initial>();
         }
     }
 }

@@ -34,9 +34,12 @@ pub fn measurements(
     positions: Vec<NexusParticleProbe>,
     regions: Vec<NexusParticleRegion>,
 ) -> Option<NexusParticleMeasurements> {
-    let requested = common::option("probe-ticks").is_some()
-        && common::option("particle-measurements").as_deref() != Some("off");
-    requested.then_some(NexusParticleMeasurements { positions, regions })
+    measurements_enabled().then_some(NexusParticleMeasurements { positions, regions })
+}
+
+pub fn measurements_enabled() -> bool {
+    common::option("probe-ticks").is_some()
+        && common::option("particle-measurements").as_deref() != Some("off")
 }
 
 pub fn add_initial(app: &mut App, particles: Vec<Particle>) {
@@ -49,12 +52,14 @@ pub fn add_initial(app: &mut App, particles: Vec<Particle>) {
 pub struct Initial(Option<Vec<Particle>>);
 
 pub fn emit_initial(
+    mut commands: Commands,
     mut initial: Query<(Entity, &mut Initial)>,
     mut batches: MessageWriter<NexusParticleBatch>,
 ) {
     for (emitter, mut initial) in &mut initial {
         if let Some(particles) = initial.0.take() {
             batches.write(NexusParticleBatch { emitter, particles });
+            commands.entity(emitter).remove::<Initial>();
         }
     }
 }
