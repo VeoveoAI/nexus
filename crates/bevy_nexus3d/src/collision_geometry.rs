@@ -75,13 +75,15 @@ impl TryFrom<SharedShape> for NexusCollisionGeometry {
             TypedShape::ConvexPolyhedron(poly)
                 if poly.points().iter().all(|point| point.is_finite()) =>
             {
-                ()
+                Ok(Self(shape))
             }
-            TypedShape::Cone(cone) if valid_round_shape(cone.half_height, cone.radius) => {}
+            TypedShape::Cone(cone) if valid_round_shape(cone.half_height, cone.radius) => {
+                Ok(Self(shape))
+            }
             TypedShape::Cylinder(cylinder)
                 if valid_round_shape(cylinder.half_height, cylinder.radius) =>
             {
-                ()
+                Ok(Self(shape))
             }
             TypedShape::TriMesh(mesh) => {
                 if mesh.pseudo_normals().is_none() {
@@ -98,10 +100,10 @@ impl TryFrom<SharedShape> for NexusCollisionGeometry {
                 {
                     return Err("Nexus trimesh requires finite, nondegenerate triangles");
                 }
+                Ok(Self(shape))
             }
-            _ => return Err("unsupported or invalid Nexus shared spatial geometry"),
+            _ => Err("unsupported or invalid Nexus shared spatial geometry"),
         }
-        Ok(Self(shape))
     }
 }
 

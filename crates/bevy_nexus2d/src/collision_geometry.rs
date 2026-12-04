@@ -71,7 +71,7 @@ impl TryFrom<SharedShape> for NexusCollisionGeometry {
             TypedShape::ConvexPolygon(poly)
                 if poly.points().iter().all(|point| point.is_finite()) =>
             {
-                ()
+                Ok(Self(shape))
             }
             TypedShape::Polyline(line) => {
                 if line.indices().is_empty()
@@ -83,9 +83,9 @@ impl TryFrom<SharedShape> for NexusCollisionGeometry {
                 {
                     return Err("Nexus polyline requires finite segments of positive length");
                 }
+                Ok(Self(shape))
             }
-            _ => return Err("unsupported or invalid Nexus shared planar geometry"),
+            _ => Err("unsupported or invalid Nexus shared planar geometry"),
         }
-        Ok(Self(shape))
     }
 }
