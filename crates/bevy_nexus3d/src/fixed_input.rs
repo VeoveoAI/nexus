@@ -744,7 +744,7 @@ mod tests {
         app.update();
 
         let shared = shared.lock().unwrap();
-        let child_at = |index: usize| shared.packets[index].captures[0].child_colliders[0];
+        let child_at = |index: usize| &shared.packets[index].captures[0].child_colliders[0];
         assert_eq!(child_at(0).local_pose, local);
         assert_eq!(child_at(1).local_pose, local);
         assert_eq!(child_at(2).local_pose.translation.x, new_x);

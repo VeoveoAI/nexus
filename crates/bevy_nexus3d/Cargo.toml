@@ -10,7 +10,7 @@ publish = false
 reference = ["bevy/bevy_winit", "bevy/x11", "dep:image", "dep:serde_json", "dep:wasm-bindgen"]
 mesh = ["bevy/bevy_pbr"]
 mpm = ["nexus3d/mpm"]
-gallery = ["reference", "mesh", "mpm", "bevy_nexus_shared/orbit-input", "dep:web-sys", "dep:oorandom"]
+gallery = ["reference", "mesh", "mpm", "bevy_nexus_shared/orbit-input", "dep:web-sys"]
 
 [[example]]
 name = "dynamic-insertion"
@@ -74,9 +74,11 @@ nexus_rbd3d = { workspace = true, features = ["dim3", "f32", "webgpu"] }
 nexus3d = { workspace = true, features = ["rbd", "webgpu"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
-oorandom = { workspace = true, optional = true }
 web-time.workspace = true
 wgpu = { version = "30", default-features = false, features = ["wgsl"] }
+
+[dev-dependencies]
+oorandom.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # bvh's rand 0.8 uses getrandom 0.2. Opt it into browser entropy.

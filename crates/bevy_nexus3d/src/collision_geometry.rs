@@ -77,7 +77,7 @@ impl TryFrom<SharedShape> for NexusCollisionGeometry {
             {
                 ()
             }
-            TypedShape::Cone(cone) if valid_round_shape(cone.half_height, cone.radius) => (),
+            TypedShape::Cone(cone) if valid_round_shape(cone.half_height, cone.radius) => {}
             TypedShape::Cylinder(cylinder)
                 if valid_round_shape(cylinder.half_height, cylinder.radius) =>
             {

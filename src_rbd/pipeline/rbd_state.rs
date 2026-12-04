@@ -293,6 +293,7 @@ pub struct CollisionGeometryStats {
     pub collider_references: usize,
     /// Logical elements, excluding dummy bindings for empty buffers.
     pub vertex_elements: usize,
+    /// Logical index elements, excluding dummy storage for empty bindings.
     pub index_elements: usize,
 }
 
