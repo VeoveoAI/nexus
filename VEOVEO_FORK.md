@@ -25,3 +25,8 @@ particles preserves the live buffers for coupled rigid boundaries.
 The packed multibody shaders use stepped iteration and bounded ancestry reads
 to satisfy browser WGSL barrier validation. The original Kiss3d examples remain
 the reference for scene topology, physical settings and behavior at matched ticks.
+
+The [browser gallery](crates/bevy_nexus3d/README.md#package-the-gallery)
+packages 29 scenes with one shared WASM module per dimension by default.
+The `standalone` profile packages a bundle per scene. Each scene retains its
+own Cargo example and its gallery URL in either profile.

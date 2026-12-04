@@ -3,7 +3,7 @@ set -eu
 
 cd "$(dirname "$0")/../../.."
 gallery_destination=${1:-dist/nexus-gallery}
-gallery_profile=${2:-standalone}
+gallery_profile=${2:-shared}
 gallery_target=${CARGO_TARGET_DIR:-target}
 gallery_web=crates/bevy_nexus3d/web
 scenes_2d='dynamic-insertion-2d dam-break joint-lattice compound-colliders-2d polyline

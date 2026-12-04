@@ -5,12 +5,12 @@
 The registered MPM scenes in the two upstream example catalogs define the
 gallery's material models, particle distributions, colliders, fixed-step
 inputs and physical units. Each scene has a standalone Cargo entry point
-and a stable gallery URL. Each dimension can package its scenes in one
-optional WASM runner with a single diagnostics export. Both packaging
-modes run the same scene functions. The shared pages retain their URLs
-and fetch one module per dimension for reuse across pages in that set.
-An application can construct the same physics
-with public adapter types from a separate Cargo workspace.
+and a stable gallery URL. The full gallery packages a WASM runner per
+dimension by default, each with one diagnostics export. Pages reuse the
+module for their dimension. The explicit standalone packaging profile
+generates one bundle per scene. Both profiles use the same scene functions
+and URLs. An application can construct the same physics with public
+adapter types from a separate Cargo workspace.
 
 An emitter submits a batch in the fixed input set. Each particle carries
 its material, initial velocity, group and individual boundary friction into
@@ -541,10 +541,9 @@ first platform's origin to the second platform's local (0, 0, -6) anchor.
 Their world-space anchor distances and the two signed angles qualify the
 authored limits of ±0.2 radians.
 
-The gallery packages the two dimensional adapters' standalone WASM
-examples under one local index. Each entry uses the same standalone page
-and its own generated Wasm bundle. The in-canvas diagnostics supply the live
-statistics.
+Both gallery profiles use the same HTML page template and local index. Each
+entry reports live statistics from the in-canvas diagnostics through the
+same browser status interface.
 
 ### Opt-in GPU picking and point springs
 

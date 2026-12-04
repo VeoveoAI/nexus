@@ -261,18 +261,18 @@ sh crates/bevy_nexus3d/web/package-gallery.sh dist/nexus-gallery
 python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/nexus-gallery
 ```
 
-Open `http://127.0.0.1:8765/` for the complete gallery. Each of its 29 URLs
-can use either individual bundles or one reusable module per dimension.
-To package the shared modules, choose a separate output directory:
+Open `http://127.0.0.1:8765/` for all 29 scenes. The default package shares
+one downloadable WASM module among the pages in each dimension. To package
+an individual WASM bundle per scene, choose the `standalone` profile and a
+separate output directory.
 
 ```sh
-sh crates/bevy_nexus3d/web/package-gallery.sh dist/nexus-gallery-shared shared
-python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/nexus-gallery-shared
+sh crates/bevy_nexus3d/web/package-gallery.sh dist/nexus-gallery-standalone standalone
+python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/nexus-gallery-standalone
 ```
 
-Both modes run the same scene source. Shared pages reuse their dimension's
-downloaded WASM asset. Direct Cargo examples and individual WASM bundles
-remain available.
+Both profiles run the same scene source at the same URLs. Each scene also
+has an individual Cargo example.
 
 The [Erosion example](examples/scenes/erosion.rs) shows mixed water and sand
 particles, one-way MPM geometry and fixed-tick emission through public types.
