@@ -30,6 +30,9 @@ diagnostics HUD all work with observations disabled.
 The WebGPU adapter uses Bevy's device and queue on every supported platform.
 The upstream TileLang rigid-body runtime has its own execution and viewer
 integration. It adds no Python or TileLang dependency to Bevy applications.
+Both Bevy dimensions store `BuiltInNexusPipeline` in the render world. An
+application enabling the upstream `custom-solver` feature elsewhere may still
+use a thread-local async driver with the upstream `NexusPipeline`.
 
 Applications use `NexusPhysicsPlugin` to author physics on Bevy entities and
 drive the solver with the app's fixed clock. The [gallery API](#next-milestone-for-the-bevy-api)

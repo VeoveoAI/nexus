@@ -31,18 +31,42 @@ bitflags::bitflags! {
     }
 }
 
-#[derive(Default)]
-pub struct NexusPipeline {
-    /// Optional solver selected by the application. Without one, the native
-    /// rigid-body and MPM pipelines execute normally.
-    #[cfg(feature = "custom-solver")]
-    pub simulation_driver: Option<Box<dyn SimulationDriver>>,
+/// Solver pipeline with the optional driver selected by the application's features.
+#[cfg(feature = "custom-solver")]
+pub type NexusPipeline = SolverPipeline<Box<dyn SimulationDriver>>;
+
+/// Solver pipeline using the built-in GPU implementation.
+#[cfg(not(feature = "custom-solver"))]
+pub type NexusPipeline = BuiltInNexusPipeline;
+
+/// Built-in GPU execution, independent of optional application drivers.
+pub type BuiltInNexusPipeline = SolverPipeline<NoSimulationDriver>;
+
+/// The built-in solver has no application driver.
+#[doc(hidden)]
+pub enum NoSimulationDriver {}
+
+/// Shared GPU pipeline state. Use [`NexusPipeline`] or [`BuiltInNexusPipeline`].
+pub struct SolverPipeline<Driver> {
+    /// Optional application driver. The built-in type has no inhabitable driver.
+    pub simulation_driver: Option<Driver>,
     pub rbd_pipeline: Option<RbdPipeline>,
     #[cfg(feature = "mpm")]
     pub mpm_pipeline: Option<MpmPipeline>,
 }
 
-impl NexusPipeline {
+impl<Driver> Default for SolverPipeline<Driver> {
+    fn default() -> Self {
+        Self {
+            simulation_driver: None,
+            rbd_pipeline: None,
+            #[cfg(feature = "mpm")]
+            mpm_pipeline: None,
+        }
+    }
+}
+
+impl<Driver> SolverPipeline<Driver> {
     pub fn preload_pipelines(
         &mut self,
         backend: &GpuBackend,
@@ -74,42 +98,14 @@ impl NexusPipeline {
         backend.submit(encoder)
     }
 
-    /// Advances the physics simulation by one GPU timestep.
-    ///
-    /// The compute pipelines are compiled lazily the first time their
-    /// sub-state is stepped, so the initial call is more expensive (shader
-    /// compilation) than the subsequent ones.
-    ///
-    /// In addition, resources are loaded lazily on the GPU, so the first step
-    /// after inserting/removing entities can be slower too. Call `Self::finalize`
-    /// to pay that cost upfront.
-    ///
-    /// With [`NexusState::compute_graphs`] set, on a backend that supports
-    /// graph capture, the rigid-body steps and the MPM substeps of a frame are
-    /// recorded once into compute graphs and replayed on the following frames
-    /// until the scene's structure changes.
-    pub async fn simulate(
-        &mut self,
-        backend: &GpuBackend,
-        state: &mut NexusState,
-        timestamps: Option<&mut GpuTimestamps>,
-    ) -> Result<(), GpuBackendError> {
-        #[cfg(feature = "custom-solver")]
-        if let Some(driver) = self.simulation_driver.as_mut() {
-            return driver.simulate(backend, state, timestamps).await;
-        }
-        self.simulate_step(backend, state, timestamps)
-    }
-
     /// Submits one step of the built-in solver without waiting for GPU completion.
-    /// A custom simulation driver requires the asynchronous [`Self::simulate`] API.
+    /// A custom simulation driver requires [`NexusPipeline::simulate`].
     pub fn simulate_step(
         &mut self,
         backend: &GpuBackend,
         state: &mut NexusState,
         timestamps: Option<&mut GpuTimestamps>,
     ) -> Result<(), GpuBackendError> {
-        #[cfg(feature = "custom-solver")]
         if self.simulation_driver.is_some() {
             return Err(GpuBackendError::Unsupported(
                 "custom simulation drivers require NexusPipeline::simulate",
@@ -301,5 +297,57 @@ impl NexusPipeline {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(feature = "custom-solver")]
+impl NexusPipeline {
+    /// Advances the physics simulation by one GPU timestep.
+    ///
+    /// The compute pipelines are compiled lazily the first time their
+    /// sub-state is stepped, so the initial call is more expensive (shader
+    /// compilation) than the subsequent ones.
+    ///
+    /// In addition, resources are loaded lazily on the GPU, so the first step
+    /// after inserting/removing entities can be slower too. Call `Self::finalize`
+    /// to pay that cost upfront.
+    ///
+    /// With [`NexusState::compute_graphs`] set, on a backend that supports
+    /// graph capture, the rigid-body steps and the MPM substeps of a frame are
+    /// recorded once into compute graphs and replayed on the following frames
+    /// until the scene's structure changes.
+    pub async fn simulate(
+        &mut self,
+        backend: &GpuBackend,
+        state: &mut NexusState,
+        timestamps: Option<&mut GpuTimestamps>,
+    ) -> Result<(), GpuBackendError> {
+        if let Some(driver) = self.simulation_driver.as_mut() {
+            return driver.simulate(backend, state, timestamps).await;
+        }
+        self.simulate_step(backend, state, timestamps)
+    }
+}
+
+impl BuiltInNexusPipeline {
+    /// Submits one step using the built-in GPU implementation.
+    pub async fn simulate(
+        &mut self,
+        backend: &GpuBackend,
+        state: &mut NexusState,
+        timestamps: Option<&mut GpuTimestamps>,
+    ) -> Result<(), GpuBackendError> {
+        self.simulate_step(backend, state, timestamps)
+    }
+}
+
+#[cfg(all(test, feature = "webgpu"))]
+mod tests {
+    use super::BuiltInNexusPipeline;
+
+    #[test]
+    fn built_in_pipeline_stays_thread_safe() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<BuiltInNexusPipeline>();
     }
 }

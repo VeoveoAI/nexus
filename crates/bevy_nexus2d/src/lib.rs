@@ -26,7 +26,7 @@ pub use bevy_nexus_shared::timing::NexusGpuStepTiming;
 use khal::backend::{DeviceValue, GpuBackend, GpuBuffer, webgpu::WebGpu};
 use nexus2d::{
     mpm::solver::{BoundaryCondition, MAX_COLLISION_BODIES, SimulationParams},
-    prelude::{NexusCapacities, NexusPipeline, NexusPipelineMask, NexusState, RbdCoupling},
+    prelude::{BuiltInNexusPipeline, NexusCapacities, NexusPipelineMask, NexusState, RbdCoupling},
     rapier::prelude::{Collider, ColliderBuilder, FixedJointBuilder, RigidBody, RigidBodyBuilder},
     rbd::{
         math::Pose,
@@ -844,7 +844,7 @@ impl BodySlots {
 #[derive(Resource)]
 struct Runtime {
     backend: GpuBackend,
-    pipeline: NexusPipeline,
+    pipeline: BuiltInNexusPipeline,
     state: NexusState,
     capacities: RbdCapacities,
     slots: BodySlots,
@@ -894,7 +894,7 @@ fn initialize(
         return;
     }
     let backend = GpuBackend::WebGpu(backend);
-    let mut pipeline = NexusPipeline::default();
+    let mut pipeline = BuiltInNexusPipeline::default();
     if let Err(error) = pipeline.preload_pipelines(&backend, NexusPipelineMask::RBD) {
         status.fail(error.to_string());
         return;

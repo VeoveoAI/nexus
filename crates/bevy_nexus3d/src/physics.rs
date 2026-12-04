@@ -19,7 +19,7 @@ use nexus_rbd3d::{
     rapier::prelude::{Collider, ColliderBuilder, RigidBody, RigidBodyBuilder},
 };
 use nexus3d::prelude::{
-    NexusCapacities, NexusPipeline, NexusPipelineMask, NexusState, RbdCoupling,
+    BuiltInNexusPipeline, NexusCapacities, NexusPipelineMask, NexusState, RbdCoupling,
 };
 
 #[path = "physics/audit.rs"]
@@ -297,7 +297,7 @@ impl Plugin for NexusPhysicsPlugin {
 #[derive(Resource)]
 struct Runtime {
     backend: GpuBackend,
-    pipeline: NexusPipeline,
+    pipeline: BuiltInNexusPipeline,
     scene: NexusState,
     capacities: NexusCapacities,
     sealed_topology: bool,
@@ -387,7 +387,7 @@ fn initialize(
         return;
     }
     let backend = GpuBackend::WebGpu(shared);
-    let mut pipeline = NexusPipeline::default();
+    let mut pipeline = BuiltInNexusPipeline::default();
     if let Err(error) = pipeline.preload_pipelines(&backend, NexusPipelineMask::RBD) {
         status.fail(format!("Nexus pipeline initialization: {error}"));
         return;

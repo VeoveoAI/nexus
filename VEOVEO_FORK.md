@@ -17,7 +17,9 @@ Topo-GC round budget independently of the solver color reservation.
 The simulation pipeline can
 submit from a synchronous Bevy render system. Existing async callers and the
 Bevy runtime use the same built-in solver submission implementation. TileLang
-and other custom drivers use the async API. Appending continuum
+and other custom drivers use the async API. Bevy stores the built-in pipeline
+without a custom driver. It can coexist with a viewer using an app-local async
+driver in the same Cargo dependency graph. Appending continuum
 particles preserves the live buffers for coupled rigid boundaries.
 
 The packed multibody shaders use stepped iteration and bounded ancestry reads
