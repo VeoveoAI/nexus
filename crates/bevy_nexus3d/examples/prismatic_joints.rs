@@ -21,7 +21,7 @@ fn main() -> AppExit {
         "Prismatic Joints (120,000 sliders)",
         NexusPhysicsSettings {
             body_capacity: BODIES as u32,
-            collision_pair_capacity: 4_096,
+            collision_pair_capacity: 36_000,
             ..default()
         },
     )

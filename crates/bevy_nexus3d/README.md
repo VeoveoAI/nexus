@@ -128,6 +128,9 @@ keeps all 12,000 chains and 120,000 limited impulse sliders. It observes
 the anchor and first three links of the first chain. Add `--inspect tail`
 to observe the four distal pendulum links or the same four bodies in the
 last prismatic chain. The equivalent browser option is `?inspect=tail`.
+Pendulum reserves 4,096 collision pairs. Prismatic reserves 36,000 up
+front, matching the capacity reached when the upstream viewer grows its
+initial 4,096-slot buffer.
 
 ```sh
 cargo run --locked --release -p bevy_nexus3d --features gallery --example multibody-pendulum -- --probe-ticks 1,2,60,120,240,600

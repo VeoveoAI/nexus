@@ -552,9 +552,11 @@ not change the scene or the solver.
 Both examples use the public `NexusJoint` and ordinary Bevy meshes and
 materials. Articulation and impulse descriptors are authored before
 the first step, and live positions stay on the GPU. The examples reserve
-21 and 132,000 bodies respectively and use the upstream initial 4,096
-collision-pair reservation with Bevy's fixed capacity policy. The first
-step uses Coulomb friction and the second and later steps use Simplified,
+21 and 132,000 bodies respectively. Pendulum uses the upstream initial
+4,096 collision-pair slots. Prismatic starts with a fixed 36,000-pair
+reservation in Bevy, the capacity reached by the upstream viewer as it
+grows the initial 4,096 slots. The first step uses Coulomb friction and
+the second and later steps use Simplified,
 matching the upstream viewer. Playback, camera controls, exact sampled
 observations, and presentation diagnostics follow the common gallery path.
 
