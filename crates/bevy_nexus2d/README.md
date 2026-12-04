@@ -13,7 +13,7 @@ Add the fork to your app's `Cargo.toml` with the exact Bevy 0.20.1 pin.
 ```toml
 [dependencies]
 bevy = "=0.20.1"
-bevy_nexus2d = { git = "https://github.com/VeoveoAI/nexus.git", rev = "16593baa1535b450ab5a50dd4e0010d45c1b9d58" }
+bevy_nexus2d = { git = "https://github.com/VeoveoAI/nexus.git", rev = "d12b998bc98857c67d90a1f01969d28a54734067" }
 ```
 
 The app resolves its own `Cargo.lock` and uses the crates.io releases of
