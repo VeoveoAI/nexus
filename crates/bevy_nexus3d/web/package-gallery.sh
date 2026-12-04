@@ -58,6 +58,18 @@ lock_publication() {
 }
 
 gallery_assets='nexus_gallery.js nexus_gallery_bg.wasm'
+navigation_assets='gallery.css gallery-nav.mjs'
+
+stage_navigation() {
+    mkdir -p "$gallery_stage/previews"
+    for asset in $navigation_assets; do
+        cp "$gallery_web/$asset" "$gallery_stage/$asset"
+    done
+    for slug in "$@"; do
+        cp "$gallery_web/previews/$slug.webp" "$gallery_stage/previews/$slug.webp"
+    done
+    cp "$gallery_web/gallery-index.html" "$gallery_stage/index.html"
+}
 
 bind_gallery() {
     wasm-bindgen --target web --no-typescript --out-name nexus_gallery --out-dir "$2" \
@@ -78,13 +90,18 @@ stage_dimension() {
     for example in "$@"; do
         page="$gallery_stage/$example"
         mkdir -p "$page"
+        bundle_attribute=
         if [ "$gallery_profile" = shared ]; then
-            sed "s|<html lang=\"en\">|<html lang=\"en\" data-bundle=\"../_wasm/$dimension/nexus_gallery.js\">|" \
-                "$gallery_web/gallery.html" >"$page/index.html"
+            bundle_attribute=" data-bundle=\"../_wasm/$dimension/nexus_gallery.js\""
         else
             bind_gallery "$example" "$page"
-            cp "$gallery_web/gallery.html" "$page/index.html"
         fi
+        sed \
+            -e "s|<html lang=\"en\">|<html lang=\"en\" data-scene=\"$example\"$bundle_attribute>|" \
+            -e 's|<!-- packaged-navigation -->|<link rel="stylesheet" href="../gallery.css"><script type="module" src="../gallery-nav.mjs"></script>|' \
+            -e 's|id="player-navigation" hidden|id="player-navigation"|' \
+            -e "s|<!-- scene-preview -->|<img id=\"scene-poster\" class=\"scene-poster\" src=\"../previews/$example.webp\" alt=\"\" fetchpriority=\"high\">|" \
+            "$gallery_web/gallery.html" >"$page/index.html"
     done
 }
 
@@ -123,6 +140,24 @@ check_dimension() {
                 check_files "$check_example/$check_asset"
             done
         fi
+    done
+}
+
+check_navigation() {
+    check_destination "$gallery_destination/previews" -d directory
+    check_files index.html $navigation_assets
+    for slug in "$@"; do
+        check_files "previews/$slug.webp"
+    done
+}
+
+publish_navigation() {
+    mkdir -p "$gallery_destination/previews"
+    for asset in $navigation_assets; do
+        mv -f "$gallery_stage/$asset" "$gallery_destination/$asset"
+    done
+    for slug in "$@"; do
+        mv -f "$gallery_stage/previews/$slug.webp" "$gallery_destination/previews/$slug.webp"
     done
 }
 
@@ -178,17 +213,18 @@ publish_dimension() {
     fi
 }
 
+stage_navigation $scenes_2d $scenes_3d
 stage_dimension 2d $scenes_2d
 stage_dimension 3d $scenes_3d
-cp "$gallery_web/gallery-index.html" "$gallery_stage/index.html"
 
 lock_publication
 check_destination "$gallery_destination" -d directory
-check_files index.html
+check_navigation $scenes_2d $scenes_3d
 check_dimension 2d $scenes_2d
 check_dimension 3d $scenes_3d
 
 mkdir -p "$gallery_destination"
+publish_navigation $scenes_2d $scenes_3d
 publish_dimension 2d $scenes_2d
 publish_dimension 3d $scenes_3d
 mv -f "$gallery_stage/index.html" "$gallery_destination/index.html"

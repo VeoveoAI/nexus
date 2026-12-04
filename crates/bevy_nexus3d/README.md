@@ -261,8 +261,11 @@ sh crates/bevy_nexus3d/web/package-gallery.sh dist/nexus-gallery
 python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/nexus-gallery
 ```
 
-Open `http://127.0.0.1:8765/` for all 29 scenes. The default package shares
-one downloadable WASM module among the pages in each dimension. To package
+Open `http://127.0.0.1:8765/` for all 29 scenes. Search by name or description
+and filter by category or dimension. Each simulation links back to your
+catalog position and offers a keyboard-accessible scene switcher.
+The default package shares one downloadable WASM module among the pages
+in each dimension. To package
 an individual WASM bundle per scene, choose the `standalone` profile. A
 separate output directory lets you keep both packages.
 
@@ -279,6 +282,12 @@ bundles. A directory symlink can point to the package. Concurrent builds
 take turns publishing to the resolved directory. Files outside the
 generated gallery paths are preserved. Each scene also has an individual
 Cargo example.
+
+The [gallery previews](web/previews/) are downscaled WebP images from real
+Bevy framebuffer captures. To add a scene, register its route in
+`web/package-gallery.sh`, add its card to `web/gallery-index.html`, and
+put a HUD-free capture at `web/previews/<scene-slug>.webp`. The switcher
+reads names and categories from those catalog cards.
 
 The [Erosion example](examples/scenes/erosion.rs) shows mixed water and sand
 particles, one-way MPM geometry and fixed-tick emission through public types.

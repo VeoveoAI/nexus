@@ -3,74 +3,343 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Nexus · Bevy 0.20.1 gallery</title>
-<style>
-:root{color-scheme:dark;font:16px/1.55 system-ui,sans-serif;background:#101926;color:#edf4fa}
-*{box-sizing:border-box}
-body{margin:0;padding:clamp(18px,5vw,64px)}
-main{max-width:920px;margin:auto}
-header{margin-bottom:2rem}
-h1{margin:0 0 .35rem;font-size:clamp(29px,6vw,51px);letter-spacing:-.035em;line-height:1.1}
-h2{margin:1.8rem 0 .65rem;font-size:1.09rem}
-p{margin:0;color:#b4c4d3}
-ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.7rem}
-li a{display:block;height:100%;padding:.9rem 1rem;border:1px solid #304254;border-radius:9px;background:#152131;color:#e5f5f2;text-decoration:none}
-li a:hover,li a:focus-visible{border-color:#82ddce}
-li a:focus-visible{outline:2px solid #82ddce;outline-offset:2px}
-li span{display:block;color:#b4c4d3;font-size:.9rem;margin-top:.2rem}
-@media(max-width:550px){ul{grid-template-columns:1fr}}
-</style>
+<meta name="description" content="Browse 29 interactive WebGPU physics examples for Nexus and Bevy 0.20.1.">
+<title>Nexus physics examples · Bevy 0.20.1</title>
+<link rel="stylesheet" href="./gallery.css">
+<script type="module" src="./gallery-nav.mjs"></script>
 </head>
-<body>
-<main>
-<header>
-<h1>Nexus examples for Bevy</h1>
-<p>GPU physics simulations for Bevy 0.20.1. Open an example in a WebGPU-capable browser.</p>
+<body data-gallery-page="catalog">
+<a class="skip-link" href="#examples">Skip to examples</a>
+<header class="gallery-bar">
+    <div class="shell bar-content">
+        <a class="wordmark" href="./" aria-label="Nexus physics examples">Nexus <span>for Bevy</span></a>
+        <a class="bar-link" href="#examples">Browse 29 examples <span aria-hidden="true">↓</span></a>
+    </div>
 </header>
-<section aria-labelledby="rigid">
-<h2 id="rigid">Rigid bodies</h2>
-<ul>
-<li><a href="dynamic-insertion/">Dynamic insertion (3D)<span>Drop batches of balls and boxes into a live 3D scene.</span></a></li>
-<li><a href="dynamic-insertion-2d/">Dynamic insertion (2D)<span>Add up to 20,000 balls and squares in fixed-tick batches.</span></a></li>
-<li><a href="trimesh/">Trimesh (14,200)<span>Drop six kinds of rigid bodies onto a triangulated heightfield.</span></a></li>
-<li><a href="polyline/">Polyline (30,000)<span>Drop seeded planar shapes onto a folded polyline.</span></a></li>
-<li><a href="joints/">Joints (multibody)<span>Explore 3D motorized links, hinge limits, and joint grids.</span></a></li>
-<li><a href="multibody-pendulum/">Multibody Pendulum<span>Watch 20 hinged links swing from one fixed root.</span></a></li>
-<li><a href="prismatic-joints/">Prismatic Joints<span>Watch 12,000 chains settle along alternating slider axes.</span></a></li>
-</ul>
-</section>
-<section aria-labelledby="mpm">
-<h2 id="mpm">Material point method</h2>
-<ul>
-<li><a href="dam-break/">Dam break<span>Watch 80,000 water particles surge over an obstacle in 2D.</span></a></li>
-<li><a href="sand-emitter/">Sand emitter<span>Follow an orbiting emitter as it drops sand into a 3D tank.</span></a></li>
-<li><a href="cantilever-beam-2d/">Cantilever beam (2D)<span>Watch a planar elastic beam sag from a fixed clamp.</span></a></li>
-<li><a href="cantilever-beam/">Cantilever beam (3D)<span>Watch a three-dimensional beam deform under gravity.</span></a></li>
-<li><a href="sand-2d/">Sand (2D)<span>Drop 490,000 grains onto five spinning obstacles.</span></a></li>
-<li><a href="sand/">Sand (3D)<span>Drop a sand column onto a rotating blade.</span></a></li>
-<li><a href="sand-emitter-2d/">Sand emitter (2D)<span>Sweep a stream of sand over two fixed ramps.</span></a></li>
-<li><a href="elasticity/">Elasticity (2D)<span>Drop 490,000 elastic particles between sloped walls.</span></a></li>
-<li><a href="elastic-cut-2d/">Elastic cut (2D)<span>Drop an elastic slab through seven cutters.</span></a></li>
-<li><a href="elastic-cut/">Elastic cut (3D)<span>Split an elastic slab across three tilted surfaces.</span></a></li>
-<li><a href="cohesion-sweep/">Cohesion sweep<span>Compare five granular columns with different cohesion.</span></a></li>
-<li><a href="snowballs/">Snowballs<span>Launch three planar snowballs over a snow bank.</span></a></li>
-<li><a href="hourglass/">Hourglass<span>Watch sand drain into the lower chamber.</span></a></li>
-<li><a href="heightfield/">Heightfield<span>Pour sand onto an undulating triangle mesh.</span></a></li>
-<li><a href="erosion/">Erosion<span>Sweep a water jet across a cohesive sand mound.</span></a></li>
-<li><a href="snow/">Snow<span>Launch three snowballs into a snow wall.</span></a></li>
-<li><a href="jelly-drop/">Jelly drop<span>Drop five blobs with increasing stiffness.</span></a></li>
-</ul>
-</section>
-<section aria-labelledby="stress">
-<h2 id="stress">Stress tests</h2>
-<ul>
-<li><a href="box-pile/">Box pile (4,000)<span>Grab a box in a seeded 3D pile with Shift + left drag.</span></a></li>
-<li><a href="pyramid/">Pyramid (42,925 cubes)<span>Settle a 50-layer pyramid onto a single floor.</span></a></li>
-<li><a href="compound-colliders/">Compound colliders (10,000)<span>Drop U-shaped bodies built from three collider children each.</span></a></li>
-<li><a href="compound-colliders-2d/">Compound colliders (2D)<span>Drop 4,000 planar U bodies built from three rectangles each.</span></a></li>
-<li><a href="joint-lattice/">Joint lattice (64 × 64)<span>Hang 4,096 welded 2D boxes from two pinned corners.</span></a></li>
-</ul>
-</section>
+<main class="shell">
+    <div class="hero">
+        <div class="hero-copy">
+            <h1 id="gallery-title">Physics<br> examples</h1>
+            <p>Explore rigid bodies, joints, and particle materials with Nexus, Bevy 0.20.1, and WebGPU.</p>
+        </div>
+        <a class="feature" href="sand-2d/" data-scene-link="sand-2d" aria-label="Open Sand, 2D simulation">
+            <img src="./previews/sand-2d.webp" width="1280" height="832" alt="" fetchpriority="high">
+            <div class="feature-caption">
+                <div>
+                    <span class="feature-title">Sand <span class="dimension">2D</span></span>
+                    <span class="feature-detail">490,000 grains</span>
+                </div>
+                <span class="feature-action">Open simulation <span aria-hidden="true">↗</span></span>
+            </div>
+        </a>
+    </div>
+
+    <section id="examples" class="catalog" aria-labelledby="catalog-title">
+        <div class="catalog-heading">
+            <h2 id="catalog-title">Browse examples</h2>
+            <label class="search">
+                <span class="sr-only">Search examples</span>
+                <input id="example-search" type="search" placeholder="Search examples…" autocomplete="off" aria-controls="example-groups">
+            </label>
+        </div>
+        <div class="filters">
+            <div class="segments" role="group" aria-label="Category">
+                <button type="button" data-filter="category" value="all" aria-pressed="true">All examples</button>
+                <button type="button" data-filter="category" value="rigid" aria-pressed="false">Rigid bodies</button>
+                <button type="button" data-filter="category" value="mpm" aria-pressed="false">Material points</button>
+                <button type="button" data-filter="category" value="stress" aria-pressed="false">Stress tests</button>
+            </div>
+            <div class="segments dimension-filters" role="group" aria-label="Dimension">
+                <button type="button" data-filter="dimension" value="all" aria-pressed="true">All dimensions</button>
+                <button type="button" data-filter="dimension" value="2d" aria-pressed="false">2D</button>
+                <button type="button" data-filter="dimension" value="3d" aria-pressed="false">3D</button>
+            </div>
+        </div>
+        <p id="example-count" class="result-count" role="status">29 examples</p>
+        <div id="example-groups">
+            <section class="example-group" data-category="rigid" aria-labelledby="rigid">
+                <h3 id="rigid">Rigid bodies</h3>
+                <ul class="card-grid">
+                    <li>
+                        <a class="scene-card" href="dynamic-insertion/" data-scene-link="dynamic-insertion" data-dimension="3d">
+                            <img src="./previews/dynamic-insertion.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Dynamic insertion</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Add up to 50,000 falling balls and boxes.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="dynamic-insertion-2d/" data-scene-link="dynamic-insertion-2d" data-dimension="2d">
+                            <img src="./previews/dynamic-insertion-2d.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Dynamic insertion</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Drop 20,000 balls and squares into a live scene.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="trimesh/" data-scene-link="trimesh" data-dimension="3d">
+                            <img src="./previews/trimesh.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Trimesh</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Drop 14,200 bodies of six shapes onto a triangulated surface.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="polyline/" data-scene-link="polyline" data-dimension="2d">
+                            <img src="./previews/polyline.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Polyline</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Drop 30,000 bodies onto a folded terrain boundary.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="joints/" data-scene-link="joints" data-dimension="3d">
+                            <img src="./previews/joints.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Joints</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Explore motorized links, hinge limits, and articulated grids.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="multibody-pendulum/" data-scene-link="multibody-pendulum" data-dimension="3d">
+                            <img src="./previews/multibody-pendulum.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Multibody pendulum</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Swing 20 linked bodies from one fixed root.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="prismatic-joints/" data-scene-link="prismatic-joints" data-dimension="3d">
+                            <img src="./previews/prismatic-joints.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Prismatic joints</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Watch 12,000 chains settle along alternating slider axes.</span>
+                            </div>
+                        </a>
+                    </li>
+                </ul>
+            </section>
+            <section class="example-group" data-category="mpm" aria-labelledby="mpm">
+                <h3 id="mpm">Material points</h3>
+                <ul class="card-grid">
+                    <li>
+                        <a class="scene-card" href="dam-break/" data-scene-link="dam-break" data-dimension="2d">
+                            <img src="./previews/dam-break.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Dam break</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Release 80,000 water particles toward an obstacle.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="sand-emitter/" data-scene-link="sand-emitter" data-dimension="3d">
+                            <img src="./previews/sand-emitter.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Sand emitter</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Follow a stream of falling sand around a tank.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="cantilever-beam-2d/" data-scene-link="cantilever-beam-2d" data-dimension="2d">
+                            <img src="./previews/cantilever-beam-2d.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Cantilever beam</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Watch an elastic beam bend from a fixed clamp.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="cantilever-beam/" data-scene-link="cantilever-beam" data-dimension="3d">
+                            <img src="./previews/cantilever-beam.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Cantilever beam</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Watch a spatial elastic beam sag under gravity.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="sand-2d/" data-scene-link="sand-2d" data-dimension="2d">
+                            <img src="./previews/sand-2d.webp" width="1280" height="832" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Sand</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Pour 490,000 grains through five rotating obstacles.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="sand/" data-scene-link="sand" data-dimension="3d">
+                            <img src="./previews/sand.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Sand</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Drop a column of sand onto a rotating blade.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="sand-emitter-2d/" data-scene-link="sand-emitter-2d" data-dimension="2d">
+                            <img src="./previews/sand-emitter-2d.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Sand emitter</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Sweep falling sand across two fixed ramps.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="elasticity/" data-scene-link="elasticity" data-dimension="2d">
+                            <img src="./previews/elasticity.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Elasticity</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Drop 490,000 elastic particles between sloped walls.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="elastic-cut-2d/" data-scene-link="elastic-cut-2d" data-dimension="2d">
+                            <img src="./previews/elastic-cut-2d.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Elastic cut</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Drop an elastic slab through seven cutters.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="elastic-cut/" data-scene-link="elastic-cut" data-dimension="3d">
+                            <img src="./previews/elastic-cut.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Elastic cut</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Split an elastic slab across three tilted surfaces.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="cohesion-sweep/" data-scene-link="cohesion-sweep" data-dimension="2d">
+                            <img src="./previews/cohesion-sweep.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Cohesion sweep</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Compare five granular columns with different cohesion.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="snowballs/" data-scene-link="snowballs" data-dimension="2d">
+                            <img src="./previews/snowballs.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Snowballs</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Launch three snowballs over a snow bank.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="hourglass/" data-scene-link="hourglass" data-dimension="2d">
+                            <img src="./previews/hourglass.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Hourglass</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Watch granular material drain through a narrow neck.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="heightfield/" data-scene-link="heightfield" data-dimension="3d">
+                            <img src="./previews/heightfield.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Heightfield</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Pour sand onto an undulating triangle mesh.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="erosion/" data-scene-link="erosion" data-dimension="3d">
+                            <img src="./previews/erosion.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Erosion</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Sweep a water jet across a cohesive sand mound.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="snow/" data-scene-link="snow" data-dimension="3d">
+                            <img src="./previews/snow.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Snow</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Launch three snowballs into a snow wall.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="jelly-drop/" data-scene-link="jelly-drop" data-dimension="3d">
+                            <img src="./previews/jelly-drop.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Jelly drop</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Drop five blobs with increasing stiffness.</span>
+                            </div>
+                        </a>
+                    </li>
+                </ul>
+            </section>
+            <section class="example-group" data-category="stress" aria-labelledby="stress">
+                <h3 id="stress">Stress tests</h3>
+                <ul class="card-grid">
+                    <li>
+                        <a class="scene-card" href="box-pile/" data-scene-link="box-pile" data-dimension="3d">
+                            <img src="./previews/box-pile.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Box pile</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Grab and drag a box in a seeded pile of 4,000.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="pyramid/" data-scene-link="pyramid" data-dimension="3d">
+                            <img src="./previews/pyramid.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Pyramid</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Settle 42,925 cubes arranged in 50 layers.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="compound-colliders/" data-scene-link="compound-colliders" data-dimension="3d">
+                            <img src="./previews/compound-colliders.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Compound colliders</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Drop 10,000 U-shaped bodies with three colliders each.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="compound-colliders-2d/" data-scene-link="compound-colliders-2d" data-dimension="2d">
+                            <img src="./previews/compound-colliders-2d.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Compound colliders</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Drop 4,000 planar U-shaped bodies with three colliders each.</span>
+                            </div>
+                        </a>
+                    </li>
+                    <li>
+                        <a class="scene-card" href="joint-lattice/" data-scene-link="joint-lattice" data-dimension="2d">
+                            <img src="./previews/joint-lattice.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Joint lattice</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Hang 4,096 welded boxes from two pinned corners.</span>
+                            </div>
+                        </a>
+                    </li>
+                </ul>
+            </section>
+        </div>
+        <div id="catalog-empty" class="empty-state" hidden>
+            <h3>No matching examples</h3>
+            <button id="reset-filters" type="button" class="text-button">Clear search and filters</button>
+        </div>
+        <noscript><p>Search and the live WebGPU simulations require JavaScript.</p></noscript>
+    </section>
 </main>
 </body>
 </html>

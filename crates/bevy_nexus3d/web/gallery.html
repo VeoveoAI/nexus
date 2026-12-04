@@ -5,30 +5,73 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nexus · Bevy examples</title>
 <style>
-:root{color-scheme:dark;font:15px/1.45 system-ui,sans-serif;background:#101926;color:#edf4fa}
+/* A manually copied standalone page still includes its player and layout. */
+:root{color-scheme:dark;font:15px/1.45 system-ui,sans-serif;background:#0a1019;color:#edf4fa}
 body{margin:0;padding:clamp(16px,3vw,36px)}
 main{max-width:1300px;margin:auto}
-header{display:flex;align-items:baseline;justify-content:space-between;gap:1rem;flex-wrap:wrap}
 h1{font-size:clamp(23px,4vw,36px);margin:0 0 .5rem}
-output{font-variant-numeric:tabular-nums;color:#a9e7e1}
-div{height:clamp(320px,74vh,880px);border:1px solid #304254;border-radius:10px;overflow:hidden}
+.player-surface{position:relative;height:clamp(320px,72vh,880px);border:1px solid #304254;border-radius:10px;overflow:hidden}
 canvas{display:block;width:100%;height:100%;touch-action:none}
-p{color:#b4c4d3}
 pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #error{color:#ffbab0;white-space:pre-wrap}
+[hidden]{display:none!important}
 </style>
+<!-- packaged-navigation -->
 </head>
-<body>
-<main>
-<header><h1 id="name">Nexus · Bevy</h1><output id="progress" aria-live="off">Loading</output></header>
-<div><canvas id="nexus-canvas" tabindex="0" aria-label="Nexus physics simulation"></canvas></div>
-<p>Focus the simulation. Left drag pans, right drag orbits in 3D, and the wheel zooms.
-Space pauses or resumes, N steps while paused, H toggles the HUD, and D toggles details. <span id="grab-help" hidden>Shift + left drag grabs a box.</span></p>
-<details>
-  <summary>Read simulation diagnostics as text</summary>
-  <pre id="diagnostics">Waiting for diagnostics</pre>
-</details>
-<p id="error" role="alert"></p>
+<body data-gallery-page="player">
+<header class="gallery-bar player-bar" id="player-navigation" hidden>
+    <div class="shell bar-content">
+        <a id="catalog-link" class="back-link" href="../"><span aria-hidden="true">←</span> All examples</a>
+        <details class="scene-picker" id="scene-picker" hidden>
+            <summary>Switch example <span aria-hidden="true">⌄</span></summary>
+            <div class="picker-panel">
+                <label class="search">
+                    <span class="sr-only">Find another example</span>
+                    <input id="picker-search" type="search" placeholder="Find an example…" autocomplete="off" aria-controls="picker-results">
+                </label>
+                <div id="picker-results" class="picker-results"></div>
+                <p id="picker-empty" class="picker-empty" hidden>No matching examples</p>
+            </div>
+        </details>
+    </div>
+</header>
+<main class="shell player-main">
+    <header class="player-heading">
+        <div>
+            <div id="scene-labels" class="scene-labels" hidden>
+                <span id="scene-dimension" class="dimension"></span>
+                <span id="scene-category"></span>
+            </div>
+            <h1 id="name">Nexus · Bevy</h1>
+        </div>
+        <output id="progress" aria-live="polite">Loading</output>
+    </header>
+    <div class="player-surface" id="player-surface">
+        <canvas id="nexus-canvas" tabindex="0" aria-label="Nexus physics simulation"></canvas>
+        <!-- scene-preview -->
+        <div class="startup-message" id="startup-message" role="status" hidden>
+            <span class="loading-spinner" aria-hidden="true"></span>
+            <span id="startup-text">Starting WebGPU…</span>
+        </div>
+    </div>
+    <p id="error" role="alert"></p>
+    <noscript><p>Enable JavaScript to run this WebGPU simulation.</p></noscript>
+    <div class="player-info">
+        <div>
+            <p id="scene-description" class="scene-description" hidden></p>
+            <p class="controls">Focus the simulation. Left drag pans, <span id="orbit-control">right drag orbits in 3D, </span>and the wheel zooms.
+            <kbd>Space</kbd> pauses or resumes, <kbd>N</kbd> steps while paused, <kbd>H</kbd> toggles the HUD, and <kbd>D</kbd> toggles details.
+            <span id="grab-help" hidden><kbd>Shift</kbd> + left drag grabs a box.</span></p>
+        </div>
+        <details class="diagnostics-panel">
+            <summary>Simulation diagnostics</summary>
+            <pre id="diagnostics">Waiting for diagnostics</pre>
+        </details>
+    </div>
+    <nav id="nearby-scenes" class="nearby-scenes" aria-label="Adjacent examples" hidden>
+        <a id="previous-scene" class="nearby-link" hidden><span aria-hidden="true">←</span><span><small>Previous example</small><strong></strong></span></a>
+        <a id="next-scene" class="nearby-link" hidden><span><small>Next example</small><strong></strong></span><span aria-hidden="true">→</span></a>
+    </nav>
 </main>
 <script type="module">
 const progress = document.querySelector("#progress");
@@ -37,33 +80,65 @@ const name = document.querySelector("#name");
 const diagnostics = document.querySelector("#diagnostics");
 const grabHelp = document.querySelector("#grab-help");
 const canvas = document.querySelector("#nexus-canvas");
+const surface = document.querySelector("#player-surface");
+const poster = document.querySelector("#scene-poster");
+const startup = document.querySelector("#startup-message");
+const startupText = document.querySelector("#startup-text");
+
 canvas.addEventListener("pointerdown", () => canvas.focus({ preventScroll: true }));
 canvas.addEventListener("contextmenu", event => event.preventDefault());
 canvas.addEventListener("wheel", event => event.preventDefault(), { passive: false });
+
+if (poster) {
+    startup.hidden = false;
+    surface.classList.add("is-starting");
+}
+const slowStartup = setTimeout(() => {
+    if (!startup.hidden) startupText.textContent = "Preparing the simulation. The first load may take a moment.";
+}, 4500);
+
+function showError(failure) {
+    clearTimeout(slowStartup);
+    error.textContent = String(failure);
+    progress.hidden = false;
+    progress.textContent = "Error";
+    startup.hidden = true;
+    surface.classList.remove("is-starting");
+}
+
 try {
+    if (!navigator.gpu) throw new Error("WebGPU is unavailable. Open this page in a WebGPU-capable browser on HTTPS or localhost.");
     const bundle = document.documentElement.dataset.bundle ?? "./nexus_gallery.js";
     const app = await import(bundle);
     await app.default();
     window.nexusGallery = { status: () => JSON.parse(app.status_json() || "null") };
     function update() {
-        const status = window.nexusGallery.status();
-        if (status) {
-            if (name.textContent !== status.example) {
-                name.textContent = status.example;
-                document.title = `Nexus · ${status.example}`;
-            }
-            progress.hidden = true;
+        try {
+            const status = window.nexusGallery.status();
+            if (!status) return;
+            if (!name.dataset.catalogTitle) name.textContent = status.example;
+            const title = `Nexus · ${status.example}`;
+            if (document.title !== title) document.title = title;
             grabHelp.hidden = status.interaction == null;
             const text = status.diagnostics?.hud_text;
             if (text && diagnostics.textContent !== text) diagnostics.textContent = text;
-            if (status.error) error.textContent = status.error;
+            if (status.error) {
+                showError(status.error);
+            } else if (status.submitted_tick > 0) {
+                progress.hidden = true;
+                startup.hidden = true;
+                if (poster) poster.hidden = true;
+                surface.classList.remove("is-starting");
+                clearTimeout(slowStartup);
+            }
+        } catch (failure) {
+            showError(failure);
         }
     }
     update();
     setInterval(update, 250);
 } catch (failure) {
-    progress.textContent = "Error";
-    error.textContent = String(failure);
+    showError(failure);
 }
 </script>
 </body>
