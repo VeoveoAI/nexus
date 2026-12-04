@@ -5,12 +5,14 @@
 
 use crate::grid::grid::{GpuGrid, WgGrid};
 use crate::grid::sort::WgSort;
+use crate::mpm_shaders::solver::grid_sphere::{GpuGridSphere, GridSphere};
 use crate::solver::{
     BoundaryCondition, GpuImpulses, GpuMaterials, GpuParticles, GpuRigidParticles,
     GpuSimulationParams, GpuTimestepBounds, Particle, SimulationParams, WgG2P, WgG2PCdf,
     WgGridUpdate, WgGridUpdateCdf, WgIntegrateBodies, WgP2G, WgP2GCdf, WgParticleUpdate,
     WgRigidParticleUpdate, WgTimestepBounds,
 };
+use glamx::Vec4;
 use khal::backend::{Backend, Encoder, GpuBackend, GpuBackendError, GpuTimestamps};
 use khal::{BufferUsages, Shader};
 use nexus_rbd::dynamics::GpuBodySet;
@@ -61,6 +63,36 @@ pub struct MpmPipeline {
     pub integrate_bodies: WgIntegrateBodies,
 }
 
+/// Motion of one kinematic sphere (disk in 2D) over a complete visible MPM tick.
+/// The tool transfers momentum to particles through the grid only.
+#[derive(Clone, Copy, Debug)]
+pub struct MpmPointToolMotion {
+    /// World center before the first substep.
+    pub start: Vector,
+    /// World center reached at the end of the last substep.
+    pub end: Vector,
+    /// Positive sphere or disk radius, in world units.
+    pub radius: f32,
+}
+
+impl MpmPointToolMotion {
+    fn sample(self, index: u32, count: u32, dt: f32) -> GridSphere {
+        let center = self.start.lerp(self.end, (index + 1) as f32 / count as f32);
+        let velocity = (self.end - self.start) / dt;
+        #[cfg(feature = "dim2")]
+        let (center, velocity) = (center.extend(0.0), velocity.extend(0.0));
+        GridSphere {
+            center_radius: Vec4::new(center.x, center.y, center.z, self.radius),
+            velocity: Vec4::new(velocity.x, velocity.y, velocity.z, 0.0),
+        }
+    }
+}
+
+struct PointToolGpu {
+    shader: GpuGridSphere,
+    params: Tensor<GridSphere>,
+}
+
 /// GPU-resident simulation state for MPM.
 pub struct MpmState {
     /// The simulation timestep.
@@ -97,6 +129,8 @@ pub struct MpmState {
     pub timestep_bounds_staging: Tensor<GpuTimestepBounds>,
     prefix_sum: PrefixSumWorkspace,
     coupling: Vec<RapierBodyCouplingEntry>,
+    point_tool: Option<MpmPointToolMotion>,
+    point_tool_gpu: Option<PointToolGpu>,
     /// Cached compute graphs of this state's substep loop, keyed by
     /// [`Self::graph_key`], one per grid double-buffer parity (see
     /// [`GpuGrid::parity`]): each substep swaps the grid's current/previous
@@ -216,7 +250,46 @@ impl MpmState {
             compute_graphs: Default::default(),
             prefix_sum,
             coupling: Vec::new(),
+            point_tool: None,
+            point_tool_gpu: None,
         })
+    }
+
+    /// Installs or clears the tool for subsequent steps. Its transient contact
+    /// does not change authored rigid coupling, particle data, or grid capacity.
+    pub fn set_point_tool(
+        &mut self,
+        backend: &GpuBackend,
+        motion: Option<MpmPointToolMotion>,
+    ) -> Result<(), GpuBackendError> {
+        if let Some(motion) = motion {
+            if !motion.start.is_finite()
+                || !motion.end.is_finite()
+                || !(motion.radius.is_finite() && motion.radius > 0.0)
+                || !((motion.end - motion.start) / self.base_dt).is_finite()
+            {
+                return Err(GpuBackendError::Unsupported(
+                    "invalid MPM point tool motion",
+                ));
+            }
+            if self.point_tool_gpu.is_none() {
+                self.point_tool_gpu = Some(PointToolGpu {
+                    shader: GpuGridSphere::from_backend(backend)?,
+                    params: Tensor::scalar(
+                        backend,
+                        GridSphere::default(),
+                        BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+                    )?,
+                });
+            }
+        }
+        self.point_tool = motion;
+        Ok(())
+    }
+
+    /// Whether the next MPM step consumes a kinematic pointer tool.
+    pub fn has_point_tool(&self) -> bool {
+        self.point_tool.is_some()
     }
 
     /// Updates the global simulation parameters (gravity, timestep) and uploads
@@ -409,6 +482,8 @@ impl MpmState {
             timestep_bounds,
             timestep_bounds_staging,
             base_dt: params.dt,
+            point_tool: None,
+            point_tool_gpu: None,
         })
     }
 
@@ -443,8 +518,33 @@ impl MpmPipeline {
         &self,
         backend: &GpuBackend,
         data: &mut MpmState,
-        mut timestamps: Option<&mut GpuTimestamps>,
+        timestamps: Option<&mut GpuTimestamps>,
     ) -> Result<(), GpuBackendError> {
+        self.step_substep(backend, data, timestamps, 0, 1)
+    }
+
+    /// Executes substep `index` of `count` within one visible tick. The index
+    /// samples the configured tool's motion at the end of this substep.
+    pub fn step_substep(
+        &self,
+        backend: &GpuBackend,
+        data: &mut MpmState,
+        mut timestamps: Option<&mut GpuTimestamps>,
+        index: u32,
+        count: u32,
+    ) -> Result<(), GpuBackendError> {
+        debug_assert!(index < count);
+        if let Some(motion) = data.point_tool {
+            let gpu = data
+                .point_tool_gpu
+                .as_mut()
+                .expect("initialized MPM point tool");
+            backend.write_buffer(
+                gpu.params.buffer_mut(),
+                0,
+                &[motion.sample(index, count, data.base_dt)],
+            )?;
+        }
         let mut encoder = backend.begin_encoding();
 
         {
@@ -541,6 +641,21 @@ impl MpmPipeline {
                 &data.bodies,
                 &data.body_materials,
             )?;
+            if data.point_tool.is_some() {
+                let tool = data
+                    .point_tool_gpu
+                    .as_ref()
+                    .expect("initialized MPM point tool");
+                tool.shader.call(
+                    &mut pass,
+                    data.grid.indirect_n_g2p_p2g_dispatch(),
+                    &data.sim_params.params,
+                    &data.grid.meta,
+                    &data.grid.active_blocks,
+                    &tool.params,
+                    &mut data.grid.nodes,
+                )?;
+            }
         }
 
         {
@@ -613,5 +728,25 @@ impl MpmPipeline {
             )?;
         }
         backend.submit(encoder)
+    }
+}
+
+#[cfg(test)]
+mod point_tool_tests {
+    use super::*;
+
+    #[test]
+    fn tool_traverses_the_tick_at_consistent_velocity() {
+        let tool = MpmPointToolMotion {
+            start: Vector::ZERO,
+            end: Vector::X * 8.0,
+            radius: 0.5,
+        };
+        let first = tool.sample(0, 4, 0.5);
+        let last = tool.sample(3, 4, 0.5);
+        assert_eq!(first.center_radius, Vec4::new(2.0, 0.0, 0.0, 0.5));
+        assert_eq!(last.center_radius, Vec4::new(8.0, 0.0, 0.0, 0.5));
+        assert_eq!(first.velocity, Vec4::new(16.0, 0.0, 0.0, 0.0));
+        assert_eq!(first.velocity, last.velocity);
     }
 }

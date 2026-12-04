@@ -204,7 +204,8 @@ impl<Driver> SolverPipeline<Driver> {
             let substeps = state.mpm_substeps.max(1);
             mpm.write_substep_params(backend, substeps)?;
             let parity = mpm.grid.parity() as usize;
-            let plan = if use_graphs {
+            // A live tool uploads distinct poses before each encoded substep.
+            let plan = if use_graphs && !mpm.has_point_tool() {
                 let key = mpm.graph_key(substeps);
                 mpm.compute_graphs[parity].plan(key)
             } else {
@@ -267,8 +268,14 @@ impl<Driver> SolverPipeline<Driver> {
                     }
                 }
                 ComputeGraphPlan::Direct => {
-                    for _ in 0..substeps {
-                        pipeline.step(backend, mpm, timestamps.as_deref_mut())?;
+                    for index in 0..substeps {
+                        pipeline.step_substep(
+                            backend,
+                            mpm,
+                            timestamps.as_deref_mut(),
+                            index,
+                            substeps,
+                        )?;
                     }
                 }
             }

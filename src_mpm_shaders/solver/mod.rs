@@ -1,6 +1,7 @@
 pub mod boundary_condition;
 pub mod g2p;
 pub mod g2p_cdf;
+pub mod grid_sphere;
 pub mod grid_update;
 pub mod grid_update_cdf;
 pub mod grid_update_collide;
