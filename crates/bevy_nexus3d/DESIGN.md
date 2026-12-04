@@ -551,6 +551,19 @@ switch retires the obsolete JS and WASM pairs identified by the previous
 generated pages. The generated gallery entries and bundle paths are
 reserved for the packager. Other destination files are preserved.
 
+The examples navigator uses lightweight previews derived from the actual
+Bevy framebuffer for each published scene. The catalog can be browsed,
+searched and filtered without starting WebGPU. Scene pages retain their
+stable URLs, query parameters, live diagnostics, focusable canvas and
+input controls. Each player links back to the catalog and offers direct
+scene switching. Returning to a browse session restores its selection
+and scroll position. The player can show the scene preview while its
+runtime initializes, and exposes failure state and navigation if startup
+fails. The browser loads the selected simulation on demand. Shared builds
+reuse the cached module for that dimension, and leaving a simulation
+releases its document and live runtime. Both packaging profiles include
+the navigator and the same previews.
+
 ### Opt-in GPU picking and point springs
 
 `NexusInteractionPlugin` enables a public ray query resource and an ECS
