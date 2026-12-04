@@ -771,5 +771,95 @@ mod point_tool_tests {
         assert_eq!(last.center_radius, Vec4::new(8.0, 0.0, 0.0, 0.5));
         assert_eq!(first.velocity, Vec4::new(16.0, 0.0, 0.0, 0.0));
         assert_eq!(first.velocity, last.velocity);
+
+        let bounded = MpmPointToolMotion::toward(Vector::ZERO, Vector::X * 50.0, 0.5, 0.25, 4);
+        assert_eq!(bounded.end, Vector::X * 0.5);
+        assert_eq!(bounded.sample(0, 4, 0.5).center_radius.x, 0.125);
+    }
+
+    #[cfg(all(feature = "webgpu", not(target_arch = "wasm32")))]
+    #[futures_test::test]
+    #[serial_test::serial]
+    #[ignore = "requires a native WebGPU device"]
+    async fn grid_tool_pushes_material_and_clears_without_rebuilding_coupling() {
+        use crate::solver::{ParticleModel, ParticlePosition};
+        use khal::backend::WebGpu;
+        use rapier::prelude::{ColliderBuilder, ColliderSet, RigidBodyBuilder, RigidBodySet};
+
+        let backend = GpuBackend::WebGpu(WebGpu::default().await.unwrap());
+        let pipeline = MpmPipeline::new(&backend).unwrap();
+        let mut boundaries = RigidBodySet::new();
+        let mut colliders = ColliderSet::new();
+        let floor = boundaries.insert(RigidBodyBuilder::fixed().translation(-1.5 * Vector::Y));
+        #[cfg(feature = "dim2")]
+        let floor_collider = ColliderBuilder::cuboid(2.0, 0.1);
+        #[cfg(feature = "dim3")]
+        let floor_collider = ColliderBuilder::cuboid(2.0, 0.1, 2.0);
+        colliders.insert_with_parent(floor_collider, floor, &mut boundaries);
+
+        let model = ParticleModel::water_for_depth(1000.0, 9.81, 1.0, 0.01);
+        let particles: Vec<_> = (0..5)
+            .map(|i| 0.35 * Vector::X + (i as f32 - 2.0) * 0.11 * Vector::Y)
+            .map(|point| Particle::new(point, 0.05, 1000.0, model))
+            .collect();
+        let params = SimulationParams {
+            gravity: Vector::ZERO,
+            dt: 1.0 / 60.0,
+            #[cfg(feature = "dim2")]
+            padding: 0.0,
+        };
+        const SUBSTEPS: u32 = 4;
+        const CELL: f32 = 0.25;
+        let mut samples = Vec::new();
+        for use_tool in [false, true] {
+            let mut state = MpmState::new(
+                &backend,
+                params,
+                &particles,
+                &boundaries,
+                &colliders,
+                &[],
+                CELL,
+                4096,
+            )
+            .unwrap();
+            state.deterministic = true;
+            let mut center = -0.8 * Vector::X;
+            let authored_samples = state.rigid_particles.len();
+            for tick in 1..=6 {
+                let motion = (use_tool && tick <= 4).then(|| {
+                    MpmPointToolMotion::toward(center, 1.2 * Vector::X, 0.6, CELL, SUBSTEPS)
+                });
+                if let Some(motion) = motion {
+                    center = motion.end;
+                }
+                state.set_point_tool(&backend, motion).unwrap();
+                assert_eq!(state.has_point_tool(), use_tool && tick <= 4);
+                state.write_substep_params(&backend, SUBSTEPS).unwrap();
+                for index in 0..SUBSTEPS {
+                    pipeline
+                        .step_substep(&backend, &mut state, None, index, SUBSTEPS)
+                        .unwrap();
+                }
+                assert_eq!(state.particles.len(), particles.len());
+                assert_eq!(state.coupling().len(), 1);
+                assert_eq!(state.rigid_particles.len(), authored_samples);
+                if tick == 4 || tick == 6 {
+                    let positions: Vec<ParticlePosition> = backend
+                        .slow_read_vec(state.particles.positions().buffer())
+                        .await
+                        .unwrap();
+                    let active = &positions[..particles.len()];
+                    assert!(active.iter().all(|position| position.pt.is_finite()));
+                    samples.push(
+                        active.iter().map(|position| position.pt.x).sum::<f32>()
+                            / particles.len() as f32,
+                    );
+                }
+            }
+        }
+        println!("MPM tool mean X at ticks 4 and 6, control then drag/release: {samples:?}");
+        assert!(samples[2] - samples[0] > 0.1);
+        assert!(samples[3] - samples[1] > 0.1);
     }
 }

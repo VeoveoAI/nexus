@@ -169,16 +169,12 @@ pub(super) fn grab(
                 let radius = (mpm.cell_width * 2.0).max(
                     orbit.length_per_pixel_at_anchor(camera).unwrap_or_default() as f32 * 14.0,
                 );
-                let depth = orbit.last_anchor_depth() as f32;
-                let center = transform.translation() + normal.as_vec3() * depth;
-                if let Some(mut point) =
-                    ray.plane_intersection_point(center, InfinitePlane3d::new(normal))
-                {
-                    if let Some(hit) = pick.hit
-                        && hit.distance < point.distance(ray.origin)
-                    {
-                        point = hit.world_point - ray.direction.as_vec3() * radius;
-                    }
+                if let Some(point) = particle_tool_point(
+                    ray,
+                    transform.translation(),
+                    normal,
+                    orbit.last_anchor_depth() as f32,
+                ) {
                     let entity = scene.tool.spawn(&mut commands, point, radius);
                     if probe.0 {
                         let _ = physics.observe(&[]);
@@ -248,5 +244,27 @@ pub(super) fn grab(
             }
         }
         _ => {}
+    }
+}
+
+fn particle_tool_point(ray: Ray3d, camera: Vec3, normal: Dir3, depth: f32) -> Option<Vec3> {
+    // An enclosure surface can block a rigid pick. The particle tool instead
+    // lives at the scene's authored orbit anchor, even behind a transparent wall.
+    let center = camera + normal.as_vec3() * depth;
+    ray.plane_intersection_point(center, InfinitePlane3d::new(normal))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn particle_tool_uses_the_material_plane_behind_a_foreground_wall() {
+        let camera = Vec3::new(0., 0., 6.);
+        let ray = Ray3d::new(Vec3::new(1., 1., 5.9), Dir3::NEG_Z);
+        let wall = ray.plane_intersection_point(Vec3::Z * 3., InfinitePlane3d::new(Dir3::Z));
+        assert!(wall.is_some_and(|point| (point.z - 3.).abs() < 1.0e-5));
+        let chosen = particle_tool_point(ray, camera, Dir3::NEG_Z, 6.).unwrap();
+        assert!(chosen.abs_diff_eq(Vec3::new(1., 1., 0.), 1.0e-5));
     }
 }
