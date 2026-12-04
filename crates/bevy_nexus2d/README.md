@@ -50,8 +50,21 @@ use standard `ColorMaterial` or a custom material independently. Use
 Enable the optional `gpu-timing` feature to sample solver GPU passes in your app.
 The gallery includes it and provides the same [H and D diagnostics controls](../bevy_nexus3d/README.md#composable-rigid-bodies)
 on native and Web.
-Left drag pans and the wheel zooms. Space pauses or resumes, and N advances
-one fixed tick while paused.
+Left drag pans and the wheel zooms. Hold **Shift** and drag with the **left
+mouse button** to pull a dynamic body at the point you clicked. In material
+examples the gesture steers a circular tool through the particles. Release
+the button or Shift, press Escape, or leave the canvas to let go. Space pauses
+or resumes, and N advances one fixed tick while paused.
+
+To implement this in an app, add `NexusInteractionPlugin` after the physics
+plugin. Convert the cursor to a world point with `Camera::viewport_to_world_2d`
+and pass the `Vec2` to `NexusInteractions::request_pick`. On a movable hit,
+spawn `NexusPointSpring::from_hit(hit, target)`, update `target` as the
+pointer moves, and despawn the spring to release. For material interaction,
+spawn `NexusParticleTool { target, radius }` and update its world-space
+target. Its fixed-step center and velocity are available from
+`NexusInteractions::particle_tool_status()`.
+[Interaction design](../bevy_nexus3d/DESIGN.md#opt-in-gpu-picking-and-point-springs)
 
 From the Nexus checkout root, install the Rust GPU compiler with
 `cargo gpu install --shader-crate crates/nexus_rbd_shaders2d --auto-install-rust-toolchain`.

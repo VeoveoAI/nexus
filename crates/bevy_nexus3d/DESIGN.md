@@ -578,43 +578,41 @@ so readers can inspect the Bevy setup and systems for the version they ran.
 
 ### Opt-in GPU picking and point springs
 
-`NexusInteractionPlugin` enables a public ray query resource and an ECS
-`NexusPointSpring` component. The app converts its pointer to a world ray
-using Bevy's camera API. The query intersects current Nexus poses and
-collider-local shapes on the shared GPU. A bounded reduction selects the
-nearest supported collider, breaking distance ties by solver slot. A fixed
-collider blocks the ray and is reported separately from a movable hit.
-The initial implementation supports the sphere, box and capsule colliders
-of a free single-collider scene. Jointed, compound and particle-coupled
-scenes do not accept this interaction. Results name the exact sampled tick,
-entity incarnation, body-local point and corresponding world point.
+Each adapter exposes physics selection in world coordinates. A Bevy app adds
+`NexusInteractionPlugin`, sends a query through `NexusInteractions`, and
+creates a `NexusPointSpring` from a movable hit. The API works with a world
+point in 2D or a ray in 3D. Applications can supply these directly. In the
+gallery, the active Bevy camera converts the pointer position to world space.
 
-At most one query can be pending. Its compact asynchronous readback contains
-one result. A shared snapshot of the slot identities resolves the sampled slot, and its
-incarnation must still be live when the result arrives. Slot remapping does
-not change a surviving body's identity or local anchor. Removed bodies and
-stale query IDs cannot acquire a spring. The plugin allocates no GPU query
-resources until used and submits no interaction GPU work on idle frames.
+A query intersects live GPU collider poses and collider-local geometry. A
+compound child selects its owning body. A spatial query selects the nearest
+surface, including fixed geometry that blocks the ray. A planar query gives a
+movable body under the cursor priority over the background. A bounded GPU
+reduction returns one asynchronous result with the sampled tick, world point
+and body-local anchor. The adapter checks the sampled body's incarnation
+before it accepts the hit. Moving another body into the same solver slot
+cannot transfer a grab to it.
 
-An application creates a point spring from a movable hit and sets its world
-target. The adapter seals the current spring in its ordinary fixed input
-packet after deferred changes. Each active packet applies a single bounded
-impulse before the solver step. Its force is proportional to target error
-and damped by the velocity at the actual grab point. The impulse changes
-linear and angular velocity using the live center of mass and world inertia.
-It does not set the body's pose or reset velocity on release. The first
-interaction path accepts one active spring, reports conflicting or invalid
-requests, and retires a spring when its named incarnation ends. The status
-record tags acquisition, first and last applied ticks, release, and mapped
-bytes. Physics observations still sample only selected bodies.
+The app updates the spring's world-space target. Each fixed input packet
+carries the target for its own tick. The force depends on displacement and
+velocity at the anchor and has a configurable maximum. Free bodies receive a
+linear and angular impulse. An articulated link receives a force and torque
+through the multibody solver, alongside gravity and authored forces. Joints
+continue to constrain the motion. Releasing the spring preserves the
+velocity the simulation has reached.
 
-The Box pile gallery binds Shift+left drag to this interaction. It uses
-a camera-facing plane through the returned hit as the drag target and owns
-left-button input for that gesture. The ordinary camera bindings are
-available outside it. Releasing Shift or the mouse button, leaving the
-window, losing focus, or pressing Escape cancels the gesture. While paused,
-a request may hit a current pose but the spring applies only on authored
-fixed ticks. Finite playback probes continue to own their clock.
+Both galleries reserve Shift + primary drag for physics. In 3D the target
+moves in a camera-facing plane through the hit. Button or modifier release,
+Escape, and loss of pointer or window focus end the gesture and cancel a
+pending pick. Pause holds the simulation steady. Single-step consumes one
+fixed input packet.
+
+Material-point examples use the gesture to move a visible circle or sphere
+with one-way contact. The tool supplies its position and velocity to the
+fixed-step solver. Existing boundaries retain their state, and the material
+particles stay in GPU buffers. While the tool is inactive there is no extra
+contact dispatch. While the pointer is idle there is no selection dispatch
+or readback.
 
 ### Shared immutable terrain geometry
 

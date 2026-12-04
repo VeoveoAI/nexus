@@ -1,5 +1,11 @@
 # Planar Nexus for Bevy 0.20.1
 
+Planar examples share the spatial adapter's interaction contract. A world
+point selects the live dynamic body under the cursor, including a compound's
+parent. The grab point supplies planar force and angular impulse. In material
+scenes a pointer-controlled circular boundary lets the user push particles.
+The gallery uses the same gesture and release rules in both dimensions.
+
 The planar adapter shares the spatial adapter's contract for per-particle
 materials, fixed-tick emission, fixed and velocity-driven kinematic one-way boundaries and
 opt-in particle measurements. A planar body has one angular velocity around
@@ -113,4 +119,4 @@ meshes. The initial orthographic view includes the full spawn column and
 the terrain trough and endpoints. Pan and zoom remain available for
 inspecting contacts. The default box, capsule, hull and ball observations sample
 `(column, row)` coordinates `(50, 0)`, `(51, 1)`, `(49, 2)` and `(52, 3)`.
-GPU pointer picking and point springs are introduced in the spatial adapter.
+Planar and spatial grabbing share the [selection and fixed-step interaction contract](../bevy_nexus3d/DESIGN.md#opt-in-gpu-picking-and-point-springs).

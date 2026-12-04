@@ -100,14 +100,27 @@ In [Dynamic insertion](examples/scenes/dynamic_insertion.rs) one fixed-update sy
 spawns a batch of balls and boxes. In [Box pile](examples/scenes/box_pile.rs) a
 startup system uses the same components to create the entire stack.
 
-In Box pile, hold Shift and drag with the left mouse button to pull a dynamic
-body at the picked point. Release the button or Shift, leave the canvas, or
-press Escape to release. Picking uses the shared GPU and downloads one 48-byte
-result. The spring is applied before the solver on each fixed tick while held.
-The public `NexusInteractionPlugin` provides `NexusInteractions::request_pick`
-and the `NexusPointSpring` component for applications. Picking supports spheres,
-cuboids, and capsules in live free-body worlds. Finite gallery runs leave input
-disabled so they can serve as no-interaction controls.
+Hold **Shift** and drag with the **left mouse button** to pull a dynamic body
+at the point you clicked. An off-center pull can rotate the body. A jointed
+body follows its constraints. In material-point examples the gesture steers
+a spherical tool that pushes the material. Release the button or Shift, press
+Escape, or leave the canvas to let go. Space pauses the simulation and N
+advances it by one fixed tick.
+
+Applications can add `NexusInteractionPlugin` after the physics plugin.
+Pass a camera ray and maximum distance to `NexusInteractions::request_pick`.
+A successful hit identifies the body and the anchor in its local frame.
+Spawn `NexusPointSpring::from_hit(hit, target)`, update its world-space
+`target` while dragging, and despawn the spring on release. Each pick
+downloads one 48-byte result. The solver applies the spring on fixed ticks.
+
+With the `mpm` feature, spawn one `NexusParticleTool { target, radius }`
+to push material. Both fields use world units. Update `target` while moving
+the tool and despawn its entity to release. Read
+`NexusInteractions::particle_tool_status()` for the center and velocity the
+solver actually reached. This lets a visual follow the contact surface even
+when the pointer travels farther than the tool can move in one tick.
+[Interaction design](DESIGN.md#opt-in-gpu-picking-and-point-springs)
 
 After installing the shader toolchain below, run either example from the
 workspace root.
