@@ -29,7 +29,6 @@ fn main() -> AppExit {
 fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
     mut inspect: ResMut<common::Inspect>,
     status: Res<NexusPhysicsStatus>,
 ) {
@@ -48,9 +47,8 @@ fn setup(
     commands.spawn((
         NexusRigidBody::Fixed,
         NexusCollider::shared(terrain),
-        NexusVisual::default(),
+        NexusVisual(Color::srgb(0.45, 0.70, 0.78).to_linear()),
         Mesh2d(terrain_mesh),
-        MeshMaterial2d(materials.add(Color::srgb(0.45, 0.70, 0.78))),
     ));
 
     let mut random = oorandom::Rand32::new(42);
@@ -84,7 +82,7 @@ fn setup(
         Color::srgb(0.47, 0.78, 0.45),
         Color::srgb(0.75, 0.53, 0.88),
     ]
-    .map(|color| materials.add(color));
+    .map(|color| NexusVisual(color.to_linear()));
 
     let shift = 0.5 * 2.0 + 0.4;
     let centerx = shift * 100.0 / 2.0;
@@ -103,14 +101,13 @@ fn setup(
                 .spawn((
                     NexusRigidBody::Dynamic,
                     collider.clone(),
-                    NexusVisual::default(),
+                    colors[kind],
                     Transform::from_xyz(
                         i as f32 * shift - centerx + (j % 2) as f32 * 0.2,
                         j as f32 * shift + centery + 20.0,
                         0.0,
                     ),
                     Mesh2d(mesh.clone()),
-                    MeshMaterial2d(colors[kind].clone()),
                 ))
                 .id();
             match (i, j) {
@@ -131,7 +128,8 @@ fn setup(
         inspect.0.push((name, entity));
     }
     status.observe(&selected).expect("terrain sample selection");
-    common::camera(&mut commands, Vec2::new(0.0, 96.0), 242.0);
+    // Fit the terrain trough at y = -20 and the highest spawned row near y = 440.
+    common::camera(&mut commands, Vec2::new(0.0, 210.0), 484.0);
 }
 
 fn terrain_mesh(points: &[Vec2]) -> Mesh {

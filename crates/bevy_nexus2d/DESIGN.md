@@ -102,6 +102,8 @@ path reuses backing vertex and index data while per-collider pose and
 contact state remain separate. Geometry-backed scenes seal at startup
 and validate missing, unsupported or invalid geometry before simulation.
 The same authored local coordinates supply the Bevy terrain and object
-meshes. The default box, capsule, hull and ball observations sample
+meshes. The initial orthographic view includes the full spawn column and
+the terrain trough and endpoints. Pan and zoom remain available for
+inspecting contacts. The default box, capsule, hull and ball observations sample
 `(column, row)` coordinates `(50, 0)`, `(51, 1)`, `(49, 2)` and `(52, 3)`.
 GPU pointer picking and point springs are introduced in the spatial adapter.
