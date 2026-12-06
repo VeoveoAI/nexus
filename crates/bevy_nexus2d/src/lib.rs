@@ -165,8 +165,8 @@ pub enum NexusJointKind {
         limits: Option<[f32; 2]>,
     },
     Prismatic {
-        /// Slide axis in both bodies' local frames. The adapter normalizes it.
-        axis: Vec2,
+        /// Unit slide axis in both bodies' local frames.
+        axis: Dir2,
         /// Optional signed travel in world units, in increasing order.
         limits: Option<[f32; 2]>,
     },
@@ -203,13 +203,7 @@ impl NexusJoint {
                 builder.into()
             }
             NexusJointKind::Prismatic { axis, limits } => {
-                let axis = if axis.is_normalized() {
-                    axis
-                } else {
-                    axis.try_normalize()
-                        .ok_or("slide axis must be finite and nonzero")?
-                };
-                let mut builder = PrismaticJointBuilder::new(axis);
+                let mut builder = PrismaticJointBuilder::new(axis.as_vec2());
                 if let Some(limits) = limits {
                     validate_joint_limits(limits)?;
                     builder = builder.limits(limits);
@@ -1944,7 +1938,7 @@ mod tests {
             anchor_parent: Vec2::new(2.0, 3.0),
             anchor_child: Vec2::new(-4.0, 5.0),
             kind: NexusJointKind::Prismatic {
-                axis: Vec2::new(-2.0, 2.0),
+                axis: Dir2::new(Vec2::new(-1.0, 1.0)).unwrap(),
                 limits: Some([-1.5, 1.5]),
             },
         };
@@ -1956,11 +1950,6 @@ mod tests {
             .into();
         assert_eq!(data, expected);
 
-        joint.kind = NexusJointKind::Prismatic {
-            axis: Vec2::ZERO,
-            limits: None,
-        };
-        assert!(joint.descriptor().is_err());
         joint.kind = NexusJointKind::Revolute {
             limits: Some([0.2, -0.2]),
         };

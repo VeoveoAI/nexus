@@ -77,6 +77,46 @@ path = "examples/hourglass.rs"
 required-features = ["gallery"]
 
 [[example]]
+name = "balls-2d"
+path = "examples/balls_2d.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "boxes-2d"
+path = "examples/boxes_2d.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "boxes-and-balls-2d"
+path = "examples/boxes_and_balls_2d.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "pyramid-2d"
+path = "examples/pyramid_2d.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "primitives-2d"
+path = "examples/primitives_2d.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "spherical-joints-2d"
+path = "examples/spherical_joints_2d.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "prismatic-joints-2d"
+path = "examples/prismatic_joints_2d.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "fixed-joints-2d"
+path = "examples/fixed_joints_2d.rs"
+required-features = ["gallery"]
+
+[[example]]
 name = "gallery-2d"
 path = "examples/gallery_2d.rs"
 required-features = ["shared-gallery"]

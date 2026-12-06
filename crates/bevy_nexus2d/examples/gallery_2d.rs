@@ -2,8 +2,21 @@
 
 mod common;
 mod mpm;
+#[path = "rigid/bin.rs"]
+mod rigid_bin;
+#[path = "rigid/shape.rs"]
+mod rigid_shape;
 
 mod scenes {
+    pub(crate) mod balls_2d;
+    pub(crate) mod boxes_2d;
+    pub(crate) mod boxes_and_balls_2d;
+    pub(crate) mod fixed_joints_2d;
+    pub(crate) mod primitives_2d;
+    pub(crate) mod prismatic_joints_2d;
+    pub(crate) mod pyramid_2d;
+    pub(crate) mod spherical_joints_2d;
+
     pub(crate) mod cantilever_beam_2d;
     pub(crate) mod cohesion_sweep;
     pub(crate) mod compound_colliders_2d;
@@ -22,6 +35,15 @@ mod scenes {
 fn main() -> bevy::prelude::AppExit {
     let scene = selected_scene().expect("a 2D gallery scene name");
     match scene.as_str() {
+        "balls-2d" => scenes::balls_2d::run(),
+        "boxes-2d" => scenes::boxes_2d::run(),
+        "boxes-and-balls-2d" => scenes::boxes_and_balls_2d::run(),
+        "pyramid-2d" => scenes::pyramid_2d::run(),
+        "primitives-2d" => scenes::primitives_2d::run(),
+        "spherical-joints-2d" => scenes::spherical_joints_2d::run(),
+        "prismatic-joints-2d" => scenes::prismatic_joints_2d::run(),
+        "fixed-joints-2d" => scenes::fixed_joints_2d::run(),
+
         "dam-break" => scenes::dam_break::run(),
         "joint-lattice" => scenes::joint_lattice::run(),
         "dynamic-insertion-2d" => scenes::dynamic_insertion_2d::run(),

@@ -134,12 +134,13 @@ stress registry. Fixed Joints authors the ordinary upstream array of 64
 
 Apps author ordinary immutable `NexusJoint` components with two remappable
 Bevy entities, planar local anchors, and a typed fixed, revolute or prismatic
-joint. Revolute and prismatic joints support optional limits. A planar revolute joint supplies the upstream
+joint. Revolute and prismatic joints support optional limits. Prismatic
+axes use Bevy’s normalized planar `Dir2`. A planar revolute joint supplies the upstream
 “Spherical Joints” grid constraint. One joint entity describes one impulse
 joint. `NexusFixedJoint` continues to author a fixed joint with two local
 anchors. Joint components are normalized to one descriptor at the first
 fixed boundary. Missing endpoints, a joint to itself, two joint components on one entity,
-and invalid anchors, axes or limits fail before GPU topology is committed.
+and invalid anchors or limits fail before GPU topology is committed.
 As with body topology, an unchanged replacement or a transient command
 coalesces within one fixed boundary.
 
