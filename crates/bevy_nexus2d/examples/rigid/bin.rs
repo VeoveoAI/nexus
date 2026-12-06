@@ -14,6 +14,9 @@ const RADIUS: f32 = 0.5;
 #[derive(Clone, Copy, Resource)]
 pub(crate) struct Bin {
     pub spacing: f32,
+    pub collision_pair_capacity: u32,
+    pub solver_colors: u32,
+    pub solver_coloring_round_floor: Option<u32>,
     pub shapes: fn(&mut Assets<Mesh>) -> Vec<BodyShape>,
     pub select_shape: fn(usize, usize) -> usize,
     pub probes: [(usize, usize, &'static str); 4],
@@ -58,7 +61,9 @@ pub(crate) fn run(title: &'static str, bin: Bin) -> AppExit {
         title,
         NexusPhysicsSettings {
             body_capacity: (COLUMNS * ROWS + 3) as u32,
-            collision_pair_capacity: 250_000,
+            collision_pair_capacity: bin.collision_pair_capacity,
+            solver_colors: bin.solver_colors,
+            solver_coloring_round_floor: bin.solver_coloring_round_floor,
             ..default()
         },
     )

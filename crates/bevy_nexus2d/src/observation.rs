@@ -10,13 +10,53 @@ use nexus2d::{
 use wgpu::util::DeviceExt;
 
 use super::{
-    BodySlot, NexusObservedPose, NexusPhysicsObservation, NexusPhysicsSettings, SurgeHistogram, raw,
+    BodySlot, NexusContactHealth, NexusObservedPose, NexusPhysicsObservation, NexusPhysicsSettings,
+    SurgeHistogram, raw,
 };
 
-const HEALTH_BYTES: u64 = 16;
+const HEALTH_BYTES: u64 = size_of::<AuditHealth>() as u64;
 const POSE_BYTES: u64 = size_of::<Pose>() as u64;
 const HISTOGRAM_HEADER: u32 = 8;
 const PARTICLE_BYTES: u64 = size_of::<ParticlePosition>() as u64;
+const _: () = assert!(HEALTH_BYTES == 28);
+
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+struct AuditHealth {
+    ticks: u32,
+    peak_pairs: u32,
+    capacity: u32,
+    peak_unsolved: u32,
+    first_pair_limit: u32,
+    first_unconverged: u32,
+    first_unsolved: u32,
+}
+
+impl AuditHealth {
+    fn buffer(device: &wgpu::Device, capacity: u32) -> wgpu::Buffer {
+        use bytemuck::Zeroable;
+        let initial = Self {
+            capacity,
+            ..Self::zeroed()
+        };
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Nexus planar health"),
+            contents: bytemuck::bytes_of(&initial),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        })
+    }
+
+    fn contact_health(&self) -> NexusContactHealth {
+        let failure = |tick| (tick != 0).then_some(tick);
+        NexusContactHealth {
+            collision_pair_capacity: self.capacity,
+            peak_unsolved_constraints: self.peak_unsolved,
+            first_pair_limit_tick: failure(self.first_pair_limit),
+            first_coloring_failure_tick: failure(self.first_unconverged),
+            first_unsolved_constraint_tick: failure(self.first_unsolved),
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct SurgeFront {
@@ -54,6 +94,14 @@ pub(super) struct Audit {
 struct AuditPass {
     pipeline: wgpu::ComputePipeline,
     binding: wgpu::BindGroup,
+}
+
+impl AuditPass {
+    fn new(device: &wgpu::Device, entry: &str, buffers: &[(u32, &wgpu::Buffer)]) -> Self {
+        let pipeline = pipeline(device, entry);
+        let binding = bind(device, &pipeline, buffers);
+        Self { pipeline, binding }
+    }
 }
 
 struct Histogram {
@@ -127,22 +175,21 @@ impl Audit {
         rbd: &RbdState,
         settings: &NexusPhysicsSettings,
     ) -> Result<Self, String> {
-        let capacity = rbd.collision_pairs_capacity();
-        let health = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Nexus planar health"),
-            contents: bytemuck::cast_slice(&[0u32, 0, 0, capacity]),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-        });
+        let health = AuditHealth::buffer(device, rbd.collision_pairs_capacity());
         let pairs = raw(rbd.collision_pairs_len_gpu().buffer())?;
         let coloring = raw(rbd.coloring_converged_gpu().buffer())?;
-        let audit = |entry, buffers: &[(u32, &wgpu::Buffer)]| {
-            let pipeline = pipeline(device, entry);
-            let binding = bind(device, &pipeline, buffers);
-            AuditPass { pipeline, binding }
-        };
-        let full = audit("record", &[(0, pairs), (1, coloring), (2, &health)]);
-        let inert = audit("inert", &[(0, pairs), (2, &health)]);
-        let empty = audit("empty", &[(2, &health)]);
+        let buckets = raw(rbd.color_buckets_gpu().buffer())?;
+        // A single world's final two words delimit its unsolved bucket.
+        if rbd.num_batches() != 1 || buckets.size() != u64::from(rbd.max_colors() + 3) * 4 {
+            return Err("unexpected Nexus planar color bucket layout".into());
+        }
+        let full = AuditPass::new(
+            device,
+            "record",
+            &[(0, pairs), (1, coloring), (2, &health), (5, buckets)],
+        );
+        let inert = AuditPass::new(device, "inert", &[(0, pairs), (2, &health)]);
+        let empty = AuditPass::new(device, "empty", &[(2, &health)]);
         let histogram = settings
             .mpm
             .as_ref()
@@ -343,8 +390,7 @@ impl Audit {
             .slice(..)
             .get_mapped_range()
             .map_err(|error| error.to_string())?;
-        let [tick, peak_pairs, invalid, _]: [u32; 4] =
-            bytemuck::pod_read_unaligned(&bytes[..HEALTH_BYTES as usize]);
+        let health: AuditHealth = bytemuck::pod_read_unaligned(&bytes[..HEALTH_BYTES as usize]);
         let mut bodies = Vec::new();
         for (index, (entity, slot)) in pending.entities.into_iter().enumerate() {
             let start = (HEALTH_BYTES + index as u64 * POSE_BYTES) as usize;
@@ -373,7 +419,7 @@ impl Audit {
         drop(bytes);
         pending.buffer.unmap();
         let measured = measured?.unwrap_or_default();
-        if u64::from(tick) != pending.tick
+        if u64::from(health.ticks) != pending.tick
             || bodies
                 .iter()
                 .any(|b| !b.translation.is_finite() || !b.angle.is_finite())
@@ -383,13 +429,15 @@ impl Audit {
                 pending.tick
             ));
         }
+        let contact_health = health.contact_health();
         Ok(Some(NexusPhysicsObservation {
             tick: pending.tick,
             poses: bodies,
             missing: pending.missing,
             readback_bytes: count,
-            peak_pairs,
-            first_invalid_tick: (invalid != 0).then_some(invalid),
+            peak_pairs: health.peak_pairs,
+            first_invalid_tick: contact_health.first_invalid_tick(),
+            contact_health,
             surge: surge?,
             measured_particles: measured.positions,
             particle_regions: measured.regions,
@@ -460,7 +508,106 @@ fn surge_front(words: &[u32]) -> Result<SurgeFront, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::surge_front;
+    use super::*;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    #[ignore = "requires a native WebGPU device"]
+    fn planar_gpu_audit_latches_unsolved_contacts_and_other_failures() {
+        use bevy::render::{renderer::initialize_renderer, settings::RenderResources};
+
+        let RenderResources(device, queue, ..) = bevy::tasks::block_on(initialize_renderer(
+            wgpu::Backends::PRIMARY,
+            None,
+            &crate::nexus_wgpu_settings(),
+        ));
+        let device = device.wgpu_device();
+        let input = |size| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Scripted planar contact audit input"),
+                size,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let pairs = input(4);
+        let converged = input(4);
+        let buckets = input(20);
+        let health = AuditHealth::buffer(device, 100);
+        let empty = AuditPass::new(device, "empty", &[(2, &health)]);
+        let inert = AuditPass::new(device, "inert", &[(0, &pairs), (2, &health)]);
+        let active = AuditPass::new(
+            device,
+            "record",
+            &[(0, &pairs), (1, &converged), (2, &health), (5, &buckets)],
+        );
+        let tick = |pass: &AuditPass, pair_count: u32, valid: u32, unsolved: u32| {
+            queue.write_buffer(&pairs, 0, bytemuck::bytes_of(&pair_count));
+            queue.write_buffer(&converged, 0, bytemuck::bytes_of(&valid));
+            queue.write_buffer(
+                &buckets,
+                0,
+                bytemuck::cast_slice(&[0_u32, 1, 2, 10, 10 + unsolved]),
+            );
+            let mut encoder = device.create_command_encoder(&Default::default());
+            encode(&mut encoder, &pass.pipeline, &pass.binding, 1);
+            queue.submit([encoder.finish()]);
+        };
+        let snapshot = || {
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Scripted planar contact audit result"),
+                size: HEALTH_BYTES,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut encoder = device.create_command_encoder(&Default::default());
+            encoder.copy_buffer_to_buffer(&health, 0, &staging, 0, HEALTH_BYTES);
+            queue.submit([encoder.finish()]);
+            staging
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, |result| result.unwrap());
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(10)),
+                })
+                .unwrap();
+            let mapped = staging.slice(..).get_mapped_range().unwrap();
+            bytemuck::pod_read_unaligned::<AuditHealth>(&mapped)
+        };
+
+        tick(&empty, 200, 0, 100);
+        tick(&inert, 8, 0, 100);
+        tick(&active, 2, 1, 0);
+        let healthy = snapshot();
+        assert_eq!(healthy.ticks, 3);
+        assert_eq!(healthy.peak_pairs, 8);
+        assert_eq!(healthy.peak_unsolved, 0);
+        assert_eq!(healthy.contact_health().first_invalid_tick(), None);
+
+        tick(&active, 20, 1, 2);
+        tick(&active, 100, 0, 4);
+        tick(&active, 101, 0, 7);
+        tick(&active, 0, 1, 0);
+        let failed = snapshot();
+        assert_eq!(failed.ticks, 7);
+        assert_eq!(failed.peak_pairs, 101);
+        let contacts = failed.contact_health();
+        assert_eq!(contacts.collision_pair_capacity, 100);
+        assert_eq!(contacts.peak_unsolved_constraints, 7);
+        assert_eq!(contacts.first_unsolved_constraint_tick, Some(4));
+        assert_eq!(contacts.first_pair_limit_tick, Some(5));
+        assert_eq!(contacts.first_coloring_failure_tick, Some(5));
+        assert_eq!(contacts.first_invalid_tick(), Some(4));
+        assert_eq!(
+            contacts.error_at(4),
+            "Nexus planar physics audit failed at tick 4: active contact constraints entered the unsolved bucket"
+        );
+        assert_eq!(
+            contacts.error_at(5),
+            "Nexus planar physics audit failed at tick 5: collision pair capacity reached, contact coloring failed to converge"
+        );
+    }
 
     #[test]
     fn histogram_reports_nearest_rank_and_rejects_unaccounted_particles() {

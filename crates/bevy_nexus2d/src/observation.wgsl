@@ -1,26 +1,36 @@
 struct Health {
     ticks: u32,
     peak_pairs: u32,
-    invalid_tick: u32,
     capacity: u32,
+    peak_unsolved: u32,
+    first_pair_limit: u32,
+    first_unconverged: u32,
+    first_unsolved: u32,
 }
 @group(0) @binding(0) var<storage, read> pairs: array<u32>;
 @group(0) @binding(1) var<storage, read> converged: array<u32>;
 @group(0) @binding(2) var<storage, read_write> health: Health;
+@group(0) @binding(5) var<storage, read> color_buckets: array<u32>;
 
 fn pairs_tick() {
     health.ticks += 1u;
     health.peak_pairs = max(health.peak_pairs, pairs[0]);
-    if health.invalid_tick == 0u && pairs[0] >= health.capacity {
-        health.invalid_tick = health.ticks;
+    if health.first_pair_limit == 0u && pairs[0] >= health.capacity {
+        health.first_pair_limit = health.ticks;
     }
 }
 
 @compute @workgroup_size(1)
 fn record() {
     pairs_tick();
-    if health.invalid_tick == 0u && converged[0] == 0u {
-        health.invalid_tick = health.ticks;
+    if health.first_unconverged == 0u && converged[0] == 0u {
+        health.first_unconverged = health.ticks;
+    }
+    let tail = arrayLength(&color_buckets) - 1u;
+    let unsolved = color_buckets[tail] - color_buckets[tail - 1u];
+    health.peak_unsolved = max(health.peak_unsolved, unsolved);
+    if health.first_unsolved == 0u && unsolved != 0u {
+        health.first_unsolved = health.ticks;
     }
 }
 

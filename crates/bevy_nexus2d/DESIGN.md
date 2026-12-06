@@ -156,6 +156,26 @@ Large starting contact graphs can require more Topo-GC search rounds than
 the reserved solver palette. Planar settings expose the same optional
 `solver_coloring_round_floor` as the spatial adapter, sampled at startup.
 The ordinary budget and palette allocation are preserved by default. The
-Pyramid scene opts in because its first fixed tick begins with 160,000 pair
-candidates and exhausted the default search budget in Chrome. The shared
-diagnostics report the configured palette and actual scheduled rounds.
+Pyramid scene uses a 256-round floor because its first fixed tick begins
+with 160,000 pair candidates. Dense bin examples can also need a wider
+palette after the bodies land. Balls reserves 32 colors, Boxes 63 with
+a 128-round floor and 450,000 pair slots, and Boxes & Balls 48 with a
+64-round floor. The shared diagnostics report the configured palette and
+actual scheduled rounds.
+
+The planar tick audit checks three independent conditions in the existing
+GPU pass. It compares the broad-phase candidate count to its reservation,
+checks the Topo-GC convergence flag, and measures the active constraints
+sent to the last, unsolved bucket. That bucket's count is the difference
+between the last two exclusive bucket ends. A confirmed coloring can still
+send constraints to the unsolved bucket if its colors exceed the solver
+palette. The audit retains each condition's first failing tick and the peak
+unsolved count since startup. Exact and periodic observations copy the
+28-byte health record along with any requested body or particle samples.
+An observed failure stops further submissions and reports the earliest
+invalid tick and all reasons that first failed on that tick. Empty ticks
+advance the audit clock only. Inert rigid worlds still track pair demand
+and skip color checks because their solver does not refresh those buffers.
+The fixed planar reservations keep the audit bound to the same GPU storage
+for live free bodies and sealed compound, joint or MPM worlds with rigid
+contacts. The check adds no GPU dispatch or CPU constraint readback.

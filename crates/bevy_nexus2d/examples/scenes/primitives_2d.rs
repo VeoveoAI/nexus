@@ -14,6 +14,9 @@ pub(crate) fn run() -> AppExit {
         "Primitives (2D)",
         Bin {
             spacing: 0.4,
+            collision_pair_capacity: 250_000,
+            solver_colors: 16,
+            solver_coloring_round_floor: None,
             shapes: |meshes| {
                 let mut shapes = vec![
                     BodyShape::square(meshes),

@@ -779,6 +779,15 @@ impl RbdState {
         &self.uncolored
     }
 
+    /// GPU buffer of exclusive contact bucket ends after the latest coloring pass.
+    /// Buckets are color-major, with one entry per batch for each color. The
+    /// final color contains active constraints that the contact solver skips.
+    /// As with [`Self::coloring_converged_gpu`], read it after the step that
+    /// wrote it and only when [`Self::rb_contacts_inert`] is false.
+    pub fn color_buckets_gpu(&self) -> &Tensor<u32> {
+        &self.color_buckets
+    }
+
     /// The max number a collision pairs the state can currently store.
     pub fn collision_pairs_capacity(&self) -> u32 {
         self.collision_pairs.capacity() as u32

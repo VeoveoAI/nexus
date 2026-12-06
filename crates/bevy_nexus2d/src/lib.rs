@@ -336,6 +336,56 @@ pub struct NexusObservedPose {
     pub angle: f32,
 }
 
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct NexusContactHealth {
+    /// Effective broad-phase candidate reservation.
+    pub collision_pair_capacity: u32,
+    /// Largest number of active constraints routed to the unsolved bucket in any tick.
+    pub peak_unsolved_constraints: u32,
+    /// First tick where pair demand reached or exceeded the reservation.
+    pub first_pair_limit_tick: Option<u32>,
+    /// First tick where the scheduled rounds did not confirm convergence.
+    pub first_coloring_failure_tick: Option<u32>,
+    /// First tick where any active constraints were routed to the unsolved bucket.
+    pub first_unsolved_constraint_tick: Option<u32>,
+}
+
+impl NexusContactHealth {
+    fn failures(&self) -> [(Option<u32>, &'static str); 3] {
+        [
+            (
+                self.first_pair_limit_tick,
+                "collision pair capacity reached",
+            ),
+            (
+                self.first_coloring_failure_tick,
+                "contact coloring failed to converge",
+            ),
+            (
+                self.first_unsolved_constraint_tick,
+                "active contact constraints entered the unsolved bucket",
+            ),
+        ]
+    }
+
+    fn first_invalid_tick(&self) -> Option<u32> {
+        self.failures()
+            .into_iter()
+            .filter_map(|(tick, _)| tick)
+            .min()
+    }
+
+    fn error_at(&self, tick: u32) -> String {
+        let reasons = self
+            .failures()
+            .into_iter()
+            .filter_map(|(failure, reason)| (failure == Some(tick)).then_some(reason))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("Nexus planar physics audit failed at tick {tick}: {reasons}")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct NexusPhysicsObservation {
     pub tick: u64,
@@ -344,6 +394,8 @@ pub struct NexusPhysicsObservation {
     pub readback_bytes: u64,
     pub peak_pairs: u32,
     pub first_invalid_tick: Option<u32>,
+    /// Contact audit over all submitted ticks through this observation.
+    pub contact_health: NexusContactHealth,
     pub surge: Option<SurgeFront>,
     pub measured_particles: Vec<NexusParticlePosition>,
     pub particle_regions: Vec<NexusParticleRegionSample>,
@@ -1792,12 +1844,14 @@ fn advance(
             .transpose()?
             .flatten()
         {
-            let invalid = observation.first_invalid_tick;
+            let error = observation
+                .first_invalid_tick
+                .map(|tick| observation.contact_health.error_at(tick));
             let mut bridge = status.0.lock().expect("Nexus planar bridge");
             bridge.progress.mapped_readback_bytes += observation.readback_bytes;
             bridge.progress.latest_observation = Some(observation);
-            if let Some(tick) = invalid {
-                return Err(format!("Nexus planar physics audit failed at tick {tick}"));
+            if let Some(error) = error {
+                return Err(error);
             }
         }
         {

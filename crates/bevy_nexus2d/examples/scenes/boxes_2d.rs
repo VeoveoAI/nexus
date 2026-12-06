@@ -8,6 +8,9 @@ pub(crate) fn run() -> bevy::prelude::AppExit {
         "Boxes (2D)",
         Bin {
             spacing: 0.2,
+            collision_pair_capacity: 450_000,
+            solver_colors: 63,
+            solver_coloring_round_floor: Some(128),
             shapes: |meshes| vec![BodyShape::square(meshes)],
             select_shape: |_, _| 0,
             probes: [

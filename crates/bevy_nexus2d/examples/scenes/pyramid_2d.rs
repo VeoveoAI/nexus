@@ -18,7 +18,7 @@ pub(crate) fn run() -> AppExit {
             body_capacity: BODIES as u32,
             // Four full stacks start directly in contact.
             collision_pair_capacity: 350_000,
-            solver_coloring_round_floor: Some(128),
+            solver_coloring_round_floor: Some(256),
             ..default()
         },
     )

@@ -236,7 +236,7 @@ fn report(
         .map(|sample| ObservationStats {
             tick: sample.tick,
             peak_pairs: sample.peak_pairs,
-            effective_pair_capacity: None,
+            effective_pair_capacity: Some(sample.contact_health.collision_pair_capacity),
             first_invalid_tick: sample.first_invalid_tick.map(u64::from),
             readback_bytes: sample.readback_bytes,
             multibody_contacts: None,
@@ -295,6 +295,7 @@ fn report(
     let observation = progress.latest_observation.as_ref().map(|sample| json!({
         "tick": sample.tick, "readback_bytes": sample.readback_bytes, "peak_pairs": sample.peak_pairs,
         "first_invalid_tick": sample.first_invalid_tick,
+        "contact_health": sample.contact_health,
         "poses": sample.poses.iter().map(|body| json!({
             "name": inspect.0.iter().find(|(_, entity)| *entity == body.entity).map(|(name, _)| name),
             "entity": body.entity.to_bits().to_string(),
