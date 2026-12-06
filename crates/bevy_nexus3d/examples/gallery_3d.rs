@@ -2,8 +2,22 @@
 
 mod common;
 mod mpm;
+#[path = "rigid/bin.rs"]
+mod rigid_bin;
+#[path = "rigid/shape.rs"]
+mod rigid_shape;
 
 mod scenes {
+    pub(crate) mod balls;
+    pub(crate) mod boxes;
+    pub(crate) mod boxes_and_balls;
+    pub(crate) mod fixed_joints;
+    pub(crate) mod keva_tower;
+    pub(crate) mod many_pyramids;
+    pub(crate) mod primitives;
+    pub(crate) mod revolute_joints;
+    pub(crate) mod spherical_joints;
+
     pub(crate) mod box_pile;
     pub(crate) mod cantilever_beam;
     pub(crate) mod compound_colliders;
@@ -25,6 +39,16 @@ mod scenes {
 fn main() -> bevy::prelude::AppExit {
     let scene = selected_scene().expect("a 3D gallery scene name");
     match scene.as_str() {
+        "balls" => scenes::balls::run(),
+        "boxes" => scenes::boxes::run(),
+        "boxes-and-balls" => scenes::boxes_and_balls::run(),
+        "primitives" => scenes::primitives::run(),
+        "many-pyramids" => scenes::many_pyramids::run(),
+        "keva-tower" => scenes::keva_tower::run(),
+        "spherical-joints" => scenes::spherical_joints::run(),
+        "fixed-joints" => scenes::fixed_joints::run(),
+        "revolute-joints" => scenes::revolute_joints::run(),
+
         "dynamic-insertion" => scenes::dynamic_insertion::run(),
         "box-pile" => scenes::box_pile::run(),
         "joints" => scenes::joints::run(),

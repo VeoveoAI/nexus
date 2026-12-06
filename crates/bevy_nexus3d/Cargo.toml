@@ -99,6 +99,51 @@ path = "examples/jelly_drop.rs"
 required-features = ["gallery"]
 
 [[example]]
+name = "balls"
+path = "examples/balls.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "boxes"
+path = "examples/boxes.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "boxes-and-balls"
+path = "examples/boxes_and_balls.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "primitives"
+path = "examples/primitives.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "many-pyramids"
+path = "examples/many_pyramids.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "keva-tower"
+path = "examples/keva_tower.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "spherical-joints"
+path = "examples/spherical_joints.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "fixed-joints"
+path = "examples/fixed_joints.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "revolute-joints"
+path = "examples/revolute_joints.rs"
+required-features = ["gallery"]
+
+[[example]]
 name = "gallery-3d"
 path = "examples/gallery_3d.rs"
 required-features = ["shared-gallery"]
