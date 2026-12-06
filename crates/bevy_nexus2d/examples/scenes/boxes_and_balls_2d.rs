@@ -9,7 +9,7 @@ pub(crate) fn run() -> bevy::prelude::AppExit {
         Bin {
             spacing: 0.2,
             collision_pair_capacity: 250_000,
-            solver_colors: 48,
+            solver_colors: 63,
             solver_coloring_round_floor: Some(64),
             shapes: |meshes| vec![BodyShape::square(meshes), BodyShape::ball(meshes)],
             select_shape: |_, row| row % 2,
