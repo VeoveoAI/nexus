@@ -15,9 +15,13 @@ fi
 source_root="https://github.com/VeoveoAI/nexus/blob/$source_revision"
 
 scenes_2d='dynamic-insertion-2d dam-break joint-lattice compound-colliders-2d polyline
-cantilever-beam-2d sand-2d sand-emitter-2d elasticity elastic-cut-2d cohesion-sweep snowballs hourglass'
+cantilever-beam-2d sand-2d sand-emitter-2d elasticity elastic-cut-2d cohesion-sweep snowballs hourglass
+balls-2d boxes-2d boxes-and-balls-2d pyramid-2d primitives-2d
+spherical-joints-2d prismatic-joints-2d fixed-joints-2d'
 scenes_3d='dynamic-insertion joints multibody-pendulum prismatic-joints sand-emitter box-pile
-compound-colliders pyramid trimesh cantilever-beam sand heightfield elastic-cut erosion snow jelly-drop'
+compound-colliders pyramid trimesh cantilever-beam sand heightfield elastic-cut erosion snow jelly-drop
+balls boxes boxes-and-balls primitives many-pyramids
+keva-tower spherical-joints fixed-joints revolute-joints'
 
 case "$gallery_profile" in
     standalone|shared) ;;

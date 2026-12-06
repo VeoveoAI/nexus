@@ -11,13 +11,13 @@ Add the fork to your app's `Cargo.toml` with the exact Bevy 0.20.1 pin.
 ```toml
 [dependencies]
 bevy = "=0.20.1"
-bevy_nexus3d = { git = "https://github.com/VeoveoAI/nexus.git", rev = "c46fd5552d9d043e8ccd5ff137205d33b06601ef", features = ["mesh"] }
+bevy_nexus3d = { git = "https://github.com/VeoveoAI/nexus.git", branch = "bevy-0.20.1", features = ["mesh"] }
 ```
 
-The app resolves its own `Cargo.lock` and uses the crates.io releases of
+Commit your app’s `Cargo.lock` to retain the resolved Nexus revision. The app uses the crates.io releases of
 `khal` and `vortx`. Before the first build, run the [shader toolchain installation
-commands](#native-reference) from the root of a Nexus checkout at this revision.
-For local development, replace `git` and `rev` with
+commands](#native-reference) from the root of a Nexus checkout matching the lockfile revision.
+For local development, replace `git` and `branch` with
 `path = "../nexus/crates/bevy_nexus3d"`, adjusted to your checkout.
 
 ## Composable rigid bodies
@@ -263,6 +263,20 @@ The browser can request the same checkpoints using
 `window.nexusGallery.status()`. The one-time final framebuffer capture is
 reported separately from the selective physics readback.
 
+### Explore the upstream rigid scenes
+
+The catalog includes the portable, single-world rigid scenes from both upstream
+dimension registries. Every route has a matching Cargo example. For instance,
+run the original 63,000-cube `boxes` scene with:
+
+```sh
+cargo run --locked --release -p bevy_nexus3d --features gallery --example boxes
+```
+
+[Many Pyramids](examples/scenes/many_pyramids.rs) contains 80 stacks across
+two banks in one world. [Box Pile](examples/scenes/box_pile.rs) remains the
+separate 4,000-body stress scene.
+
 ### Package the gallery
 
 Install the shader toolchain below, the `wasm32-unknown-unknown` target,
@@ -274,7 +288,8 @@ sh crates/bevy_nexus3d/web/package-gallery.sh dist/nexus-gallery
 python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/nexus-gallery
 ```
 
-Open `http://127.0.0.1:8765/` for all 29 scenes. Search by name or description
+Open `http://127.0.0.1:8765/` for all 46 scenes, including the
+27 portable single-world upstream rigid scenes. Search by name or description
 and filter by category or dimension. Each simulation links back to your
 catalog position and offers a keyboard-accessible scene switcher.
 Each card and player links to its Rust scene module at the packaged Git
@@ -299,9 +314,10 @@ generated gallery paths are preserved. Each scene also has an individual
 Cargo example.
 
 The [gallery previews](web/previews/) are downscaled WebP images from real
-Bevy framebuffer captures. To add a scene, register its route in
-`web/package-gallery.sh`, add its card to `web/gallery-index.html`, and
-put a HUD-free capture at `web/previews/<scene-slug>.webp`. The switcher
+Bevy framebuffer captures. To add a scene, register its standalone
+Cargo example and shared gallery dispatch, add its route in
+`web/package-gallery.sh` and card in `web/gallery-index.html`, and put
+a HUD-free capture at `web/previews/<scene-slug>.webp`. The switcher
 reads names and categories from those catalog cards.
 
 The [public gallery](https://veoveoai.github.io/nexus/) is published from the

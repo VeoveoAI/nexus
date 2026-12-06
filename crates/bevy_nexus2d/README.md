@@ -13,13 +13,13 @@ Add the fork to your app's `Cargo.toml` with the exact Bevy 0.20.1 pin.
 ```toml
 [dependencies]
 bevy = "=0.20.1"
-bevy_nexus2d = { git = "https://github.com/VeoveoAI/nexus.git", rev = "c46fd5552d9d043e8ccd5ff137205d33b06601ef" }
+bevy_nexus2d = { git = "https://github.com/VeoveoAI/nexus.git", branch = "bevy-0.20.1" }
 ```
 
-The app resolves its own `Cargo.lock` and uses the crates.io releases of
+Commit your app’s `Cargo.lock` to retain the resolved Nexus revision. The app uses the crates.io releases of
 `khal` and `vortx`. Before the first build, follow the shader toolchain setup
-below from the root of a Nexus checkout at this revision. For local development,
-replace `git` and `rev` with `path = "../nexus/crates/bevy_nexus2d"`, adjusted to
+below from the root of a Nexus checkout matching the lockfile revision. For local development,
+replace `git` and `branch` with `path = "../nexus/crates/bevy_nexus2d"`, adjusted to
 your checkout.
 
 Add `NexusPhysicsPlugin` after Bevy's render plugins and configure the device
@@ -30,9 +30,17 @@ Create colliders with `NexusCollider::rectangle(half_extents)` or
 The optional `local_translation` and `local_angle` are relative to the body
 origin. Free scenes support deterministic packet order for reserved
 body additions and removals. The first fixed tick seals scenes with
-`NexusFixedJoint` entities, compound bodies, or rigid MPM boundaries. Place particle emission systems in
+`NexusJoint` or `NexusFixedJoint` entities, compound bodies, or rigid MPM boundaries. Place particle emission systems in
 `NexusFixedInput` within `FixedUpdate` and send `NexusParticleBatch` messages
 addressed by emitter entity.
+
+Use a `NexusJoint` on its own entity to connect two body entities with local
+anchors. Choose `NexusJointKind::Fixed`, `::Revolute { limits }`, or
+`::Prismatic { axis, limits }`. Prismatic axes use Bevy’s `Dir2`. Add
+`NexusPhysicsSettings::joint_capacity` for the scene’s total impulse joints.
+The [first slider in Prismatic Joints](examples/scenes/prismatic_joints_2d.rs)
+shows an authored axis and signed travel bounds. For a fixed joint, the simpler
+`NexusFixedJoint` continues to accept two local anchors.
 
 Compound roots can carry an inline collider and own direct `ChildOf`
 entities with `NexusCollider` and a unit-scale local XY `Transform`.
@@ -108,6 +116,12 @@ to reuse it. `NexusCollider` and `NexusColliderShape` implement `Clone`.
 Shared-geometry worlds seal at the first tick. The gallery's
 `collision_geometry` status reports the actual shared packing counts.
 Bevy visual meshes remain independently authored.
+
+The [portable gallery catalog](../bevy_nexus3d/README.md#package-the-gallery)
+includes all 11 upstream single-world planar rigid examples. Run a standalone
+scene with the same gallery feature and its route name. The original
+[Fixed Joints](examples/scenes/fixed_joints_2d.rs) uses 160,000 balls across
+64 grids. Joint Lattice retains the smaller stress fixture.
 
 Browser build and checkout instructions use the same gallery page.
 
