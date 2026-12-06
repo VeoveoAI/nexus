@@ -2,7 +2,7 @@
 
 Upstream: https://github.com/dimforge/nexus
 
-Base revision: `523fe683f1a173b607bde9c219efc8a55f13127b` (Nexus 0.7.0 with the TileLang port).
+Base revision: `5a3ebf40cfbe67a61d1326ac01bf3abba18c8ba2`.
 
 The optional `bevy_nexus3d` and `bevy_nexus2d` workspace crates target
 **Bevy =0.20.1**. Both share Bevy's WebGPU device and queue and use the app's
