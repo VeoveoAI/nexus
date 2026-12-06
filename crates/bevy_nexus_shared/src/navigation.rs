@@ -63,16 +63,17 @@ impl GalleryGrabPointer<'_, '_> {
 }
 
 /// Holds one asynchronous pick or one authored drag across input frames.
+#[derive(Default)]
 pub enum GalleryGrab<P, A> {
+    #[default]
     Idle,
-    Pending { id: u64, projection: P },
-    Held { action: A },
-}
-
-impl<P, A> Default for GalleryGrab<P, A> {
-    fn default() -> Self {
-        Self::Idle
-    }
+    Pending {
+        id: u64,
+        projection: P,
+    },
+    Held {
+        action: A,
+    },
 }
 
 /// Enables extra selected-pose receipts for an explicit grab probe.
