@@ -36,7 +36,7 @@ addressed by emitter entity.
 
 Use a `NexusJoint` on its own entity to connect two body entities with local
 anchors. Choose `NexusJointKind::Fixed`, `::Revolute { limits }`, or
-`::Prismatic { axis, limits }`. Prismatic axes use Bevy’s `Dir2`. Add
+`::Prismatic { axis, limits }`. Prismatic axes use Bevy’s `Dir2`. Set
 `NexusPhysicsSettings::joint_capacity` for the scene’s total impulse joints.
 The [first slider in Prismatic Joints](examples/scenes/prismatic_joints_2d.rs)
 shows an authored axis and signed travel bounds. For a fixed joint, the simpler

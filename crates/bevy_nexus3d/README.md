@@ -178,9 +178,10 @@ pairs. A finite probe can sample four named U bodies with
 `-- --probe-ticks 1,60,240,600`. Add `--sample walls` to observe four
 of the fixed body origins instead. The browser uses the same parameters.
 Set `NexusPhysicsSettings::friction_model` in `NexusFixedInput` to
-change rigid contact friction for that iteration. Box pile and Compound
-colliders begin with Coulomb and switch to Simplified before tick 2,
-matching the upstream viewer.
+change rigid contact friction for that iteration. The registered spatial
+rigid scenes start with Simplified friction as in the pinned upstream viewer.
+Box Pile retains the historical benchmark's Coulomb first step and
+Simplified subsequent steps.
 
 [Pyramid](examples/scenes/pyramid.rs) uses the same friction sequence for the
 upstream 50-layer stack. It reserves 42,926 bodies including the floor and
@@ -200,8 +201,8 @@ cargo run --locked --release -p bevy_nexus3d --features gallery --example pyrami
 
 [Trimesh](examples/scenes/trimesh.rs) drops 14,200 cylinders, boxes, cones,
 capsules, spheres and seeded hulls onto the upstream triangulated
-heightfield. Its fixed reservation is 200,000 pairs. It uses Coulomb
-friction for tick one and Simplified friction from tick two.
+heightfield. Its fixed reservation is 200,000 pairs. It uses Simplified
+friction from the first tick.
 
 ```sh
 cargo run --locked --release -p bevy_nexus3d --features gallery --example trimesh -- --probe-ticks 1,2,3,15,30,60,120,240,300,600
@@ -314,7 +315,8 @@ generated gallery paths are preserved. Each scene also has an individual
 Cargo example.
 
 The [gallery previews](web/previews/) are downscaled WebP images from real
-Bevy framebuffer captures. To add a scene, register its standalone
+Bevy framebuffer captures. A crop can show the contact region while the
+running scene retains its full camera view. To add a scene, register its standalone
 Cargo example and shared gallery dispatch, add its route in
 `web/package-gallery.sh` and card in `web/gallery-index.html`, and put
 a HUD-free capture at `web/previews/<scene-slug>.webp`. The switcher

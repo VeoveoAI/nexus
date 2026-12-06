@@ -330,8 +330,8 @@ iteration. Other settings remain startup configuration. The runtime
 applies the request before stepping rigid contacts, including in coupled
 scenes, without replacing live body state. The core resets contact storage
 and warmstarts when the model changes. Multibody contacts continue using
-Coulomb. Box pile matches the upstream viewer by stepping tick 1 with
-Coulomb and changing to Simplified before tick 2.
+Coulomb. The historical Box Pile benchmark steps tick 1 with Coulomb and
+changes to Simplified before tick 2.
 
 Initially a fixed or dynamic body has one ball or cuboid collider and an optional
 visual. Its initial world pose comes from its authored root `Transform`; body
@@ -650,8 +650,8 @@ the upstream 2.5 m spacing and 1.25 m inset. One shared cube mesh and a
 small palette present the stack. The exact probes name cubes at
 `(layer, row, column)` coordinates `(0, 25, 25)`, `(1, 25, 25)`,
 `(25, 37, 37)` and `(49, 49, 49)` and request GPU body-origin bounds.
-The example preserves the viewer's Coulomb first tick and Simplified
-friction from the second tick. The standard gallery diagnostics and
+The example starts with Simplified friction as in the pinned viewer.
+The standard gallery diagnostics and
 controls apply to both native and WASM builds.
 
 ### Standalone pendulum and prismatic chains
@@ -692,9 +692,8 @@ the first step, and live positions stay on the GPU. The examples reserve
 21 and 132,000 bodies respectively. Pendulum uses the upstream initial
 4,096 collision-pair slots. Prismatic starts with a fixed 36,000-pair
 reservation in Bevy, the capacity reached by the upstream viewer as it
-grows the initial 4,096 slots. The first step uses Coulomb friction and
-the second and later steps use Simplified,
-matching the upstream viewer. Playback, camera controls, exact sampled
+grows the initial 4,096 slots. These examples start with Simplified
+friction as in the pinned viewer. Playback, camera controls, exact sampled
 observations, and presentation diagnostics follow the common gallery path.
 
 Before expanding the gallery, run each example from the public crate API on
