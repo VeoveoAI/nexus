@@ -4,7 +4,7 @@ use crate::common;
 
 use bevy::prelude::*;
 use bevy_nexus3d::{
-    NexusCollider, NexusFixedInput, NexusJoint, NexusJointKind, NexusPhysicsSettings,
+    FrictionModel, NexusCollider, NexusJoint, NexusJointKind, NexusPhysicsSettings,
     NexusPhysicsStatus, NexusRigidBody, NexusVisual, PrismaticJointBuilder,
 };
 
@@ -21,15 +21,12 @@ pub(crate) fn run() -> AppExit {
         "Prismatic Joints (120,000 sliders)",
         NexusPhysicsSettings {
             body_capacity: BODIES as u32,
+            friction_model: FrictionModel::Simplified,
             collision_pair_capacity: 36_000,
             ..default()
         },
     )
     .add_systems(Startup, setup)
-    .add_systems(
-        FixedUpdate,
-        common::match_upstream_friction.in_set(NexusFixedInput),
-    )
     .run()
 }
 

@@ -4,7 +4,7 @@ use crate::common;
 
 use bevy::prelude::*;
 use bevy_nexus3d::{
-    InteractionGroups, NexusCollider, NexusFixedInput, NexusJoint, NexusJointKind,
+    FrictionModel, InteractionGroups, NexusCollider, NexusJoint, NexusJointKind,
     NexusPhysicsSettings, NexusPhysicsStatus, NexusRigidBody, NexusVisual, RevoluteJointBuilder,
 };
 
@@ -18,15 +18,12 @@ pub(crate) fn run() -> AppExit {
         "Multibody Pendulum (20 links)",
         NexusPhysicsSettings {
             body_capacity: (LINKS + 1) as u32,
+            friction_model: FrictionModel::Simplified,
             collision_pair_capacity: 4_096,
             ..default()
         },
     )
     .add_systems(Startup, setup)
-    .add_systems(
-        FixedUpdate,
-        common::match_upstream_friction.in_set(NexusFixedInput),
-    )
     .run()
 }
 

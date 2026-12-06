@@ -728,6 +728,13 @@ IDs for exact observation. New entries use the same fixed clock, inspector
 and controls as existing scenes. The package links to the substantive
 Rust source and qualifies the route with a genuine scene capture.
 
+The pinned upstream viewer runs its first sync before simulating a scene.
+Its spatial registry sets Simplified friction during that sync. The 16
+registered spatial rigid ports therefore initialize Simplified friction and
+have no setup system that writes it on subsequent ticks. Box Pile keeps the
+separate historical stress fixture's Coulomb first step and Simplified
+subsequent steps. Material-point examples keep their own settings.
+
 Many Pyramids starts with 429,600 pair candidates across both banks and
 exhausted the default Topo-GC rounds at tick 1 in Chrome. This scene opts
 into the same independent round floor as Pyramid while retaining its

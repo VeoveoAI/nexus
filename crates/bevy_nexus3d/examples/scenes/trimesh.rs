@@ -7,8 +7,8 @@ use crate::{
 
 use bevy::prelude::*;
 use bevy_nexus3d::{
-    FrictionModel, NexusCollider, NexusCollisionGeometry, NexusFixedInput, NexusPhysicsSettings,
-    NexusPhysicsStatus, NexusRigidBody, NexusVisual,
+    FrictionModel, NexusCollider, NexusCollisionGeometry, NexusPhysicsSettings, NexusPhysicsStatus,
+    NexusRigidBody, NexusVisual,
 };
 use nexus_rbd3d::{
     math::Vector,
@@ -24,16 +24,12 @@ pub(crate) fn run() -> AppExit {
         NexusPhysicsSettings {
             body_capacity: 14_201,
             collision_pair_capacity: 200_000,
-            friction_model: FrictionModel::Coulomb,
+            friction_model: FrictionModel::Simplified,
             observe_body_bounds: true,
             ..default()
         },
     )
     .add_systems(Startup, setup)
-    .add_systems(
-        FixedUpdate,
-        common::match_upstream_friction.in_set(NexusFixedInput),
-    )
     .run()
 }
 

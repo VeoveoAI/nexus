@@ -2,7 +2,7 @@
 //! The shared Bevy setup is in [rigid/bin.rs](../rigid/bin.rs).
 
 use bevy::prelude::*;
-use bevy_nexus3d::NexusPhysicsSettings;
+use bevy_nexus3d::{FrictionModel, NexusPhysicsSettings};
 
 use crate::rigid_bin::{self, Bin, BodyShape};
 
@@ -17,6 +17,7 @@ pub(crate) fn run() -> AppExit {
             walls_first: false,
             settings: || NexusPhysicsSettings {
                 body_capacity: 63_005,
+                friction_model: FrictionModel::Simplified,
                 collision_pair_capacity: 400_000,
                 observe_body_bounds: true,
                 ..default()

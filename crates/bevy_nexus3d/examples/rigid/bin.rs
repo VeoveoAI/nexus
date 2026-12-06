@@ -2,8 +2,7 @@
 
 use bevy::prelude::*;
 use bevy_nexus3d::{
-    NexusCollider, NexusFixedInput, NexusPhysicsSettings, NexusPhysicsStatus, NexusRigidBody,
-    NexusVisual,
+    NexusCollider, NexusPhysicsSettings, NexusPhysicsStatus, NexusRigidBody, NexusVisual,
 };
 
 use crate::common;
@@ -63,10 +62,6 @@ pub(crate) fn run(title: &'static str, bin: Bin) -> AppExit {
     common::app(title, (bin.settings)())
         .insert_resource(bin)
         .add_systems(Startup, setup)
-        .add_systems(
-            FixedUpdate,
-            common::match_upstream_friction.in_set(NexusFixedInput),
-        )
         .run()
 }
 

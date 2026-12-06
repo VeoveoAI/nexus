@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use bevy_nexus3d::{
-    NexusCollider, NexusFixedInput, NexusPhysicsSettings, NexusPhysicsStatus, NexusRigidBody,
+    FrictionModel, NexusCollider, NexusPhysicsSettings, NexusPhysicsStatus, NexusRigidBody,
     NexusVisual,
 };
 
@@ -16,16 +16,13 @@ pub(crate) fn run() -> AppExit {
         "Keva Tower",
         NexusPhysicsSettings {
             body_capacity: BODIES,
+            friction_model: FrictionModel::Simplified,
             collision_pair_capacity: 350_000,
             observe_body_bounds: true,
             ..default()
         },
     )
     .add_systems(Startup, setup)
-    .add_systems(
-        FixedUpdate,
-        common::match_upstream_friction.in_set(NexusFixedInput),
-    )
     .run()
 }
 

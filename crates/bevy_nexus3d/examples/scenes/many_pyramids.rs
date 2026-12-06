@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use bevy_nexus3d::{
-    NexusCollider, NexusFixedInput, NexusPhysicsSettings, NexusPhysicsStatus, NexusRigidBody,
+    FrictionModel, NexusCollider, NexusPhysicsSettings, NexusPhysicsStatus, NexusRigidBody,
     NexusVisual,
 };
 
@@ -17,6 +17,7 @@ pub(crate) fn run() -> AppExit {
         "Many Pyramids",
         NexusPhysicsSettings {
             body_capacity: BODIES as u32,
+            friction_model: FrictionModel::Simplified,
             collision_pair_capacity: 600_000,
             solver_coloring_round_floor: Some(128),
             observe_body_bounds: true,
@@ -24,10 +25,6 @@ pub(crate) fn run() -> AppExit {
         },
     )
     .add_systems(Startup, setup)
-    .add_systems(
-        FixedUpdate,
-        common::match_upstream_friction.in_set(NexusFixedInput),
-    )
     .run()
 }
 

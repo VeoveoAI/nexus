@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use bevy_nexus3d::{
-    FixedJointBuilder, NexusCollider, NexusFixedInput, NexusJoint, NexusJointKind,
+    FixedJointBuilder, FrictionModel, NexusCollider, NexusJoint, NexusJointKind,
     NexusPhysicsSettings, NexusPhysicsStatus, NexusRigidBody, NexusVisual,
 };
 
@@ -17,15 +17,12 @@ pub(crate) fn run() -> AppExit {
         "Fixed Joints",
         NexusPhysicsSettings {
             body_capacity: BODIES as u32,
+            friction_model: FrictionModel::Simplified,
             collision_pair_capacity: 240_000,
             ..default()
         },
     )
     .add_systems(Startup, setup)
-    .add_systems(
-        FixedUpdate,
-        common::match_upstream_friction.in_set(NexusFixedInput),
-    )
     .run()
 }
 

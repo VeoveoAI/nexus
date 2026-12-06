@@ -64,7 +64,7 @@ struct Example {
 pub struct Inspect(pub Vec<Entity>, EntityHashMap<&'static str>);
 
 impl Inspect {
-    #[allow(dead_code)] // Only examples that name specific joint endpoints call this.
+    #[allow(dead_code)] // Some standalone examples do not name sampled bodies.
     pub fn name(&mut self, entity: Entity, name: &'static str) {
         self.0.push(entity);
         self.1.insert(entity, name);
@@ -149,11 +149,14 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
     app
 }
 
-#[allow(dead_code)] // Shared by examples that follow the 3D viewer's contact mode.
-pub fn match_upstream_friction(mut tick: Local<u64>, mut settings: ResMut<NexusPhysicsSettings>) {
+#[allow(dead_code)] // Only the historical Box Pile benchmark uses this sequence.
+pub fn match_legacy_box_pile_friction(
+    mut tick: Local<u64>,
+    mut settings: ResMut<NexusPhysicsSettings>,
+) {
     *tick += 1;
     if *tick == 2 {
-        // The upstream viewer switches friction during sync after its first step.
+        // Retain the established first-step friction sequence for Box Pile.
         settings.friction_model = FrictionModel::Simplified;
     }
 }
