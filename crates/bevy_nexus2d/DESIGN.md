@@ -151,3 +151,11 @@ identify representative bodies and connected pairs. Reservations include
 fixed pair-storage headroom where measured demand requires it. Native and
 browser launches share each scene's authoring systems and the standard
 gallery controls, diagnostics, and pointer-grab plugin.
+
+Large starting contact graphs can require more Topo-GC search rounds than
+the reserved solver palette. Planar settings expose the same optional
+`solver_coloring_round_floor` as the spatial adapter, sampled at startup.
+The ordinary budget and palette allocation are preserved by default. The
+Pyramid scene opts in because its first fixed tick begins with 160,000 pair
+candidates and exhausted the default search budget in Chrome. The shared
+diagnostics report the configured palette and actual scheduled rounds.

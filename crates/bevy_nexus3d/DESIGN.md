@@ -727,3 +727,8 @@ retain authored impulse or multibody constraints and keep real endpoint
 IDs for exact observation. New entries use the same fixed clock, inspector
 and controls as existing scenes. The package links to the substantive
 Rust source and qualifies the route with a genuine scene capture.
+
+Many Pyramids starts with 429,600 pair candidates across both banks and
+exhausted the default Topo-GC rounds at tick 1 in Chrome. This scene opts
+into the same independent round floor as Pyramid while retaining its
+declared pair and solver palette reservations.

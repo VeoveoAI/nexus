@@ -18,6 +18,7 @@ pub(crate) fn run() -> AppExit {
         NexusPhysicsSettings {
             body_capacity: BODIES as u32,
             collision_pair_capacity: 600_000,
+            solver_coloring_round_floor: Some(128),
             observe_body_bounds: true,
             ..default()
         },

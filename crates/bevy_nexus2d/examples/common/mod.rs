@@ -14,7 +14,8 @@ use bevy::{
 };
 use bevy_nexus_shared::{
     gallery::{
-        GalleryDiagnostics, GalleryDiagnosticsPlugin, GrabStats, ObservationStats, PhysicsStats,
+        ColoringStats, GalleryDiagnostics, GalleryDiagnosticsPlugin, GrabStats, ObservationStats,
+        PhysicsStats,
     },
     navigation::{
         GalleryGrabGesture, GalleryGrabProbe, GalleryNavigationPlugin, GalleryPlayback,
@@ -261,7 +262,13 @@ fn report(
         mpm_solver_substeps: ui.settings.mpm.as_ref().map(|settings| settings.substeps),
         body_reservation: ui.settings.body_capacity,
         configured_pair_capacity: ui.settings.collision_pair_capacity,
-        coloring: None,
+        coloring: progress
+            .coloring_round_budget
+            .map(|scheduled_round_budget| ColoringStats {
+                color_reservation: ui.settings.solver_colors,
+                round_floor: ui.settings.solver_coloring_round_floor,
+                scheduled_round_budget,
+            }),
         particle_reservation: ui
             .settings
             .mpm

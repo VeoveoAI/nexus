@@ -300,6 +300,8 @@ pub struct NexusPhysicsSettings {
     pub joint_capacity: u32,
     pub collision_pair_capacity: u32,
     pub solver_colors: u32,
+    /// Optional minimum Topo-GC round budget, independent of the color reservation.
+    pub solver_coloring_round_floor: Option<u32>,
     pub substeps: u32,
     pub pending_ticks: usize,
     pub gravity: Vec2,
@@ -315,6 +317,7 @@ impl Default for NexusPhysicsSettings {
             joint_capacity: 128,
             collision_pair_capacity: 8192,
             solver_colors: 16,
+            solver_coloring_round_floor: None,
             substeps: 4,
             pending_ticks: 32,
             gravity: Vec2::new(0.0, -9.81),
@@ -364,6 +367,8 @@ pub struct NexusPhysicsProgress {
     pub encode_submit_cpu_ms: f64,
     /// Host elapsed time for the latest submitted tick, including topology work.
     pub last_cpu_step_ms: Option<f64>,
+    /// Scheduled Topo-GC rounds for the latest tick if it used rigid contact coloring.
+    pub coloring_round_budget: Option<u32>,
     #[cfg(feature = "gpu-timing")]
     pub gpu_step: Option<NexusGpuStepTiming>,
     pub latest_observation: Option<NexusPhysicsObservation>,
@@ -1096,6 +1101,7 @@ fn initialize(
         .rbd_resize_policy(RbdResizePolicy::Fixed);
     capacities.rbd.solver_colors_resize_policy = RbdResizePolicy::Fixed;
     capacities.rbd.solver_colors = settings.solver_colors;
+    capacities.rbd.solver_coloring_round_floor = settings.solver_coloring_round_floor;
     if let Some(mpm) = &settings.mpm {
         if mpm.particle_capacity == 0
             || mpm.grid_capacity == 0
@@ -1679,6 +1685,11 @@ impl Runtime {
         self.render_tag_edits.extend(visual_deltas.keys().copied());
         bridge.visual_slots.extend(visual_deltas);
         bridge.progress.submitted_tick = self.tick;
+        bridge.progress.coloring_round_budget = if self.slots.entities.is_empty() {
+            None
+        } else {
+            self.state.run_stats.coloring_round_budget
+        };
         bridge.progress.active_bodies = self.slots.entities.len();
         bridge.progress.active_colliders = self
             .state
