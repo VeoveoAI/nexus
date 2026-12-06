@@ -120,3 +120,33 @@ the terrain trough and endpoints. Pan and zoom remain available for
 inspecting contacts. The default box, capsule, hull and ball observations sample
 `(column, row)` coordinates `(50, 0)`, `(51, 1)`, `(49, 2)` and `(52, 3)`.
 Planar and spatial grabbing share the [selection and fixed-step interaction contract](../bevy_nexus3d/DESIGN.md#opt-in-gpu-picking-and-point-springs).
+
+## Portable rigid-body catalog
+
+The planar gallery covers the 11 single-world rigid scenes from
+[`all_examples2.rs`](../examples2d/all_examples2.rs) at upstream
+`5a3ebf40cfbe67a61d1326ac01bf3abba18c8ba2`. The Balls, Boxes, Boxes & balls,
+Pyramid, Primitives, Spherical Joints, Prismatic Joints and Fixed Joints
+examples add to the existing Dynamic insertion, Compound and Polyline routes.
+The existing Joint Lattice remains a separate example from the upstream
+stress registry. Fixed Joints authors the ordinary upstream array of 64
+50-by-50 grids rather than the 64-by-64 stress lattice.
+
+Apps author ordinary immutable `NexusJoint` components with two remappable
+Bevy entities, planar local anchors, and a typed fixed, revolute or prismatic
+joint. Revolute and prismatic joints support optional limits. A planar revolute joint supplies the upstream
+“Spherical Joints” grid constraint. One joint entity describes one impulse
+joint. `NexusFixedJoint` continues to author a fixed joint with two local
+anchors. Joint components are normalized to one descriptor at the first
+fixed boundary. Missing endpoints, a joint to itself, two joint components on one entity,
+and invalid anchors, axes or limits fail before GPU topology is committed.
+As with body topology, an unchanged replacement or a transient command
+coalesces within one fixed boundary.
+
+Each example retains the upstream iteration order, world-space transforms,
+local anchors, shape generators and launch settings, and reuses actual
+Bevy geometry and material handles across the population. Exact checkpoints
+identify representative bodies and connected pairs. Reservations include
+fixed pair-storage headroom where measured demand requires it. Native and
+browser launches share each scene's authoring systems and the standard
+gallery controls, diagnostics, and pointer-grab plugin.

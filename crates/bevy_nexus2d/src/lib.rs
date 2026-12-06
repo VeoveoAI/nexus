@@ -27,7 +27,10 @@ use khal::backend::{DeviceValue, GpuBackend, GpuBuffer, webgpu::WebGpu};
 use nexus2d::{
     mpm::solver::{BoundaryCondition, MAX_COLLISION_BODIES, SimulationParams},
     prelude::{BuiltInNexusPipeline, NexusCapacities, NexusPipelineMask, NexusState, RbdCoupling},
-    rapier::prelude::{Collider, ColliderBuilder, FixedJointBuilder, RigidBody, RigidBodyBuilder},
+    rapier::prelude::{
+        Collider, ColliderBuilder, FixedJointBuilder, GenericJoint, PrismaticJointBuilder,
+        RevoluteJointBuilder, RigidBody, RigidBodyBuilder,
+    },
     rbd::{
         math::Pose,
         pipeline::{RbdCapacities, RbdResizePolicy, RbdState},
@@ -153,6 +156,82 @@ pub struct NexusInitialVelocity {
     pub angular: f32,
 }
 
+/// A supported impulse constraint between two planar bodies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NexusJointKind {
+    Fixed,
+    Revolute {
+        /// Optional angular travel in radians, in increasing order.
+        limits: Option<[f32; 2]>,
+    },
+    Prismatic {
+        /// Slide axis in both bodies' local frames. The adapter normalizes it.
+        axis: Vec2,
+        /// Optional signed travel in world units, in increasing order.
+        limits: Option<[f32; 2]>,
+    },
+}
+
+/// An immutable impulse joint authored with the scene before the first tick.
+/// Each anchor is expressed in its corresponding body's local frame.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[component(immutable)]
+pub struct NexusJoint {
+    #[entities]
+    pub parent: Entity,
+    #[entities]
+    pub child: Entity,
+    pub anchor_parent: Vec2,
+    pub anchor_child: Vec2,
+    pub kind: NexusJointKind,
+}
+
+impl NexusJoint {
+    fn descriptor(self) -> Result<GenericJoint, &'static str> {
+        if !self.anchor_parent.is_finite() || !self.anchor_child.is_finite() {
+            return Err("anchors must be finite");
+        }
+
+        let mut joint: GenericJoint = match self.kind {
+            NexusJointKind::Fixed => FixedJointBuilder::new().into(),
+            NexusJointKind::Revolute { limits } => {
+                let mut builder = RevoluteJointBuilder::new();
+                if let Some(limits) = limits {
+                    validate_joint_limits(limits)?;
+                    builder = builder.limits(limits);
+                }
+                builder.into()
+            }
+            NexusJointKind::Prismatic { axis, limits } => {
+                let axis = if axis.is_normalized() {
+                    axis
+                } else {
+                    axis.try_normalize()
+                        .ok_or("slide axis must be finite and nonzero")?
+                };
+                let mut builder = PrismaticJointBuilder::new(axis);
+                if let Some(limits) = limits {
+                    validate_joint_limits(limits)?;
+                    builder = builder.limits(limits);
+                }
+                builder.into()
+            }
+        };
+        joint.set_local_anchor1(self.anchor_parent);
+        joint.set_local_anchor2(self.anchor_child);
+        Ok(joint)
+    }
+}
+
+fn validate_joint_limits([minimum, maximum]: [f32; 2]) -> Result<(), &'static str> {
+    if minimum.is_finite() && maximum.is_finite() && minimum <= maximum {
+        Ok(())
+    } else {
+        Err("limits must be finite and in increasing order")
+    }
+}
+
+/// Fixed impulse joint expressed with just two entities and local anchors.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 #[component(immutable)]
 pub struct NexusFixedJoint {
@@ -162,6 +241,18 @@ pub struct NexusFixedJoint {
     pub second: Entity,
     pub anchor_first: Vec2,
     pub anchor_second: Vec2,
+}
+
+impl From<NexusFixedJoint> for NexusJoint {
+    fn from(joint: NexusFixedJoint) -> Self {
+        Self {
+            parent: joint.first,
+            child: joint.second,
+            anchor_parent: joint.anchor_first,
+            anchor_child: joint.anchor_second,
+            kind: NexusJointKind::Fixed,
+        }
+    }
 }
 
 #[derive(Component)]
@@ -371,7 +462,7 @@ struct Tick {
 
 struct Scene {
     bodies: Vec<Body>,
-    joints: Vec<NexusFixedJoint>,
+    joints: Vec<(Entity, NexusJoint)>,
 }
 
 #[derive(Default)]
@@ -425,13 +516,20 @@ struct AuthoredTopology {
     dirty_collider_children: EntityHashSet,
     replaced_child_transforms: EntityHashSet,
     collider_children: EntityHashMap<(Entity, ChildCollider)>,
+    dirty_joint_order: Vec<Entity>,
     dirty_joints: EntityHashSet,
     bodies: EntityHashMap<BodyTopology>,
-    joints: EntityHashMap<NexusFixedJoint>,
+    joints: EntityHashMap<NexusJoint>,
     sealed: bool,
 }
 
 impl AuthoredTopology {
+    fn mark_joint(&mut self, entity: Entity) {
+        if self.dirty_joints.insert(entity) {
+            self.dirty_joint_order.push(entity);
+        }
+    }
+
     fn mark_body(&mut self, entity: Entity) {
         if self.dirty_bodies.insert(entity) {
             self.dirty_body_order.push(entity);
@@ -483,16 +581,10 @@ fn install_input(app: &mut App) {
         .add_observer(collider_removed::<ChildOf>)
         .add_observer(collider_inserted::<Transform>)
         .add_observer(collider_removed::<Transform>)
-        .add_observer(
-            |event: On<Insert<NexusFixedJoint>>, mut topology: ResMut<AuthoredTopology>| {
-                topology.dirty_joints.insert(event.entity);
-            },
-        )
-        .add_observer(
-            |event: On<Remove<NexusFixedJoint>>, mut topology: ResMut<AuthoredTopology>| {
-                topology.dirty_joints.insert(event.entity);
-            },
-        )
+        .add_observer(joint_inserted::<NexusFixedJoint>)
+        .add_observer(joint_removed::<NexusFixedJoint>)
+        .add_observer(joint_inserted::<NexusJoint>)
+        .add_observer(joint_removed::<NexusJoint>)
         .configure_sets(FixedUpdate, NexusFixedInput.run_if(can_author))
         .add_systems(FixedPostUpdate, seal);
 }
@@ -502,6 +594,14 @@ pub fn nexus_wgpu_settings() -> WgpuSettings {
         priority: WgpuSettingsPriority::Functionality,
         ..default()
     }
+}
+
+fn joint_inserted<C: Component>(event: On<Insert<C>>, mut topology: ResMut<AuthoredTopology>) {
+    topology.mark_joint(event.entity);
+}
+
+fn joint_removed<C: Component>(event: On<Remove<C>>, mut topology: ResMut<AuthoredTopology>) {
+    topology.mark_joint(event.entity);
 }
 
 fn body_inserted<C: Component>(
@@ -599,11 +699,23 @@ type ColliderChildren<'w, 's> = Query<
     Without<NexusRigidBody>,
 >;
 
+type JointEntities = Or<(With<NexusJoint>, With<NexusFixedJoint>)>;
+type Joints<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        Option<&'static NexusJoint>,
+        Option<&'static NexusFixedJoint>,
+    ),
+    JointEntities,
+>;
+
 #[derive(SystemParam)]
 struct Authored<'w, 's> {
     bodies: Bodies<'w, 's>,
     children: ColliderChildren<'w, 's>,
-    joints: Query<'w, 's, (Entity, &'static NexusFixedJoint)>,
+    joints: Joints<'w, 's>,
     emitters: Query<'w, 's, (), With<NexusParticleEmitter>>,
     batches: ResMut<'w, Messages<NexusParticleBatch>>,
     springs: Query<'w, 's, &'static NexusPointSpring>,
@@ -611,6 +723,17 @@ struct Authored<'w, 's> {
 }
 
 impl Authored<'_, '_> {
+    fn joint(&self, entity: Entity) -> Result<Option<NexusJoint>, String> {
+        match self.joints.get(entity) {
+            Ok((_, Some(_), Some(_))) => Err(format!(
+                "Nexus planar joint {entity} has both NexusJoint and NexusFixedJoint"
+            )),
+            Ok((_, Some(joint), None)) => Ok(Some(*joint)),
+            Ok((_, None, Some(joint))) => Ok(Some((*joint).into())),
+            _ => Ok(None),
+        }
+    }
+
     fn child(&self, entity: Entity) -> Option<(Entity, ChildCollider)> {
         let (collider, transform, relation) = self.children.get(entity).ok()?;
         Some((
@@ -717,14 +840,23 @@ fn seal(
                 .iter()
                 .map(|body| (body.entity, body.topology.clone())),
         );
-        let joints: Vec<_> = authored
+        let preexisting = authored
             .joints
             .iter()
-            .map(|(entity, joint)| {
-                topology.joints.insert(entity, *joint);
-                *joint
-            })
-            .collect();
+            .map(|(entity, ..)| entity)
+            .filter(|entity| !topology.dirty_joints.contains(entity));
+        let mut joints = Vec::with_capacity(topology.dirty_joint_order.len());
+        for entity in preexisting.chain(topology.dirty_joint_order.iter().copied()) {
+            match authored.joint(entity) {
+                Ok(Some(joint)) => joints.push((entity, joint)),
+                Ok(None) => {}
+                Err(error) => {
+                    bridge.progress.error = Some(error);
+                    return;
+                }
+            }
+        }
+        topology.joints.extend(joints.iter().copied());
         topology.sealed = !joints.is_empty()
             || bodies
                 .iter()
@@ -799,6 +931,7 @@ fn seal(
     });
     topology.dirty_body_order.clear();
     topology.dirty_bodies.clear();
+    topology.dirty_joint_order.clear();
     topology.dirty_joints.clear();
 }
 
@@ -806,13 +939,12 @@ fn collect_body_edits(
     topology: &mut AuthoredTopology,
     authored: &Authored,
 ) -> Result<BodyEdits, String> {
-    if let Some(entity) = topology.dirty_joints.iter().copied().find(|&entity| {
-        let current = authored.joints.get(entity).ok().map(|(_, joint)| joint);
-        topology.joints.get(&entity) != current
-    }) {
-        return Err(format!(
-            "Nexus planar joint {entity} must be authored before tick 1"
-        ));
+    for &entity in &topology.dirty_joint_order {
+        if topology.joints.get(&entity) != authored.joint(entity)?.as_ref() {
+            return Err(format!(
+                "Nexus planar joint {entity} must be authored before tick 1"
+            ));
+        }
     }
 
     let mut edits = BodyEdits::default();
@@ -1301,24 +1433,20 @@ impl Runtime {
             ids.insert(body.entity, (handle, body.topology.kind));
         }
         let authored_joints = scene.joints.len();
-        for joint in scene.joints {
+        for (entity, joint) in scene.joints {
             let Some((&(first, _), &(second, _))) = ids
-                .get(&joint.first)
-                .zip(ids.get(&joint.second))
+                .get(&joint.parent)
+                .zip(ids.get(&joint.child))
                 .filter(|(a, b)| a.0 != b.0)
             else {
-                return Err("Nexus planar fixed joint requires two distinct live bodies".into());
+                return Err(format!(
+                    "Nexus planar joint {entity} requires two distinct live bodies"
+                ));
             };
-            if !joint.anchor_first.is_finite() || !joint.anchor_second.is_finite() {
-                return Err("Nexus planar joint anchors must be finite".into());
-            }
-            self.state.insert_impulse_joint(
-                first,
-                second,
-                FixedJointBuilder::new()
-                    .local_anchor1(joint.anchor_first)
-                    .local_anchor2(joint.anchor_second),
-            );
+            let data = joint
+                .descriptor()
+                .map_err(|reason| format!("invalid Nexus planar joint {entity}: {reason}"))?;
+            self.state.insert_impulse_joint(first, second, data);
         }
         self.state.set_rbd_timestep(dt, settings.substeps);
         self.state
@@ -1806,6 +1934,104 @@ mod tests {
         assert!(bridge.progress.error.is_none());
         assert_eq!(bridge.sealed, 2);
         assert!(bridge.deck[1].scene.is_none());
+    }
+
+    #[test]
+    fn typed_joint_descriptors_preserve_anchors_axes_and_limits() {
+        let mut joint = NexusJoint {
+            parent: Entity::PLACEHOLDER,
+            child: Entity::PLACEHOLDER,
+            anchor_parent: Vec2::new(2.0, 3.0),
+            anchor_child: Vec2::new(-4.0, 5.0),
+            kind: NexusJointKind::Prismatic {
+                axis: Vec2::new(-2.0, 2.0),
+                limits: Some([-1.5, 1.5]),
+            },
+        };
+        let data = joint.descriptor().unwrap();
+        let expected: GenericJoint = PrismaticJointBuilder::new(Vec2::new(-1.0, 1.0).normalize())
+            .local_anchor1(joint.anchor_parent)
+            .local_anchor2(joint.anchor_child)
+            .limits([-1.5, 1.5])
+            .into();
+        assert_eq!(data, expected);
+
+        joint.kind = NexusJointKind::Prismatic {
+            axis: Vec2::ZERO,
+            limits: None,
+        };
+        assert!(joint.descriptor().is_err());
+        joint.kind = NexusJointKind::Revolute {
+            limits: Some([0.2, -0.2]),
+        };
+        assert!(joint.descriptor().is_err());
+        joint.kind = NexusJointKind::Revolute {
+            limits: Some([-0.2, 0.2]),
+        };
+        assert!(joint.descriptor().is_ok());
+        joint.anchor_child = Vec2::splat(f32::NAN);
+        assert!(joint.descriptor().is_err());
+    }
+
+    #[test]
+    fn planar_joint_input_keeps_spawn_order_and_checks_only_effective_edits() {
+        let mut app = app(20, 10);
+        let bodies: Vec<_> = (0..3)
+            .map(|_| {
+                app.world_mut()
+                    .spawn((NexusRigidBody::Dynamic, NexusCollider::ball(0.4)))
+                    .id()
+            })
+            .collect();
+        let hinge = NexusJoint {
+            parent: bodies[0],
+            child: bodies[1],
+            anchor_parent: Vec2::ZERO,
+            anchor_child: Vec2::Y,
+            kind: NexusJointKind::Revolute { limits: None },
+        };
+        let hinge_entity = app.world_mut().spawn(hinge).id();
+        let weld = NexusFixedJoint {
+            first: bodies[1],
+            second: bodies[2],
+            anchor_first: Vec2::ZERO,
+            anchor_second: Vec2::X,
+        };
+        let weld_entity = app.world_mut().spawn(weld).id();
+        app.update();
+        let status = app.world().resource::<NexusPhysicsStatus>().clone();
+        {
+            let bridge = status.0.lock().unwrap();
+            assert_eq!(bridge.sealed, 2);
+            assert_eq!(
+                bridge.deck[0].scene.as_ref().unwrap().joints,
+                [(hinge_entity, hinge), (weld_entity, weld.into())]
+            );
+            assert!(bridge.deck[1].scene.is_none());
+        }
+
+        let mut entity = app.world_mut().entity_mut(weld_entity);
+        entity
+            .remove::<NexusFixedJoint>()
+            .insert(NexusJoint::from(weld));
+        app.update();
+        assert!(status.0.lock().unwrap().progress.error.is_none());
+
+        app.world_mut().entity_mut(hinge_entity).insert(NexusJoint {
+            anchor_child: Vec2::X,
+            ..hinge
+        });
+        app.update();
+        let bridge = status.0.lock().unwrap();
+        assert_eq!(bridge.sealed, 4);
+        assert!(
+            bridge
+                .progress
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("must be authored before tick 1")
+        );
     }
 
     #[test]

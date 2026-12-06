@@ -703,3 +703,27 @@ upstream reference run, recording numerical tolerances and native and Chrome
 results separately. Exercise the installation from a clean consuming project.
 If an example needs private solver access or a gallery-only workaround, fix the
 public API and rerun the examples that share it.
+
+### Portable rigid-body catalog
+
+The gallery covers the 16 single-world rigid scenes from
+[`all_examples3.rs`](../examples3d/all_examples3.rs) at upstream
+`5a3ebf40cfbe67a61d1326ac01bf3abba18c8ba2` and the corresponding
+[11 planar scenes](../bevy_nexus2d/DESIGN.md#portable-rigid-body-catalog).
+The spatial additions are Balls, Boxes, Boxes & balls, Primitives, Many
+Pyramids, Keva Tower, Spherical Joints, Fixed Joints, and Revolute Joints.
+Joints, Prismatic Joints, Multibody Pendulum, Compound Colliders, Dynamic
+Insertion, Pyramid, and Trimesh retain their existing public routes.
+Box Pile remains a separate example from the upstream stress registry.
+Native importers, multi-world batched examples, TileLang comparison and
+other stress registry entries are outside this catalog.
+
+The gallery authors the original single-world populations, shape seed,
+local collider geometry, rigid-body origins, joint graphs, and initialization
+order through the public Bevy components. GPU poses position standard
+Bevy meshes through the existing Nexus presentation. Shared procedural
+meshes and collider descriptors keep per-object data compact. Joint scenes
+retain authored impulse or multibody constraints and keep real endpoint
+IDs for exact observation. New entries use the same fixed clock, inspector
+and controls as existing scenes. The package links to the substantive
+Rust source and qualifies the route with a genuine scene capture.
