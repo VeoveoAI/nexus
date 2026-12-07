@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Browse 48 interactive WebGPU physics examples for Nexus and Bevy 0.20.1.">
+<meta name="description" content="Browse 50 interactive WebGPU physics examples for Nexus and Bevy 0.20.1.">
 <title>Nexus physics examples · Bevy 0.20.1</title>
 <link rel="stylesheet" href="./gallery.css">
 <script type="module" src="./gallery-nav.mjs"></script>
@@ -13,7 +13,7 @@
 <header class="gallery-bar">
     <div class="shell bar-content">
         <a class="wordmark" href="./" aria-label="Nexus physics examples">Nexus <span>for Bevy</span></a>
-        <a class="bar-link" href="#examples">Browse 48 examples <span aria-hidden="true">↓</span></a>
+        <a class="bar-link" href="#examples">Browse 50 examples <span aria-hidden="true">↓</span></a>
     </div>
 </header>
 <main class="shell">
@@ -55,7 +55,7 @@
                 <button type="button" data-filter="dimension" value="3d" aria-pressed="false">3D</button>
             </div>
         </div>
-        <p id="example-count" class="result-count" role="status">48 examples</p>
+        <p id="example-count" class="result-count" role="status">50 examples</p>
         <div id="example-groups">
             <section class="example-group" data-category="rigid" aria-labelledby="rigid">
                 <h3 id="rigid">Rigid bodies</h3>
@@ -530,6 +530,26 @@
             <section class="example-group" data-category="stress" aria-labelledby="stress">
                 <h3 id="stress">Stress tests</h3>
                 <ul class="card-grid">
+                    <li>
+                        <a class="scene-card" href="ragdolls-on-cloth/" data-scene-link="ragdolls-on-cloth" data-dimension="3d">
+                            <img src="./previews/ragdolls-on-cloth.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Ragdolls on cloth (24k)</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Drop 1,440 articulated characters onto a cloth of pinned plates.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source ragdolls-on-cloth -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="wrecking-ball-4k/" data-scene-link="wrecking-ball-4k" data-dimension="2d">
+                            <img src="./previews/wrecking-ball-4k.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Wrecking ball (4k)</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Launch a heavy block into a staggered wall of 4,000 bricks.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source wrecking-ball-4k -->
+                    </li>
                     <li>
                         <a class="scene-card" href="box-pile/" data-scene-link="box-pile" data-dimension="3d">
                             <img src="./previews/box-pile.webp" width="800" height="520" alt="" loading="lazy" decoding="async">

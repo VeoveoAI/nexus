@@ -804,3 +804,32 @@ environment for named observations. The HUD and exact receipts identify
 the number of active environments and the environment being inspected.
 The optional Pyramid floor probe replaces the final sampled apex with that
 environment's fixed floor while retaining the ordinary four-body selection.
+
+### Spatial stress gallery
+
+The stress examples share the pinned upstream renderer-independent scene
+recipes and collision class assignment. The Bevy examples author public
+rigid-body, collider, initial-velocity and entity-based impulse joint
+components. They retain body and joint order, full collider widths,
+normalized initial rotations, Z-up gravity of −10 and the square-root
+friction coefficients with Multiply combination. Running from startup
+starts with Coulomb on tick 1 and applies the viewer's Simplified setting
+from tick 2. Bevy builds reusable meshes and materials for the same local
+shapes and uses the standard gallery controls.
+
+Ragdolls on Cloth (24k) authors one floor, 9,216 plates and 1,440 seeded
+ten-part ragdolls. The plates use 18,240 spherical impulse joints, with
+four pinned corners. Each ragdoll adds nine spherical impulse joints
+with anchors expressed in each part's local frame. The original round-robin
+collision classes exclude jointed neighbors using masks, including their
+effects on other members of a class. Exact checkpoints identify a pin,
+center plate and one ragdoll's torso and head. A supplemental selection
+observes both outer pins and adjacent center plates.
+
+Stress examples use fixed pair and color reservations against an independent
+adaptive upstream witness. Physical failures remain visible and a reservation
+above the shared device's pair limit fails before GPU allocation. A single
+environment can opt into the same skipped-contact interval check as batched
+worlds. It extends the existing compact health receipt by 16 bytes and uses
+the same GPU step audit dispatch. The check skips inert contacts and works
+alongside the articulated-contact capacity audit when that audit is active.

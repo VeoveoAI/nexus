@@ -1,7 +1,7 @@
 //! Pieces shared by several stress scenes.
 
 use super::builder::Scene;
-use rapier3d::prelude::*;
+use nexus3d::rapier::prelude::*;
 
 /// A ground slab sized to hold `extent` meters of content, its top face at z = 0.5.
 pub fn ground(s: &mut Scene, extent: f32) -> usize {

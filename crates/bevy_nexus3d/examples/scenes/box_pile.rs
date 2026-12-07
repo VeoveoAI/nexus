@@ -24,7 +24,7 @@ pub(crate) fn run() -> AppExit {
     app.add_systems(Startup, setup)
         .add_systems(
             FixedUpdate,
-            common::match_legacy_box_pile_friction.in_set(NexusFixedInput),
+            common::apply_stress_viewer_friction.in_set(NexusFixedInput),
         )
         .run()
 }

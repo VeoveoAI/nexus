@@ -73,24 +73,35 @@ impl ContactAudit {
         converged: &wgpu::Buffer,
         health: &wgpu::Buffer,
         buckets: &wgpu::Buffer,
+        multibody: Option<(&wgpu::Buffer, &wgpu::Buffer)>,
     ) -> Self {
         let pipeline = compute(
             device,
             "Nexus batched tick audit",
             include_str!("../health.wgsl"),
-            "audit_batch_tick",
+            if multibody.is_some() {
+                "audit_unsolved_and_multibody_tick"
+            } else {
+                "audit_batch_tick"
+            },
         );
-        let entries = [
+        let mut buffers = vec![
             (0, pairs),
             (1, converged),
             (2, health),
             (5, buckets),
             (6, &batch),
-        ]
-        .map(|(binding, buffer)| wgpu::BindGroupEntry {
-            binding,
-            resource: buffer.as_entire_binding(),
-        });
+        ];
+        if let Some((demand, health)) = multibody {
+            buffers.extend([(3, demand), (4, health)]);
+        }
+        let entries: Vec<_> = buffers
+            .into_iter()
+            .map(|(binding, buffer)| wgpu::BindGroupEntry {
+                binding,
+                resource: buffer.as_entire_binding(),
+            })
+            .collect();
         let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Nexus batched tick audit buffers"),
             layout: &pipeline.get_bind_group_layout(0),
@@ -213,7 +224,7 @@ impl Audit {
         } else {
             None
         };
-        let batch = if bodies.num_batches() > 1 {
+        let batch = if bodies.num_batches() > 1 || settings.audit_unsolved_contacts {
             let environments = bodies.num_batches();
             let health = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Nexus batched contact health"),
@@ -224,6 +235,14 @@ impl Audit {
                 }),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             });
+            let multibody_buffers = if let Some(multibody) = &multibody {
+                Some((
+                    raw(bodies.multibodies().mb_cons_demand().buffer())?,
+                    &multibody.state,
+                ))
+            } else {
+                None
+            };
             Some(ContactAudit::batched(
                 device,
                 health,
@@ -231,6 +250,7 @@ impl Audit {
                 raw(bodies.coloring_converged_gpu().buffer())?,
                 &state,
                 raw(bodies.color_buckets_gpu().buffer())?,
+                multibody_buffers,
             ))
         } else {
             None
@@ -295,12 +315,16 @@ impl Audit {
     ) {
         let (pipeline, binding) = if empty {
             &self.empty
+        } else if let Some(batch) = self
+            .batch
+            .as_ref()
+            .filter(|_| !inert || self.multibody.is_some())
+        {
+            &batch.audit
         } else if let Some(multibody) = &self.multibody {
             &multibody.audit
         } else if inert {
             &self.pairs_only
-        } else if let Some(batch) = &self.batch {
-            &batch.audit
         } else {
             &self.step
         };
@@ -689,7 +713,8 @@ mod tests {
         let health = storage(&[64, 0, 0, 0, 0, 0, 0], wgpu::BufferUsages::COPY_SRC);
         let batch = storage(&[3, 5, 0, 0], wgpu::BufferUsages::COPY_SRC);
         let buckets = storage(&[0; 6], wgpu::BufferUsages::COPY_DST);
-        let pass = ContactAudit::batched(device, batch, &pairs, &converged, &health, &buckets);
+        let pass =
+            ContactAudit::batched(device, batch, &pairs, &converged, &health, &buckets, None);
 
         // Only the final three entries describe unsolved slots. A later healthy
         // step must not clear the first failing tick or whole-batch peak.

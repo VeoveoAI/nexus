@@ -199,14 +199,14 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
     app
 }
 
-#[allow(dead_code)] // Only the historical Box Pile benchmark uses this sequence.
-pub fn match_legacy_box_pile_friction(
+#[allow(dead_code)] // Only the spatial stress examples use this launch sequence.
+pub fn apply_stress_viewer_friction(
     mut tick: Local<u64>,
     mut settings: ResMut<NexusPhysicsSettings>,
 ) {
     *tick += 1;
     if *tick == 2 {
-        // Retain the established first-step friction sequence for Box Pile.
+        // The running direct stress viewer synchronizes this setting after its first step.
         settings.friction_model = FrictionModel::Simplified;
     }
 }

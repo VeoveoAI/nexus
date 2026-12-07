@@ -5,6 +5,7 @@ mod box_rain;
 mod builder;
 mod joint_lattice;
 mod pyramid;
+mod recipe;
 mod registry;
 mod wrecking_ball;
 

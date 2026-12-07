@@ -117,6 +117,11 @@ path = "examples/fixed_joints_2d.rs"
 required-features = ["gallery"]
 
 [[example]]
+name = "wrecking-ball-4k"
+path = "examples/wrecking_ball_4k.rs"
+required-features = ["gallery"]
+
+[[example]]
 name = "gallery-2d"
 path = "examples/gallery_2d.rs"
 required-features = ["shared-gallery"]

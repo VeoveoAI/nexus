@@ -179,3 +179,22 @@ and skip color checks because their solver does not refresh those buffers.
 The fixed planar reservations keep the audit bound to the same GPU storage
 for live free bodies and sealed compound, joint or MPM worlds with rigid
 contacts. The check adds no GPU dispatch or CPU constraint readback.
+
+## Planar stress gallery
+
+The gallery stress routes reuse the renderer-independent recipes and collision
+class assignment from the pinned Dimforge stress registry. Bevy owns the
+authoring systems, entities, presentation and launch controls. The original
+viewer retains its own conversion and simulation loop. Both paths preserve the
+recipe's body and joint order, full widths, transforms, velocities, density,
+Y-up gravity of −10 and the square-root friction coefficients with Multiply
+combination. Jointed neighbors and explicit exclusions retain the original
+round-robin class masks, including their effects on other members of a class.
+
+The Wrecking Ball 4k pilot starts with the floor, then the 100×40 staggered
+wall and a heavy moving block. Exact snapshots name the floor, projectile,
+impact-row brick and upper brick. Its ordinary body updates and camera controls
+use the public adapter. Stress routes reserve fixed pair and color budgets for
+qualification and publish the effective capacity and any failed interval.
+A reservation beyond the device's supported pair storage is rejected before
+building the scene's GPU state.

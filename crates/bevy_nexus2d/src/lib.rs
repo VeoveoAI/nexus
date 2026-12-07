@@ -33,7 +33,7 @@ use nexus2d::{
     },
     rbd::{
         math::Pose,
-        pipeline::{RbdCapacities, RbdResizePolicy, RbdState},
+        pipeline::{RbdCapacities, RbdResizePolicy, RbdState, max_collision_pairs},
     },
 };
 
@@ -1142,6 +1142,14 @@ fn initialize(
         return;
     }
     let backend = GpuBackend::WebGpu(backend);
+    let requested_pairs = settings.collision_pair_capacity;
+    let supported_pairs = max_collision_pairs(&backend);
+    if requested_pairs > supported_pairs {
+        status.fail(format!(
+            "Nexus requires {requested_pairs} collision-pair slots, but the shared device supports {supported_pairs}"
+        ));
+        return;
+    }
     let mut pipeline = BuiltInNexusPipeline::default();
     if let Err(error) = pipeline.preload_pipelines(&backend, NexusPipelineMask::RBD) {
         status.fail(error.to_string());

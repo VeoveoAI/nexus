@@ -2,7 +2,7 @@
 
 use super::builder::{Camera, Random, Scene};
 use super::common::ground;
-use rapier3d::prelude::*;
+use nexus3d::rapier::prelude::*;
 
 /// An `n` × `n` × `h` block of boxes.
 fn box_pile(camera: Camera, n: usize, h: usize) -> Scene {

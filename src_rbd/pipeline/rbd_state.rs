@@ -188,7 +188,7 @@ impl RbdCapacities {
 /// of a buffer binding; capacities past this would fail validation.
 // Without `webgpu`, every backend returns early: the rest is unreachable and unused.
 #[cfg_attr(not(feature = "webgpu"), allow(unreachable_code, unused_variables))]
-pub(crate) fn max_collision_pairs(backend: &GpuBackend) -> u32 {
+pub fn max_collision_pairs(backend: &GpuBackend) -> u32 {
     use crate::shaders::dynamics::contact_tiles::TILE_LEN;
     use crate::shaders::dynamics::coulomb_tiles::CoulombTile;
     use crate::shaders::queries::IndexedManifold;
@@ -196,7 +196,12 @@ pub(crate) fn max_collision_pairs(backend: &GpuBackend) -> u32 {
 
     let max_binding: u64 = match backend {
         #[cfg(feature = "webgpu")]
-        GpuBackend::WebGpu(webgpu) => webgpu.device().limits().max_storage_buffer_binding_size,
+        GpuBackend::WebGpu(webgpu) => {
+            let limits = webgpu.device().limits();
+            limits
+                .max_storage_buffer_binding_size
+                .min(limits.max_buffer_size)
+        }
         _ => return u32::MAX,
     };
     let slot_bytes = size_of::<IndexedManifold>().max(size_of::<CoulombTile>().div_ceil(TILE_LEN));

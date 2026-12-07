@@ -28,7 +28,7 @@ mod test_small_multibody_solver;
 pub use rbd_state::RbdSnapshot;
 pub use rbd_state::{
     CollisionGeometryStats, DebugContact, DebugLbvhNode, RbdCapacities, RbdGraphKey,
-    RbdResizePolicy, RbdState, RunStats,
+    RbdResizePolicy, RbdState, RunStats, max_collision_pairs,
 };
 pub use rbd_step::RbdPipeline;
 

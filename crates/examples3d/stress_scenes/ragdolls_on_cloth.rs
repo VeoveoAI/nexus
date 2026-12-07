@@ -2,7 +2,7 @@
 
 use super::builder::{Camera, Random, Scene, hsl};
 use super::common::{ground, plate_grid};
-use rapier3d::prelude::*;
+use nexus3d::rapier::prelude::*;
 use std::f32::consts::PI;
 
 /// A ragdoll standing on z = 0 in its own frame: rods (from, to, width) and a head.

@@ -7,6 +7,8 @@ mod rigid_bin;
 #[path = "rigid/shape.rs"]
 mod rigid_shape;
 
+mod stress;
+
 mod scenes {
     pub(crate) mod balls;
     pub(crate) mod boxes;
@@ -15,6 +17,7 @@ mod scenes {
     pub(crate) mod keva_tower;
     pub(crate) mod many_pyramids;
     pub(crate) mod primitives;
+    pub(crate) mod ragdolls_on_cloth;
     pub(crate) mod revolute_joints;
     pub(crate) mod spherical_joints;
 
@@ -39,6 +42,7 @@ mod scenes {
 fn main() -> bevy::prelude::AppExit {
     let scene = selected_scene().expect("a 3D gallery scene name");
     match scene.as_str() {
+        "ragdolls-on-cloth" => scenes::ragdolls_on_cloth::run(),
         "balls" => scenes::balls::run(),
         "boxes" => scenes::boxes::run(),
         "boxes-and-balls" => scenes::boxes_and_balls::run(),

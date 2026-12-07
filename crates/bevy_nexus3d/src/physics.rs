@@ -15,7 +15,7 @@ use khal::backend::{GpuBackend, webgpu::WebGpu};
 use nexus_rbd3d::{
     dynamics::FrictionModel,
     math::{Pose, Rotation, Vector},
-    pipeline::{RbdCapacities, RbdResizePolicy, RbdState},
+    pipeline::{RbdCapacities, RbdResizePolicy, RbdState, max_collision_pairs},
     rapier::prelude::{Collider, ColliderBuilder, RigidBody, RigidBodyBuilder},
 };
 use nexus3d::prelude::{
@@ -79,6 +79,9 @@ pub struct NexusPhysicsSettings {
     pub friction_model: FrictionModel,
     /// Include GPU-reduced body-origin bounds in each asynchronous observation.
     pub observe_body_bounds: bool,
+    /// Audit active contacts skipped by the solve palette in a single environment.
+    /// Multi-environment RBD always performs this check.
+    pub audit_unsolved_contacts: bool,
     /// Enable Nexus's deterministic GPU scheduling for a fixed backend and input.
     pub deterministic: bool,
     #[cfg(feature = "mpm")]
@@ -100,6 +103,7 @@ impl Default for NexusPhysicsSettings {
             gravity: Vec3::new(0.0, -9.81, 0.0),
             friction_model: FrictionModel::Coulomb,
             observe_body_bounds: false,
+            audit_unsolved_contacts: false,
             deterministic: false,
             #[cfg(feature = "mpm")]
             mpm: None,
@@ -184,7 +188,7 @@ pub struct NexusPhysicsObservation {
     pub invalid_reason: Option<&'static str>,
     /// Present only for worlds with active reduced-coordinate multibodies.
     pub multibody_contacts: Option<NexusMultibodyContactAudit>,
-    /// Present for multiple rigid-body environments.
+    /// Present for multiple rigid-body environments or opt-in single-world audits.
     pub batch_contacts: Option<NexusBatchContactAudit>,
     /// World-space minimum and maximum body origins, when enabled and nonempty.
     pub body_bounds: Option<(Vec3, Vec3)>,
@@ -426,6 +430,14 @@ fn initialize(
         return;
     }
     let backend = GpuBackend::WebGpu(shared);
+    let requested_pairs = settings.collision_pair_capacity * settings.environment_count;
+    let supported_pairs = max_collision_pairs(&backend);
+    if requested_pairs > supported_pairs {
+        status.fail(format!(
+            "Nexus requires {requested_pairs} collision-pair slots, but the shared device supports {supported_pairs}"
+        ));
+        return;
+    }
     let mut pipeline = BuiltInNexusPipeline::default();
     if let Err(error) = pipeline.preload_pipelines(&backend, NexusPipelineMask::RBD) {
         status.fail(format!("Nexus pipeline initialization: {error}"));

@@ -9,6 +9,7 @@ mod builder;
 mod common;
 mod jointed_drop;
 mod ragdolls_on_cloth;
+mod recipe;
 mod registry;
 
 pub use registry::{demo_list, run};

@@ -59,10 +59,7 @@ fn audit_pairs_only() {
     record_pairs();
 }
 
-@compute @workgroup_size(1)
-fn audit_multibody_tick() {
-    record_pairs();
-    check_coloring();
+fn check_multibody_capacity() {
     let demand = multibody_demand[0];
     multibody_health.peak_demand = max(multibody_health.peak_demand, demand);
     if (demand > multibody_health.capacity && multibody_health.first_overflow_tick == 0u) {
@@ -74,10 +71,10 @@ fn audit_multibody_tick() {
     }
 }
 
-@compute @workgroup_size(1)
-fn audit_batch_tick() {
-    record_pairs();
-    check_coloring();
+fn check_unsolved_contacts() {
+    if (health.coloring_inert != 0u) {
+        return;
+    }
     // The last color groups the unsolved active constraints for every
     // environment. This includes neither gap slots nor multibody-owned contacts.
     let end = batch_health.bucket_end;
@@ -90,6 +87,28 @@ fn audit_batch_tick() {
             health.invalid_code = 4u;
         }
     }
+}
+
+@compute @workgroup_size(1)
+fn audit_multibody_tick() {
+    record_pairs();
+    check_coloring();
+    check_multibody_capacity();
+}
+
+@compute @workgroup_size(1)
+fn audit_batch_tick() {
+    record_pairs();
+    check_coloring();
+    check_unsolved_contacts();
+}
+
+@compute @workgroup_size(1)
+fn audit_unsolved_and_multibody_tick() {
+    record_pairs();
+    check_coloring();
+    check_multibody_capacity();
+    check_unsolved_contacts();
 }
 
 @compute @workgroup_size(1)

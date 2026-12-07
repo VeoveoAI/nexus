@@ -154,6 +154,11 @@ path = "examples/revolute_joints_batched.rs"
 required-features = ["gallery"]
 
 [[example]]
+name = "ragdolls-on-cloth"
+path = "examples/ragdolls_on_cloth.rs"
+required-features = ["gallery"]
+
+[[example]]
 name = "gallery-3d"
 path = "examples/gallery_3d.rs"
 required-features = ["shared-gallery"]

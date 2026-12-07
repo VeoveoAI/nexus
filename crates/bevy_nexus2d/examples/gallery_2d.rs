@@ -7,6 +7,8 @@ mod rigid_bin;
 #[path = "rigid/shape.rs"]
 mod rigid_shape;
 
+mod stress;
+
 mod scenes {
     pub(crate) mod balls_2d;
     pub(crate) mod boxes_2d;
@@ -16,6 +18,7 @@ mod scenes {
     pub(crate) mod prismatic_joints_2d;
     pub(crate) mod pyramid_2d;
     pub(crate) mod spherical_joints_2d;
+    pub(crate) mod wrecking_ball_4k;
 
     pub(crate) mod cantilever_beam_2d;
     pub(crate) mod cohesion_sweep;
@@ -35,6 +38,7 @@ mod scenes {
 fn main() -> bevy::prelude::AppExit {
     let scene = selected_scene().expect("a 2D gallery scene name");
     match scene.as_str() {
+        "wrecking-ball-4k" => scenes::wrecking_ball_4k::run(),
         "balls-2d" => scenes::balls_2d::run(),
         "boxes-2d" => scenes::boxes_2d::run(),
         "boxes-and-balls-2d" => scenes::boxes_and_balls_2d::run(),
