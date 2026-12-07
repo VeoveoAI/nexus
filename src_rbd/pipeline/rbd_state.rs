@@ -560,7 +560,7 @@ impl RbdState {
             .unwrap();
     }
 
-    fn batch_indices_value(&self, color_stride: u32) -> BatchIndices {
+    fn batch_indices_value(&mut self, color_stride: u32) -> BatchIndices {
         #[allow(unused_mut)] // Only mutated with the dim3 (multibody) feature.
         let mut bi = BatchIndices {
             num_batches: self.num_batches,
