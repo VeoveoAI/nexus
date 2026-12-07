@@ -15,6 +15,16 @@ pub(crate) mod builder;
 #[path = "../../../examples2d/stress_scenes/wrecking_ball.rs"]
 pub(crate) mod wrecking_ball;
 
+#[allow(dead_code)] // Standalone binaries share one recipe module list.
+#[path = "../../../examples2d/stress_scenes/box_rain.rs"]
+pub(crate) mod box_rain;
+#[allow(dead_code)] // Standalone binaries share one recipe module list.
+#[path = "../../../examples2d/stress_scenes/joint_lattice.rs"]
+pub(crate) mod joint_lattice;
+#[allow(dead_code)] // Standalone binaries share one recipe module list.
+#[path = "../../../examples2d/stress_scenes/pyramid.rs"]
+pub(crate) mod pyramid;
+
 #[derive(Resource)]
 struct StartupScene {
     scene: Option<builder::Scene>,

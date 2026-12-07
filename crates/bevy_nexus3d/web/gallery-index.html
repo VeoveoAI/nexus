@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Browse 50 interactive WebGPU physics examples for Nexus and Bevy 0.20.1.">
+<meta name="description" content="Browse 66 interactive WebGPU physics examples for Nexus and Bevy 0.20.1.">
 <title>Nexus physics examples · Bevy 0.20.1</title>
 <link rel="stylesheet" href="./gallery.css">
 <script type="module" src="./gallery-nav.mjs"></script>
@@ -13,7 +13,7 @@
 <header class="gallery-bar">
     <div class="shell bar-content">
         <a class="wordmark" href="./" aria-label="Nexus physics examples">Nexus <span>for Bevy</span></a>
-        <a class="bar-link" href="#examples">Browse 50 examples <span aria-hidden="true">↓</span></a>
+        <a class="bar-link" href="#examples">Browse 66 examples <span aria-hidden="true">↓</span></a>
     </div>
 </header>
 <main class="shell">
@@ -55,7 +55,7 @@
                 <button type="button" data-filter="dimension" value="3d" aria-pressed="false">3D</button>
             </div>
         </div>
-        <p id="example-count" class="result-count" role="status">50 examples</p>
+        <p id="example-count" class="result-count" role="status">66 examples</p>
         <div id="example-groups">
             <section class="example-group" data-category="rigid" aria-labelledby="rigid">
                 <h3 id="rigid">Rigid bodies</h3>
@@ -569,6 +569,167 @@
                             </div>
                         </a>
                         <!-- scene-source joint-lattice -->
+                    </li>
+
+                    <li>
+                        <a class="scene-card" href="pyramid-50-2d/" data-scene-link="pyramid-50-2d" data-dimension="2d">
+                            <img src="./previews/pyramid-50-2d.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Pyramid 50 (1.3k)</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Balance a falling pyramid of 1,275 boxes on a floor.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source pyramid-50-2d -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="pyramid-100-2d/" data-scene-link="pyramid-100-2d" data-dimension="2d">
+                            <img src="./previews/pyramid-100-2d.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Pyramid 100 (5k)</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Drop a 100-row pyramid of 5,050 boxes.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source pyramid-100-2d -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="pyramid-200-2d/" data-scene-link="pyramid-200-2d" data-dimension="2d">
+                            <img src="./previews/pyramid-200-2d.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Pyramid 200 (20k)</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Settle a 200-row pyramid of 20,100 boxes.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source pyramid-200-2d -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="box-rain-1k/" data-scene-link="box-rain-1k" data-dimension="2d">
+                            <img src="./previews/box-rain-1k.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Box rain 40x25 (1k)</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Drop 1,000 seeded rectangles into a walled bin.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source box-rain-1k -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="box-rain-5k/" data-scene-link="box-rain-5k" data-dimension="2d">
+                            <img src="./previews/box-rain-5k.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Box rain 100x50 (5k)</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Settle 5,000 seeded rectangles inside the bin.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source box-rain-5k -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="box-rain-90k/" data-scene-link="box-rain-90k" data-dimension="2d">
+                            <img src="./previews/box-rain-90k.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Box rain 900x100 (90k)</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Simulate 90,000 seeded rectangles in a full-width bin.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source box-rain-90k -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="joint-lattice-100k/" data-scene-link="joint-lattice-100k" data-dimension="2d">
+                            <img src="./previews/joint-lattice-100k.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Joint lattice 320x320 (100k)</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Suspend a 320×320 welded lattice from its corners.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source joint-lattice-100k -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="joint-lattice-262k/" data-scene-link="joint-lattice-262k" data-dimension="2d">
+                            <img src="./previews/joint-lattice-262k.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Joint lattice 512x512 (262k)</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Hang 262,144 boxes from two pinned corners.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source joint-lattice-262k -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="wrecking-ball-40k/" data-scene-link="wrecking-ball-40k" data-dimension="2d">
+                            <img src="./previews/wrecking-ball-40k.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Wrecking ball 400x100 (40k)</span><span class="dimension">2D</span></div>
+                                <span class="card-description">Drive a heavy block into a 400×100 staggered wall.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source wrecking-ball-40k -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="brick-ring-28k/" data-scene-link="brick-ring-28k" data-dimension="3d">
+                            <img src="./previews/brick-ring-28k.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Brick ring (28k)</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Roll a heavy sphere into a 20-course brick ring.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source brick-ring-28k -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="brick-ring-110k/" data-scene-link="brick-ring-110k" data-dimension="3d">
+                            <img src="./previews/brick-ring-110k.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Brick ring (110k)</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Strike a 40-course ring of more than 110,000 bricks.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source brick-ring-110k -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="brick-walls-27k/" data-scene-link="brick-walls-27k" data-dimension="3d">
+                            <img src="./previews/brick-walls-27k.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Brick walls (27k)</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Roll two spheres through 128 triangular walls.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source brick-walls-27k -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="pyramids-500k/" data-scene-link="pyramids-500k" data-dimension="3d">
+                            <img src="./previews/pyramids-500k.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Pyramids (500k)</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Strike 1,088 brick pyramids with two rolling spheres.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source pyramids-500k -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="box-pile-32k/" data-scene-link="box-pile-32k" data-dimension="3d">
+                            <img src="./previews/box-pile-32k.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Box pile (32k)</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Drop 32,000 seeded boxes onto one slab.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source box-pile-32k -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="jointed-drop/" data-scene-link="jointed-drop" data-dimension="3d">
+                            <img src="./previews/jointed-drop.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Jointed drop (34k)</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Catch 600 jointed blocks on a pinned net of plates.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source jointed-drop -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="box-columns-100k/" data-scene-link="box-columns-100k" data-dimension="3d">
+                            <img src="./previews/box-columns-100k.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Box columns (100k)</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Balance 10,000 columns of ten stacked boxes.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source box-columns-100k -->
                     </li>
                 </ul>
             </section>

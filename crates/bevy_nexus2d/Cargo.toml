@@ -122,6 +122,51 @@ path = "examples/wrecking_ball_4k.rs"
 required-features = ["gallery"]
 
 [[example]]
+name = "pyramid-50-2d"
+path = "examples/pyramid_50_2d.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "pyramid-100-2d"
+path = "examples/pyramid_100_2d.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "pyramid-200-2d"
+path = "examples/pyramid_200_2d.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "box-rain-1k"
+path = "examples/box_rain_1k.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "box-rain-5k"
+path = "examples/box_rain_5k.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "box-rain-90k"
+path = "examples/box_rain_90k.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "joint-lattice-100k"
+path = "examples/joint_lattice_100k.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "joint-lattice-262k"
+path = "examples/joint_lattice_262k.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "wrecking-ball-40k"
+path = "examples/wrecking_ball_40k.rs"
+required-features = ["gallery"]
+
+[[example]]
 name = "gallery-2d"
 path = "examples/gallery_2d.rs"
 required-features = ["shared-gallery"]

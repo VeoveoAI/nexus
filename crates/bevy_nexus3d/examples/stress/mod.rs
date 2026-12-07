@@ -20,6 +20,22 @@ mod common;
 #[path = "../../../examples3d/stress_scenes/ragdolls_on_cloth.rs"]
 pub(crate) mod ragdolls_on_cloth;
 
+#[allow(dead_code)] // Standalone binaries share one recipe module list.
+#[path = "../../../examples3d/stress_scenes/box_columns.rs"]
+pub(crate) mod box_columns;
+#[allow(dead_code)] // Standalone binaries share one recipe module list.
+#[path = "../../../examples3d/stress_scenes/box_pile.rs"]
+pub(crate) mod box_pile;
+#[allow(dead_code)] // Standalone binaries share one recipe module list.
+#[path = "../../../examples3d/stress_scenes/brick_ring.rs"]
+pub(crate) mod brick_ring;
+#[allow(dead_code)] // Standalone binaries share one recipe module list.
+#[path = "../../../examples3d/stress_scenes/brick_walls.rs"]
+pub(crate) mod brick_walls;
+#[allow(dead_code)] // Standalone binaries share one recipe module list.
+#[path = "../../../examples3d/stress_scenes/jointed_drop.rs"]
+pub(crate) mod jointed_drop;
+
 #[derive(Resource)]
 struct StartupScene {
     scene: Option<builder::Scene>,

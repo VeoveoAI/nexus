@@ -352,8 +352,8 @@ sh crates/bevy_nexus3d/web/package-gallery.sh dist/nexus-gallery
 python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/nexus-gallery
 ```
 
-Open `http://127.0.0.1:8765/` for all 48 scenes, including the
-27 portable single-world upstream rigid scenes and two batched scenes. Search by name or description
+Open `http://127.0.0.1:8765/` for all 66 scenes, including the
+27 portable upstream rigid scenes, two batched scenes and the complete stress catalog. Search by name or description
 and filter by category or dimension. Each simulation links back to your
 catalog position and offers a keyboard-accessible scene switcher.
 Each card and player links to its Rust scene module at the packaged Git

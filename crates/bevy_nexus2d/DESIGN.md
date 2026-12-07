@@ -198,3 +198,11 @@ use the public adapter. Stress routes reserve fixed pair and color budgets for
 qualification and publish the effective capacity and any failed interval.
 A reservation beyond the device's supported pair storage is rejected before
 building the scene's GPU state.
+
+The full planar stress catalog adds the 50-, 100- and 200-row pyramids,
+three sizes of seeded Box Rain, the 320×320 and 512×512 welded lattices,
+and the 400×100 Wrecking Ball. All use the same Bevy authoring systems and
+startup-only recipe ownership. The original 64×64 gallery entry remains
+available. Each new route keeps its native Cargo example, shared web entry,
+four named physics samples and a versioned Rust source link to its recipe
+configuration and Bevy authoring.

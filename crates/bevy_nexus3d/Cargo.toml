@@ -159,6 +159,41 @@ path = "examples/ragdolls_on_cloth.rs"
 required-features = ["gallery"]
 
 [[example]]
+name = "brick-ring-28k"
+path = "examples/brick_ring_28k.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "brick-ring-110k"
+path = "examples/brick_ring_110k.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "brick-walls-27k"
+path = "examples/brick_walls_27k.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "pyramids-500k"
+path = "examples/pyramids_500k.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "box-pile-32k"
+path = "examples/box_pile_32k.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "jointed-drop"
+path = "examples/jointed_drop.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "box-columns-100k"
+path = "examples/box_columns_100k.rs"
+required-features = ["gallery"]
+
+[[example]]
 name = "gallery-3d"
 path = "examples/gallery_3d.rs"
 required-features = ["shared-gallery"]

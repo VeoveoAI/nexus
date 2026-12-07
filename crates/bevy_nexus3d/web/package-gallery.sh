@@ -14,11 +14,15 @@ if git_root=$(git rev-parse --show-toplevel 2>/dev/null) &&
 fi
 source_root="https://github.com/VeoveoAI/nexus/blob/$source_revision"
 
-scenes_2d='wrecking-ball-4k dynamic-insertion-2d dam-break joint-lattice compound-colliders-2d polyline
+scenes_2d='pyramid-50-2d pyramid-100-2d pyramid-200-2d box-rain-1k box-rain-5k
+box-rain-90k joint-lattice-100k joint-lattice-262k wrecking-ball-40k
+wrecking-ball-4k dynamic-insertion-2d dam-break joint-lattice compound-colliders-2d polyline
 cantilever-beam-2d sand-2d sand-emitter-2d elasticity elastic-cut-2d cohesion-sweep snowballs hourglass
 balls-2d boxes-2d boxes-and-balls-2d pyramid-2d primitives-2d
 spherical-joints-2d prismatic-joints-2d fixed-joints-2d'
-scenes_3d='ragdolls-on-cloth dynamic-insertion joints multibody-pendulum prismatic-joints sand-emitter box-pile
+scenes_3d='brick-ring-28k brick-ring-110k brick-walls-27k pyramids-500k
+box-pile-32k jointed-drop box-columns-100k
+ragdolls-on-cloth dynamic-insertion joints multibody-pendulum prismatic-joints sand-emitter box-pile
 compound-colliders pyramid trimesh cantilever-beam sand heightfield elastic-cut erosion snow jelly-drop
 balls boxes boxes-and-balls primitives many-pyramids many-pyramids-batched
 keva-tower spherical-joints fixed-joints revolute-joints revolute-joints-batched'

@@ -11,12 +11,19 @@ mod stress;
 
 mod scenes {
     pub(crate) mod balls;
+    pub(crate) mod box_columns_100k;
+    pub(crate) mod box_pile_32k;
     pub(crate) mod boxes;
     pub(crate) mod boxes_and_balls;
+    pub(crate) mod brick_ring_110k;
+    pub(crate) mod brick_ring_28k;
+    pub(crate) mod brick_walls_27k;
     pub(crate) mod fixed_joints;
+    pub(crate) mod jointed_drop;
     pub(crate) mod keva_tower;
     pub(crate) mod many_pyramids;
     pub(crate) mod primitives;
+    pub(crate) mod pyramids_500k;
     pub(crate) mod ragdolls_on_cloth;
     pub(crate) mod revolute_joints;
     pub(crate) mod spherical_joints;
@@ -42,6 +49,13 @@ mod scenes {
 fn main() -> bevy::prelude::AppExit {
     let scene = selected_scene().expect("a 3D gallery scene name");
     match scene.as_str() {
+        "box-columns-100k" => scenes::box_columns_100k::run(),
+        "jointed-drop" => scenes::jointed_drop::run(),
+        "box-pile-32k" => scenes::box_pile_32k::run(),
+        "pyramids-500k" => scenes::pyramids_500k::run(),
+        "brick-walls-27k" => scenes::brick_walls_27k::run(),
+        "brick-ring-110k" => scenes::brick_ring_110k::run(),
+        "brick-ring-28k" => scenes::brick_ring_28k::run(),
         "ragdolls-on-cloth" => scenes::ragdolls_on_cloth::run(),
         "balls" => scenes::balls::run(),
         "boxes" => scenes::boxes::run(),

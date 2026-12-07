@@ -11,13 +11,22 @@ mod stress;
 
 mod scenes {
     pub(crate) mod balls_2d;
+    pub(crate) mod box_rain_1k;
+    pub(crate) mod box_rain_5k;
+    pub(crate) mod box_rain_90k;
     pub(crate) mod boxes_2d;
     pub(crate) mod boxes_and_balls_2d;
     pub(crate) mod fixed_joints_2d;
+    pub(crate) mod joint_lattice_100k;
+    pub(crate) mod joint_lattice_262k;
     pub(crate) mod primitives_2d;
     pub(crate) mod prismatic_joints_2d;
+    pub(crate) mod pyramid_100_2d;
+    pub(crate) mod pyramid_200_2d;
     pub(crate) mod pyramid_2d;
+    pub(crate) mod pyramid_50_2d;
     pub(crate) mod spherical_joints_2d;
+    pub(crate) mod wrecking_ball_40k;
     pub(crate) mod wrecking_ball_4k;
 
     pub(crate) mod cantilever_beam_2d;
@@ -38,6 +47,15 @@ mod scenes {
 fn main() -> bevy::prelude::AppExit {
     let scene = selected_scene().expect("a 2D gallery scene name");
     match scene.as_str() {
+        "wrecking-ball-40k" => scenes::wrecking_ball_40k::run(),
+        "joint-lattice-262k" => scenes::joint_lattice_262k::run(),
+        "joint-lattice-100k" => scenes::joint_lattice_100k::run(),
+        "box-rain-90k" => scenes::box_rain_90k::run(),
+        "box-rain-5k" => scenes::box_rain_5k::run(),
+        "box-rain-1k" => scenes::box_rain_1k::run(),
+        "pyramid-200-2d" => scenes::pyramid_200_2d::run(),
+        "pyramid-100-2d" => scenes::pyramid_100_2d::run(),
+        "pyramid-50-2d" => scenes::pyramid_50_2d::run(),
         "wrecking-ball-4k" => scenes::wrecking_ball_4k::run(),
         "balls-2d" => scenes::balls_2d::run(),
         "boxes-2d" => scenes::boxes_2d::run(),

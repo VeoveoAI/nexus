@@ -833,3 +833,12 @@ environment can opt into the same skipped-contact interval check as batched
 worlds. It extends the existing compact health receipt by 16 bytes and uses
 the same GPU step audit dispatch. The check skips inert contacts and works
 alongside the articulated-contact capacity audit when that audit is active.
+
+Spatial stress routes also include both brick rings, Brick Walls, Pyramids
+(500k), Box Pile (32k), Jointed Drop and Box Columns. The existing 4k Box
+Pile URL remains available. The launch settings reserve a fixed pair slab
+for the scene's actual workload, independently of the conservative
+adaptive viewer's AABB estimate. Large scenes are authored at their full
+stock size and report device or physical interval limits through the same
+diagnostics as smaller scenes. They reuse the same handful of GPU mesh
+assets and do not mirror body or joint state to the host during a frame.
