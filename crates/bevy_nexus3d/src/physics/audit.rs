@@ -65,6 +65,44 @@ struct ContactAudit {
     audit: (wgpu::ComputePipeline, wgpu::BindGroup),
 }
 
+impl ContactAudit {
+    fn batched(
+        device: &wgpu::Device,
+        batch: wgpu::Buffer,
+        pairs: &wgpu::Buffer,
+        converged: &wgpu::Buffer,
+        health: &wgpu::Buffer,
+        buckets: &wgpu::Buffer,
+    ) -> Self {
+        let pipeline = compute(
+            device,
+            "Nexus batched tick audit",
+            include_str!("../health.wgsl"),
+            "audit_batch_tick",
+        );
+        let entries = [
+            (0, pairs),
+            (1, converged),
+            (2, health),
+            (5, buckets),
+            (6, &batch),
+        ]
+        .map(|(binding, buffer)| wgpu::BindGroupEntry {
+            binding,
+            resource: buffer.as_entire_binding(),
+        });
+        let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Nexus batched tick audit buffers"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &entries,
+        });
+        Self {
+            state: batch,
+            audit: (pipeline, binding),
+        }
+    }
+}
+
 struct Bounds {
     buffer: wgpu::Buffer,
     pipeline: wgpu::ComputePipeline,
@@ -186,44 +224,14 @@ impl Audit {
                 }),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             });
-            let pipeline = compute(
+            Some(ContactAudit::batched(
                 device,
-                "Nexus batched tick audit",
-                source,
-                "audit_batch_tick",
-            );
-            let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Nexus batched tick audit buffers"),
-                layout: &pipeline.get_bind_group_layout(0),
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: raw(bodies.collision_pairs_len_gpu().buffer())?
-                            .as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: raw(bodies.coloring_converged_gpu().buffer())?
-                            .as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: state.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: raw(bodies.color_buckets_gpu().buffer())?.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 6,
-                        resource: health.as_entire_binding(),
-                    },
-                ],
-            });
-            Some(ContactAudit {
-                state: health,
-                audit: (pipeline, binding),
-            })
+                health,
+                raw(bodies.collision_pairs_len_gpu().buffer())?,
+                raw(bodies.coloring_converged_gpu().buffer())?,
+                &state,
+                raw(bodies.color_buckets_gpu().buffer())?,
+            ))
         } else {
             None
         };
@@ -652,5 +660,82 @@ impl Audit {
             #[cfg(feature = "mpm")]
             particle_regions: measured.regions,
         }))
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use bevy::render::{renderer::initialize_renderer, settings::RenderResources};
+
+    #[test]
+    #[ignore = "requires a native WebGPU device"]
+    fn batched_audit_latches_unsolved_contacts_across_environments() {
+        let RenderResources(device, queue, ..) = bevy::tasks::block_on(initialize_renderer(
+            wgpu::Backends::PRIMARY,
+            None,
+            &crate::nexus_wgpu_settings(),
+        ));
+        let device = device.wgpu_device();
+        let storage = |words: &[u32], extra| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Scripted batched audit buffer"),
+                contents: bytemuck::cast_slice(words),
+                usage: wgpu::BufferUsages::STORAGE | extra,
+            })
+        };
+        let pairs = storage(&[3], wgpu::BufferUsages::empty());
+        let converged = storage(&[1], wgpu::BufferUsages::empty());
+        let health = storage(&[64, 0, 0, 0, 0, 0, 0], wgpu::BufferUsages::COPY_SRC);
+        let batch = storage(&[3, 5, 0, 0], wgpu::BufferUsages::COPY_SRC);
+        let buckets = storage(&[0; 6], wgpu::BufferUsages::COPY_DST);
+        let pass = ContactAudit::batched(device, batch, &pairs, &converged, &health, &buckets);
+
+        // Only the final three entries describe unsolved slots. A later healthy
+        // step must not clear the first failing tick or whole-batch peak.
+        for ends in [
+            [3, 7, 9, 9, 9, 9],
+            [3, 7, 9, 11, 15, 17],
+            [3, 7, 9, 13, 13, 20],
+            [3, 7, 9, 9, 9, 9],
+        ] {
+            queue.write_buffer(&buckets, 0, bytemuck::cast_slice(&ends));
+            submit_compute(
+                device,
+                &queue,
+                &pass.audit.0,
+                &pass.audit.1,
+                "Scripted audit",
+                1,
+                None,
+            );
+        }
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Scripted batch audit result"),
+            size: HEALTH_BYTES + BATCH_HEALTH_BYTES,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_buffer_to_buffer(&health, 0, &staging, 0, HEALTH_BYTES);
+        encoder.copy_buffer_to_buffer(&pass.state, 0, &staging, HEALTH_BYTES, BATCH_HEALTH_BYTES);
+        queue.submit([encoder.finish()]);
+        staging
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |result| result.unwrap());
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(30)),
+            })
+            .unwrap();
+        let bytes = staging.slice(..).get_mapped_range().unwrap();
+        let health: Health = bytemuck::pod_read_unaligned(&bytes[..HEALTH_BYTES as usize]);
+        let batch: BatchHealth = bytemuck::pod_read_unaligned(&bytes[HEALTH_BYTES as usize..]);
+        assert_eq!(
+            (health.ticks, health.first_invalid_tick, health.invalid_code),
+            (4, 2, 4)
+        );
+        assert_eq!((batch.first_unsolved_tick, batch.peak_unsolved), (2, 11));
     }
 }

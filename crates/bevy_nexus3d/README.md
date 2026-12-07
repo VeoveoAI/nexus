@@ -264,8 +264,6 @@ The browser can request the same checkpoints using
 `window.nexusGallery.status()`. The one-time final framebuffer capture is
 reported separately from the selective physics readback.
 
-### Explore the upstream rigid scenes
-
 ### Independent rigid-body environments
 
 Set `NexusPhysicsSettings::environment_count` and add `NexusEnvironment(index)`
@@ -323,6 +321,8 @@ inspection environment by zero-based index. In the browser use e.g.
 `revolute-joints-batched/?environments=20&environment=5`. An explicit inspection
 index also scopes Shift-drag picking. The HUD and receipts report both the
 active environment count and the selected index.
+
+### Explore the upstream rigid scenes
 
 The catalog includes the portable, single-world rigid scenes from both upstream
 dimension registries. Every route has a matching Cargo example. For instance,
