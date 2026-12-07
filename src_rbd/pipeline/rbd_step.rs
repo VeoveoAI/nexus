@@ -128,6 +128,8 @@ impl RbdPipeline {
         encoder: &mut <GpuBackend as Backend>::Encoder,
         allow_splits: bool,
     ) -> Result<RunStats, GpuBackendError> {
+        state.prepare_color_palette(backend)?;
+
         // Submit what is recorded so far and start a fresh encoder, so CPU
         // encoding overlaps GPU work. A no-op in encoded mode, where everything
         // stays in the caller's encoder.
@@ -692,31 +694,35 @@ impl RbdPipeline {
             != RbdResizePolicy::Fixed
             || state.capacities.collisions_resize_policy != RbdResizePolicy::Fixed;
 
+        let solved_palette = state.allocated_color_stride() - 3;
         let mut feedback = ResizeFeedback::zeroed();
         if state.resize_readback.try_take(
             backend,
             bytemuck::cast_slice_mut(slice::from_mut(&mut feedback)),
         ) {
             let stats = feedback.color_stats;
-            for (threads, size) in state
-                .coloring_dispatch
-                .dispatch_threads
-                .iter_mut()
-                .zip(&stats.sizes)
-            {
-                // Always launch some work, even if the previous frame's bucket was empty.
-                // A stale/small hint only changes how much the shader's for loop strides.
-                *threads = size.div_ceil(64).clamp(8, 256) * 64;
+            let current_palette = state.resize_readback_palette == state.max_colors;
+            if current_palette {
+                for (threads, size) in state
+                    .coloring_dispatch
+                    .dispatch_threads
+                    .iter_mut()
+                    .zip(&stats.sizes)
+                {
+                    // Always launch some work, even if the previous frame's bucket was empty.
+                    // A stale/small hint only changes how much the shader's for loop strides.
+                    *threads = size.div_ceil(64).clamp(8, 256) * 64;
+                }
+                // Empty/short late colors share one workgroup. An old hint never skips
+                // contacts: if the graph changes, that workgroup simply does more work.
+                // Color 64 has no individual readback slot, so require it to be unused.
+                state.coloring_dispatch.fuse_tail_colors = stats.highest_color < 64
+                    && stats.sizes[crate::shaders::dynamics::contact_tiles::TAIL_COLOR as usize..]
+                        .iter()
+                        .map(|&n| n as u64)
+                        .sum::<u64>()
+                        <= 512;
             }
-            // Empty/short late colors share one workgroup. An old hint never skips
-            // contacts: if the graph changes, that workgroup simply does more work.
-            // Color 64 has no individual readback slot, so require it to be unused.
-            state.coloring_dispatch.fuse_tail_colors = stats.highest_color < 64
-                && stats.sizes[crate::shaders::dynamics::contact_tiles::TAIL_COLOR as usize..]
-                    .iter()
-                    .map(|&n| n as u64)
-                    .sum::<u64>()
-                    <= 512;
             // TODO: make the coloring update optional (and pre-configurable) too?
             // The flat pair and PFM work-lists share one buffer capacity, so
             // whichever is larger drives that resize.
@@ -735,15 +741,15 @@ impl RbdPipeline {
                     (coloring_converged != 0).then_some(stats.highest_color),
                 )
                 .max(1);
-            let grow_colors = state.capacities.solver_colors_resize_policy
-                != RbdResizePolicy::Fixed
+            let grow_colors = current_palette
+                && state.capacities.solver_colors_resize_policy != RbdResizePolicy::Fixed
                 && (coloring_converged == 0 || state.max_colors < min_colors)
                 && !state.rb_contacts_inert;
             // Every color costs a coloring iteration and a dispatch per iteration: once the
             // coloring converges, shrink the budget back to a few colors above those in use.
             let highest_color = stats.highest_color;
-            let shrink_colors = state.capacities.solver_colors_resize_policy
-                != RbdResizePolicy::Fixed
+            let shrink_colors = current_palette
+                && state.capacities.solver_colors_resize_policy != RbdResizePolicy::Fixed
                 && coloring_converged != 0
                 && !state.rb_contacts_inert
                 && highest_color + 8 < state.max_colors
@@ -803,19 +809,12 @@ impl RbdPipeline {
             }
 
             if grow_colors || shrink_colors {
-                if grow_colors {
-                    state.max_colors = (state.max_colors + 5).max(min_colors);
+                let colors = if grow_colors {
+                    (state.max_colors + 5).max(min_colors)
                 } else {
-                    state.max_colors = (highest_color + 4).max(min_colors);
-                }
-
-                // The color-bucket buffer is strided by `max_colors + 3`:
-                // regrow it and update the stride in `BatchIndices`.
-                let storage: BufferUsages = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
-                let stride = state.max_colors + 3;
-                let nb = state.num_batches;
-                state.color_buckets = Tensor::vector_uninit(backend, stride * nb, storage)?;
-                state.rebuild_batch_indices(backend);
+                    (highest_color + 4).max(min_colors)
+                };
+                state.resize_color_buckets(backend, colors)?;
             }
 
             let storage: BufferUsages = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
@@ -911,6 +910,7 @@ impl RbdPipeline {
                 ResizeFeedback::WORDS
             );
             state.resize_readback.request(backend, &sources)?;
+            state.resize_readback_palette = solved_palette;
         }
 
         Ok(())

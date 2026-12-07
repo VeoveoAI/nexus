@@ -748,8 +748,9 @@ interval. Its other solver settings match the spatial rigid catalog.
 The core `RbdState::set_max_colors` accessor can request a new solve palette
 after finalization. The next solver submission applies that setting to both
 the GPU color bucket allocation and its shared stride before dispatch. Resize
-paths preserve the solver state and synchronize any outstanding commands that
-could reference the old stride. Empty and unchanged settings retain their
+paths preserve solver state. Recorded submissions keep their original bucket
+and stride allocations; CUDA completes submitted work before replacing those
+addresses. Unchanged settings retain their
 ordinary no-resize path, and any graph compiled against an older allocation is
 invalidated. Bevy's gallery continues to configure its palette at startup.
 

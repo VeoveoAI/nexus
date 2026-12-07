@@ -21,7 +21,7 @@ use crate::shaders::utils::BatchIndices;
 use crate::utils::{ComputeGraphCache, PrefixSumWorkspace, RadixSortWorkspace};
 
 use khal::BufferUsages;
-use khal::backend::{Backend, GpuBackend, GpuReadback};
+use khal::backend::{Backend, GpuBackend, GpuBackendError, GpuReadback};
 use std::time::Duration;
 use vortx::tensor::Tensor;
 
@@ -364,6 +364,8 @@ pub struct RbdState {
     /// [`RbdPipeline::auto_resize_buffers`](crate::pipeline::RbdPipeline::auto_resize_buffers)
     /// to grow buffers without stalling.
     pub(super) resize_readback: GpuReadback<u32>,
+    /// Palette associated with the outstanding resize feedback.
+    pub(super) resize_readback_palette: u32,
     pub(super) collision_pairs_indirect: Tensor<[u32; 3]>,
     /// CPU-side mirrors of the dynamic capacities. The capacity values
     /// live in the [`BatchIndices`] uniform; these mirrors let
@@ -549,7 +551,14 @@ impl RbdState {
     /// `GpuMultibodySet::set_impulse_joints`). Call whenever a cap edit
     /// happens that any kernel reads via its `batch_ids` uniform.
     pub(super) fn rebuild_batch_indices(&mut self, backend: &GpuBackend) {
+        let indices = self.batch_indices_value(self.allocated_color_stride());
         self.graph_generation += 1;
+        backend
+            .write_buffer(self.batch_indices.buffer_mut(), 0, &[indices])
+            .unwrap();
+    }
+
+    fn batch_indices_value(&self, color_stride: u32) -> BatchIndices {
         #[allow(unused_mut)] // Only mutated with the dim3 (multibody) feature.
         let mut bi = BatchIndices {
             num_batches: self.num_batches,
@@ -559,7 +568,7 @@ impl RbdState {
             collision_pairs_capacity: self.collision_pairs_capacity_cpu,
             contacts_capacity: self.contacts_capacity_cpu,
             impulse_joints_len: self.joints.num_active_joints(),
-            solver_color_buckets_stride: self.max_colors + 3,
+            solver_color_buckets_stride: color_stride,
             deterministic: self.determinism.enabled as u32,
             contact_sort_collider_shift: crate::dynamics::contact_sort_collider_shift(
                 self.num_active_colliders * self.num_batches,
@@ -568,9 +577,11 @@ impl RbdState {
         };
         #[cfg(feature = "dim3")]
         self.multibodies.fill_batch_indices(&mut bi);
-        backend
-            .write_buffer(self.batch_indices.buffer_mut(), 0, &[bi])
-            .unwrap();
+        bi
+    }
+
+    pub(super) fn allocated_color_stride(&self) -> u32 {
+        (self.color_buckets.len() / u64::from(self.num_batches)) as u32
     }
 
     /// Shared per-batch index uniform.
@@ -580,9 +591,68 @@ impl RbdState {
 
     /// Sets the maximum number of constraint colors used by the per-step
     /// graph coloring + Gauss-Seidel solver loop. Lower values cap solver
-    /// time at the cost of dropping over-budget constraints.
+    /// time at the cost of dropping over-budget constraints. An existing
+    /// simulation applies the associated GPU layout on its next solver step.
+    /// Adaptive resize policies continue to adjust the palette using subsequent
+    /// GPU feedback.
     pub fn set_max_colors(&mut self, max_colors: u32) {
         self.max_colors = max_colors.max(1);
+    }
+
+    /// Applies a pending explicit palette edit before recording the next step.
+    /// Do this before looking up a compute graph or beginning new capture.
+    pub fn prepare_color_palette(&mut self, backend: &GpuBackend) -> Result<(), GpuBackendError> {
+        if u64::from(self.max_colors) + 3 == u64::from(self.allocated_color_stride()) {
+            return Ok(());
+        }
+        // CUDA executes immediately; it cannot retain prior device addresses
+        // through a command encoder like WebGPU and Metal do.
+        if backend.is_cuda() {
+            backend.synchronize()?;
+        }
+        self.resize_color_buckets(backend, self.max_colors)?;
+        self.coloring_dispatch.dispatch_threads.fill(0);
+        self.coloring_dispatch.fuse_tail_colors = false;
+        // Any unread counters still belong to the previous allocation. A
+        // submitted feedback copy keeps its original palette tag.
+        self.stepped_since_readback = false;
+        Ok(())
+    }
+
+    pub(super) fn resize_color_buckets(
+        &mut self,
+        backend: &GpuBackend,
+        max_colors: u32,
+    ) -> Result<(), GpuBackendError> {
+        let stride = max_colors
+            .checked_add(3)
+            .ok_or(GpuBackendError::Unsupported(
+                "RBD color bucket stride exceeds u32",
+            ))?;
+        let bucket_count =
+            stride
+                .checked_mul(self.num_batches)
+                .ok_or(GpuBackendError::Unsupported(
+                    "RBD color bucket count exceeds u32",
+                ))?;
+        let buckets = Tensor::vector_uninit(
+            backend,
+            bucket_count,
+            BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+        )?;
+        // A previously encoded step may still bind the old buckets. Give the
+        // new allocation its own uniform instead of overwriting the old stride.
+        let indices = Tensor::scalar(
+            backend,
+            self.batch_indices_value(stride),
+            BufferUsages::STORAGE | BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        )?;
+        self.compute_graph.invalidate();
+        self.graph_generation += 1;
+        self.max_colors = max_colors;
+        self.color_buckets = buckets;
+        self.batch_indices = indices;
+        Ok(())
     }
 
     /// Grows [`Self::color_uniforms`] so indices `0..n` are available.

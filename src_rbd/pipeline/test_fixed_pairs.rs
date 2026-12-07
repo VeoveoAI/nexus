@@ -369,3 +369,96 @@ async fn test_fixed_mesh_pairs_do_not_expand_or_grow_capacity() {
         );
     }
 }
+
+#[futures_test::test]
+#[serial_test::serial]
+#[ignore = "requires a GPU"]
+async fn live_color_palette_updates_rebind_buckets_before_solving() {
+    let backend = backend().await;
+    let pipeline = RbdPipeline::new(&backend).unwrap();
+    let mut bodies = RigidBodySet::new();
+    let mut colliders = ColliderSet::new();
+    for (body, y) in [
+        (RigidBodyBuilder::fixed(), 0.0),
+        (RigidBodyBuilder::dynamic(), 0.99),
+    ] {
+        let body = bodies.insert(body.translation(point(0.0, y)));
+        colliders.insert_with_parent(ColliderBuilder::ball(0.5), body, &mut bodies);
+    }
+    let joints = ImpulseJointSet::new();
+    let multibodies = MultibodyJointSet::new();
+    let params = RbdSimParams::tgs_soft();
+    let env = (&bodies, &colliders, &joints, &multibodies, &params);
+    let make = |colors| {
+        let mut state = RbdState::from_rapier(
+            &backend,
+            &[env; 2],
+            RbdCapacities {
+                solver_colors: colors,
+                ..capacities(2, 2)
+            },
+        );
+        state.set_deterministic(&backend, true);
+        state
+    };
+
+    let mut reference = make(63);
+    for _ in 0..2 {
+        pipeline.step(&backend, &mut reference, None).unwrap();
+    }
+    let reference_poses = backend
+        .slow_read_vec(reference.body_poses().buffer())
+        .await
+        .unwrap();
+    let reference_buckets = backend
+        .slow_read_vec(reference.color_buckets_gpu().buffer())
+        .await
+        .unwrap();
+    assert_eq!(reference_buckets.len(), 132);
+    assert!(
+        reference_buckets[reference_buckets.len() - 3] > 0,
+        "fixture must generate solved contacts"
+    );
+
+    for encoded in [false, true] {
+        let mut state = make(8);
+        assert_eq!(state.color_buckets_gpu().len(), 22);
+        let original = state.graph_key(1);
+        if encoded {
+            let mut encoder = backend.begin_encoding();
+            pipeline
+                .step_encoded(&backend, &mut state, None, &mut encoder)
+                .unwrap();
+            state.set_max_colors(63);
+            pipeline
+                .step_encoded(&backend, &mut state, None, &mut encoder)
+                .unwrap();
+            backend.submit(encoder).unwrap();
+        } else {
+            state.set_max_colors(63);
+            for _ in 0..2 {
+                pipeline.step(&backend, &mut state, None).unwrap();
+            }
+        }
+        assert_ne!(state.graph_key(1).generation, original.generation);
+        let buckets = backend
+            .slow_read_vec(state.color_buckets_gpu().buffer())
+            .await
+            .unwrap();
+        assert_eq!(buckets, reference_buckets, "encoded={encoded}");
+        let poses = backend
+            .slow_read_vec(state.body_poses().buffer())
+            .await
+            .unwrap();
+        assert_eq!(poses, reference_poses, "encoded={encoded}");
+
+        let before_repeat = state.graph_key(1).generation;
+        state.set_max_colors(63);
+        state.prepare_color_palette(&backend).unwrap();
+        assert_eq!(state.graph_key(1).generation, before_repeat);
+        state.set_max_colors(8);
+        pipeline.step(&backend, &mut state, None).unwrap();
+        assert_eq!(state.color_buckets_gpu().len(), 22);
+        assert_ne!(state.graph_key(1).generation, before_repeat);
+    }
+}

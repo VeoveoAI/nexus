@@ -132,6 +132,7 @@ impl<Driver> SolverPipeline<Driver> {
             let pipeline = self.rbd_pipeline.as_mut().unwrap_or_else(|| unreachable!());
             let steps = state.rbd_steps_per_frame.max(1);
             let plan = if use_graphs {
+                rbd.prepare_color_palette(backend)?;
                 let key = rbd.graph_key(steps);
                 rbd.compute_graph.plan(key)
             } else {
