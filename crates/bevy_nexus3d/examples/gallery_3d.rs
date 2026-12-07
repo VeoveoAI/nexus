@@ -14,10 +14,8 @@ mod scenes {
     pub(crate) mod fixed_joints;
     pub(crate) mod keva_tower;
     pub(crate) mod many_pyramids;
-    pub(crate) mod many_pyramids_batched;
     pub(crate) mod primitives;
     pub(crate) mod revolute_joints;
-    pub(crate) mod revolute_joints_batched;
     pub(crate) mod spherical_joints;
 
     pub(crate) mod box_pile;
@@ -46,12 +44,12 @@ fn main() -> bevy::prelude::AppExit {
         "boxes-and-balls" => scenes::boxes_and_balls::run(),
         "primitives" => scenes::primitives::run(),
         "many-pyramids" => scenes::many_pyramids::run(false),
-        "many-pyramids-batched" => scenes::many_pyramids_batched::run(),
+        "many-pyramids-batched" => scenes::many_pyramids::run(true),
         "keva-tower" => scenes::keva_tower::run(),
         "spherical-joints" => scenes::spherical_joints::run(),
         "fixed-joints" => scenes::fixed_joints::run(),
         "revolute-joints" => scenes::revolute_joints::run(false),
-        "revolute-joints-batched" => scenes::revolute_joints_batched::run(),
+        "revolute-joints-batched" => scenes::revolute_joints::run(true),
 
         "dynamic-insertion" => scenes::dynamic_insertion::run(),
         "box-pile" => scenes::box_pile::run(),

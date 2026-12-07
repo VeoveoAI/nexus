@@ -64,8 +64,9 @@ pub use particles::{
     NexusParticleRegion, NexusParticleRegionSample, NexusParticleSlot, Particle, ParticleModel,
 };
 pub use physics::{
-    NexusGpuStepTiming, NexusMultibodyContactAudit, NexusObservedPose, NexusPhysicsObservation,
-    NexusPhysicsPlugin, NexusPhysicsProgress, NexusPhysicsSettings, NexusPhysicsStatus,
+    NexusBatchContactAudit, NexusGpuStepTiming, NexusMultibodyContactAudit, NexusObservedPose,
+    NexusPhysicsObservation, NexusPhysicsPlugin, NexusPhysicsProgress, NexusPhysicsSettings,
+    NexusPhysicsStatus,
 };
 pub use world::{BodyId, MAX_BODIES, NexusBox, NexusHinge, NexusScene, Topology};
 

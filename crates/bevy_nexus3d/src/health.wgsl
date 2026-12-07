@@ -21,6 +21,16 @@ struct MultibodyHealth {
 @group(0) @binding(3) var<storage, read> multibody_demand: array<u32>;
 @group(0) @binding(4) var<storage, read_write> multibody_health: MultibodyHealth;
 
+struct BatchHealth {
+    environments: u32,
+    bucket_end: u32,
+    peak_unsolved: u32,
+    first_unsolved_tick: u32,
+}
+
+@group(0) @binding(5) var<storage, read> color_buckets: array<u32>;
+@group(0) @binding(6) var<storage, read_write> batch_health: BatchHealth;
+
 fn record_pairs() {
     health.ticks += 1u;
     health.last_pairs = collision_pairs[0];
@@ -60,6 +70,24 @@ fn audit_multibody_tick() {
         if (health.first_invalid_tick == 0u) {
             health.first_invalid_tick = health.ticks;
             health.invalid_code = 3u;
+        }
+    }
+}
+
+@compute @workgroup_size(1)
+fn audit_batch_tick() {
+    record_pairs();
+    check_coloring();
+    // The last color groups the unsolved active constraints for every
+    // environment. This includes neither gap slots nor multibody-owned contacts.
+    let end = batch_health.bucket_end;
+    let unsolved = color_buckets[end] - color_buckets[end - batch_health.environments];
+    batch_health.peak_unsolved = max(batch_health.peak_unsolved, unsolved);
+    if (unsolved != 0u && batch_health.first_unsolved_tick == 0u) {
+        batch_health.first_unsolved_tick = health.ticks;
+        if (health.first_invalid_tick == 0u) {
+            health.first_invalid_tick = health.ticks;
+            health.invalid_code = 4u;
         }
     }
 }

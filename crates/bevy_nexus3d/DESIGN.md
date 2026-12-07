@@ -770,7 +770,12 @@ The body and collider reservations count the whole authored population.
 The pair reservation is the per-environment sizing hint used by Nexus for
 one flat GPU slab, with total capacity equal to the hint times the environment
 count. A clipped GPU allocation is reported. Progress and health counters
-report whole-batch totals. The adapter resolves each Bevy entity through
+report whole-batch totals. Batched topology audits the unsolved-contact bucket
+at every fixed tick with two reads of the GPU's color-major exclusive endpoints.
+Their difference counts active skipped contacts across all environments. The
+existing health dispatch records the peak total and first spill tick, with no
+extra dispatch, host traversal or per-environment readback; an invalid interval
+fails closed when observed. The adapter resolves each Bevy entity through
 its environment-local host handle to the actual interleaved GPU pose slot.
 The same slot table drives presentation, bounded exact observations and
 spring forces. Observed poses and grab receipts report their environment.

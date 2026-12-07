@@ -73,7 +73,12 @@ gallery_assets='nexus_gallery.js nexus_gallery_bg.wasm'
 navigation_assets='gallery.css gallery-nav.mjs'
 
 scene_source_url() {
-    module=$(printf '%s' "$2" | tr '-' '_')
+    # Batched and single-world layouts share the substantive authoring recipes.
+    case "$2" in
+        many-pyramids-batched|revolute-joints-batched) source_scene=${2%-batched} ;;
+        *) source_scene=$2 ;;
+    esac
+    module=$(printf '%s' "$source_scene" | tr '-' '_')
     printf '%s/crates/bevy_nexus%s/examples/scenes/%s.rs' "$source_root" "$1" "$module"
 }
 

@@ -56,6 +56,8 @@ pub struct EnvironmentStats {
     pub active: u32,
     pub selected: u32,
     pub scoped_pick: bool,
+    pub last_hit: Option<u32>,
+    pub holding: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -188,6 +190,11 @@ impl Snapshot {
                 "\nEnvs {}/{} | inspect #{} | grab {picking}",
                 environments.active, environments.configured, environments.selected
             );
+            if let Some(index) = environments.holding {
+                let _ = write!(text, "\nHolding body in env #{index}");
+            } else if let Some(index) = environments.last_hit {
+                let _ = write!(text, "\nLast hit env #{index}");
+            }
         }
         if let Some(grab) = &physics.grab {
             let action = if grab.requests > grab.completed {

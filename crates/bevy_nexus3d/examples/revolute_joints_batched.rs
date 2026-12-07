@@ -2,10 +2,8 @@
 
 mod common;
 #[path = "scenes/revolute_joints.rs"]
-mod revolute_joints;
-#[path = "scenes/revolute_joints_batched.rs"]
 mod scene;
 
 fn main() -> bevy::prelude::AppExit {
-    scene::run()
+    scene::run(true)
 }

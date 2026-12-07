@@ -9,8 +9,8 @@ use nexus_rbd3d::{math::Pose, pipeline::RbdState};
 use wgpu::util::DeviceExt;
 
 use super::{
-    BodySlots, NexusMultibodyContactAudit, NexusObservedPose, NexusPhysicsObservation,
-    NexusPhysicsSettings,
+    BodySlots, NexusBatchContactAudit, NexusMultibodyContactAudit, NexusObservedPose,
+    NexusPhysicsObservation, NexusPhysicsSettings,
 };
 use crate::graphics::{Health, compute, raw, storage_group, submit_compute};
 
@@ -18,6 +18,7 @@ const HEALTH_BYTES: u64 = size_of::<Health>() as u64;
 const POSE_BYTES: u64 = size_of::<Pose>() as u64;
 const BOUNDS_BYTES: u64 = size_of::<[u32; 8]>() as u64;
 const MULTIBODY_HEALTH_BYTES: u64 = size_of::<MultibodyHealth>() as u64;
+const BATCH_HEALTH_BYTES: u64 = size_of::<BatchHealth>() as u64;
 #[cfg(feature = "mpm")]
 use bevy_nexus_shared::particle_measurement::{ParticleSampleLayout, ParticleSampler};
 #[cfg(feature = "mpm")]
@@ -32,7 +33,8 @@ pub(super) struct Audit {
     step: (wgpu::ComputePipeline, wgpu::BindGroup),
     pairs_only: (wgpu::ComputePipeline, wgpu::BindGroup),
     empty: (wgpu::ComputePipeline, wgpu::BindGroup),
-    multibody: Option<MultibodyAudit>,
+    multibody: Option<ContactAudit>,
+    batch: Option<ContactAudit>,
     pending: Option<Pending>,
     bounds: Option<Bounds>,
     #[cfg(feature = "mpm")]
@@ -49,7 +51,16 @@ struct MultibodyHealth {
     first_overflow_tick: u32,
 }
 
-struct MultibodyAudit {
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct BatchHealth {
+    environments: u32,
+    bucket_end: u32,
+    peak_unsolved: u32,
+    first_unsolved_tick: u32,
+}
+
+struct ContactAudit {
     state: wgpu::Buffer,
     audit: (wgpu::ComputePipeline, wgpu::BindGroup),
 }
@@ -68,6 +79,7 @@ struct Pending {
     mapped: Mapping,
     bounds_offset: Option<u64>,
     multibody_offset: Option<u64>,
+    batch_offset: Option<u64>,
     #[cfg(feature = "mpm")]
     particle_copy: Option<(u64, Vec<u32>)>,
     #[cfg(feature = "mpm")]
@@ -156,7 +168,59 @@ impl Audit {
                     &health,
                 ],
             );
-            Some(MultibodyAudit {
+            Some(ContactAudit {
+                state: health,
+                audit: (pipeline, binding),
+            })
+        } else {
+            None
+        };
+        let batch = if bodies.num_batches() > 1 {
+            let environments = bodies.num_batches();
+            let health = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Nexus batched contact health"),
+                contents: bytemuck::bytes_of(&BatchHealth {
+                    environments,
+                    bucket_end: (bodies.max_colors() + 3) * environments - 1,
+                    ..BatchHealth::zeroed()
+                }),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            });
+            let pipeline = compute(
+                device,
+                "Nexus batched tick audit",
+                source,
+                "audit_batch_tick",
+            );
+            let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Nexus batched tick audit buffers"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: raw(bodies.collision_pairs_len_gpu().buffer())?
+                            .as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: raw(bodies.coloring_converged_gpu().buffer())?
+                            .as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: state.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: raw(bodies.color_buckets_gpu().buffer())?.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: health.as_entire_binding(),
+                    },
+                ],
+            });
+            Some(ContactAudit {
                 state: health,
                 audit: (pipeline, binding),
             })
@@ -197,6 +261,7 @@ impl Audit {
             pairs_only: (pairs_only, pairs_bind),
             empty: (empty, empty_bind),
             multibody,
+            batch,
             pending: None,
             bounds,
             #[cfg(feature = "mpm")]
@@ -226,6 +291,8 @@ impl Audit {
             &multibody.audit
         } else if inert {
             &self.pairs_only
+        } else if let Some(batch) = &self.batch {
+            &batch.audit
         } else {
             &self.step
         };
@@ -299,12 +366,14 @@ impl Audit {
         #[cfg(not(feature = "mpm"))]
         let base_size = rigid_bytes;
         let multibody_offset = self.multibody.as_ref().map(|_| base_size);
-        let size = base_size
-            + if multibody_offset.is_some() {
-                MULTIBODY_HEALTH_BYTES
-            } else {
-                0
-            };
+        let mut size = base_size;
+        if multibody_offset.is_some() {
+            size += MULTIBODY_HEALTH_BYTES;
+        }
+        let batch_offset = self.batch.as_ref().map(|_| size);
+        if batch_offset.is_some() {
+            size += BATCH_HEALTH_BYTES;
+        }
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Nexus selected entity poses"),
             size,
@@ -384,6 +453,9 @@ impl Audit {
                 MULTIBODY_HEALTH_BYTES,
             );
         }
+        if let Some((batch, offset)) = self.batch.as_ref().zip(batch_offset) {
+            encoder.copy_buffer_to_buffer(&batch.state, 0, &staging, offset, BATCH_HEALTH_BYTES);
+        }
         queue.submit([encoder.finish()]);
         let mapped = Arc::new(Mutex::new(None));
         let callback = mapped.clone();
@@ -400,6 +472,7 @@ impl Audit {
             mapped,
             bounds_offset,
             multibody_offset,
+            batch_offset,
             #[cfg(feature = "mpm")]
             particle_copy: particle_slots.map(|indices| (rigid_bytes, indices)),
             #[cfg(feature = "mpm")]
@@ -465,6 +538,16 @@ impl Audit {
                 peak_demand: raw.peak_demand,
                 first_overflow_tick: (raw.first_overflow_tick != 0)
                     .then_some(u64::from(raw.first_overflow_tick)),
+            }
+        });
+        let batch_contacts = pending.batch_offset.map(|offset| {
+            let raw: BatchHealth = bytemuck::pod_read_unaligned(
+                &bytes[offset as usize..(offset + BATCH_HEALTH_BYTES) as usize],
+            );
+            NexusBatchContactAudit {
+                peak_unsolved_constraints: raw.peak_unsolved,
+                first_unsolved_tick: (raw.first_unsolved_tick != 0)
+                    .then_some(u64::from(raw.first_unsolved_tick)),
             }
         });
         #[cfg(feature = "mpm")]
@@ -543,9 +626,11 @@ impl Audit {
                 1 => Some("collision-pair capacity exhausted"),
                 2 => Some("contact coloring failed to converge"),
                 3 => Some("multibody contact-constraint capacity exceeded"),
+                4 => Some("active contact constraints entered the unsolved bucket"),
                 _ => Some("unknown GPU audit result"),
             },
             multibody_contacts,
+            batch_contacts,
             body_bounds: bounds.map(|bounds| {
                 let decode = |n: u32| {
                     f32::from_bits(

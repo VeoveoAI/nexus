@@ -326,6 +326,7 @@ fn report(
         "first_invalid_tick": sample.first_invalid_tick,
         "invalid_reason": sample.invalid_reason,
         "multibody_contacts": sample.multibody_contacts,
+        "batch_contacts": sample.batch_contacts,
         "body_origin_bounds": sample.body_bounds.map(|(min, max)| [min.to_array(), max.to_array()]),
         "particle_positions": if sample.measured_particles.is_empty() {
             sample.particle_positions.iter().map(|(slot, position)|
@@ -373,6 +374,14 @@ fn report(
             active: progress.environment_count,
             selected: batch.selected.0,
             scoped_pick: batch.scoped_pick,
+            last_hit: interaction.and_then(|status| status.pick?.hit.map(|hit| hit.environment.0)),
+            holding: interaction.and_then(|status| {
+                let spring = status.spring?;
+                spring
+                    .released_tick
+                    .is_none()
+                    .then_some(spring.environment.0)
+            }),
         }),
         colliders: progress.active_colliders,
         impulse_joints: progress.impulse_joints,

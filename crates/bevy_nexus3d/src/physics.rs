@@ -161,6 +161,15 @@ pub struct NexusMultibodyContactAudit {
     pub first_overflow_tick: Option<u64>,
 }
 
+/// Audit of skipped active contact constraints across a batch of environments.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct NexusBatchContactAudit {
+    /// Largest skipped-contact total across all environments in any observed tick.
+    pub peak_unsolved_constraints: u32,
+    /// First fixed tick with an active contact outside the solve palette.
+    pub first_unsolved_tick: Option<u64>,
+}
+
 #[derive(Clone, Debug)]
 pub struct NexusPhysicsObservation {
     pub tick: u64,
@@ -175,6 +184,8 @@ pub struct NexusPhysicsObservation {
     pub invalid_reason: Option<&'static str>,
     /// Present only for worlds with active reduced-coordinate multibodies.
     pub multibody_contacts: Option<NexusMultibodyContactAudit>,
+    /// Present for multiple rigid-body environments.
+    pub batch_contacts: Option<NexusBatchContactAudit>,
     /// World-space minimum and maximum body origins, when enabled and nonempty.
     pub body_bounds: Option<(Vec3, Vec3)>,
     /// Selected particle buffer slots and world positions, when enabled.
@@ -1617,6 +1628,126 @@ mod tests {
                 .unwrap_err()
                 .contains("absent environment 2")
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a native WebGPU device"]
+    fn batched_fixed_packets_keep_overlapping_environments_isolated() {
+        use bevy::render::{renderer::initialize_renderer, settings::RenderResources};
+
+        let RenderResources(device, queue, _, adapter, instance, ..) = bevy::tasks::block_on(
+            initialize_renderer(wgpu::Backends::PRIMARY, None, &crate::nexus_wgpu_settings()),
+        );
+        let settings = NexusPhysicsSettings {
+            environment_count: 2,
+            body_capacity: 4,
+            collision_pair_capacity: 256,
+            deterministic: true,
+            ..default()
+        };
+        let status = NexusPhysicsStatus::default();
+        let mut world = World::new();
+        world.insert_resource(device.clone());
+        world.insert_resource(queue.clone());
+        world.insert_resource(instance);
+        world.insert_resource(adapter);
+        world.insert_resource(settings.clone());
+        world.insert_resource(status.clone());
+        world.run_system_cached(initialize).unwrap();
+        assert!(
+            status.progress().shared_device,
+            "{:?}",
+            status.progress().error
+        );
+        let mut runtime = world.remove_resource::<Runtime>().unwrap();
+        let (mut captures, mut selected) = (Vec::new(), Vec::new());
+        for (environment, floor_x) in [(NexusEnvironment(0), 0.0), (NexusEnvironment(1), 20.0)] {
+            let mut floor = description(&mut world);
+            floor.environment = Some(environment);
+            floor.body = NexusRigidBody::Fixed;
+            floor.initial_pose = Transform::from_xyz(floor_x, -0.5, 0.0);
+            floor.collider = Some(NexusCollider::cuboid(Vec3::new(3.0, 0.5, 3.0)));
+            captures.push(floor);
+
+            let mut body = description(&mut world);
+            body.environment = Some(environment);
+            body.initial_pose = Transform::from_xyz(0.0, 1.5, 0.0);
+            selected.push(body.entity);
+            captures.push(body);
+        }
+        let raw = device.wgpu_device();
+        status.observe_at(60, &selected).unwrap();
+        for tick in 1..=60 {
+            runtime
+                .apply(
+                    FixedPacket {
+                        tick,
+                        duration: std::time::Duration::from_secs_f64(1.0 / 60.0),
+                        friction_model: FrictionModel::Simplified,
+                        captures: std::mem::take(&mut captures),
+                        removals: Vec::new(),
+                        joints: Vec::new(),
+                        spring: None,
+                        #[cfg(feature = "mpm")]
+                        tool: None,
+                        #[cfg(feature = "mpm")]
+                        particles: Vec::new(),
+                    },
+                    &settings,
+                    &status,
+                    raw,
+                    &queue,
+                )
+                .unwrap();
+        }
+        assert_eq!(runtime.slots.by_entity[&selected[0]].index, 2);
+        assert_eq!(runtime.slots.by_entity[&selected[1]].index, 3);
+
+        runtime.request_sample(raw, &queue, &status, 60).unwrap();
+        raw.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })
+        .unwrap();
+        runtime.collect(&status).unwrap();
+        let progress = status.progress();
+        assert_eq!(
+            (
+                progress.environment_count,
+                progress.active_bodies,
+                progress.active_colliders
+            ),
+            (2, 4, 4)
+        );
+        let observation = progress.latest_observation.unwrap();
+        assert_eq!(observation.tick, 60);
+        assert!(observation.missing.is_empty() && observation.discarded.is_empty());
+        assert_eq!(
+            observation.readback_bytes,
+            28 + 2 * std::mem::size_of::<Pose>() as u64 + 16
+        );
+        assert_eq!(
+            observation
+                .batch_contacts
+                .unwrap()
+                .peak_unsolved_constraints,
+            0
+        );
+        let (supported, falling) = (&observation.poses[0], &observation.poses[1]);
+        assert_eq!(
+            (supported.entity, supported.environment),
+            (selected[0], NexusEnvironment(0))
+        );
+        assert_eq!(
+            (falling.entity, falling.environment),
+            (selected[1], NexusEnvironment(1))
+        );
+        assert!(
+            (supported.translation.y - 0.5).abs() < 0.04,
+            "{supported:?}"
+        );
+        assert!(falling.translation.y < -2.0, "{falling:?}");
     }
 
     #[test]
