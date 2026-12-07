@@ -18,7 +18,7 @@ pub(crate) fn run() -> AppExit {
             settings: || NexusPhysicsSettings {
                 body_capacity: 63_005,
                 friction_model: FrictionModel::Simplified,
-                collision_pair_capacity: 500_000,
+                collision_pair_capacity: 1_000_000,
                 observe_body_bounds: true,
                 ..default()
             },

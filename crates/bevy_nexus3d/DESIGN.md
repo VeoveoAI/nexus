@@ -738,3 +738,6 @@ Many Pyramids starts with 429,600 pair candidates across both banks and
 exhausted the default Topo-GC rounds at tick 1 in Chrome. This scene opts
 into the same independent round floor as Pyramid while retaining its
 declared pair and solver palette reservations.
+
+The full Boxes bin reserves 1,000,000 collision pairs for the late settling
+interval. Its other solver settings match the spatial rigid catalog.
