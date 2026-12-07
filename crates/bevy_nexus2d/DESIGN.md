@@ -92,6 +92,8 @@ as the spatial adapter. Native fixed reservations leave this feedback off.
 Planar gallery apps use the same optional diagnostics HUD and sampled GPU
 solver timing as the 3D gallery. The shared design specifies the clock,
 status fields, and HUD-free qualification capture. [Gallery diagnostics](../bevy_nexus3d/DESIGN.md#next-milestone-for-the-bevy-api)
+Ordinary browser playback uses the shared one-timestep virtual delta cap.
+Explicit fixed-per-frame and finite probes use their existing clocks.
 
 The Compound colliders example follows `rbd_compound2.rs`. It inserts the
 floor and right and left walls, then authors 200 rows of 20 U-shaped bodies

@@ -13,7 +13,6 @@ use bevy::{
             screenshot::{Screenshot, ScreenshotCaptured},
         },
     },
-    time::TimeUpdateStrategy,
 };
 use bevy_nexus_shared::{
     gallery::{
@@ -21,7 +20,7 @@ use bevy_nexus_shared::{
         MultibodyContactStats, ObservationStats, PhysicsStats,
     },
     navigation::{
-        GalleryGrabGesture, GalleryGrabProbe, GalleryNavigationPlugin, GalleryPlayback,
+        GalleryGrabGesture, GalleryGrabProbe, GalleryNavigationPlugin, configure_gallery_clock,
         orbit_camera,
     },
 };
@@ -145,7 +144,6 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
                 ..default()
             }),
     )
-    .insert_resource(Time::<Fixed>::from_hz(60.0))
     .insert_resource(settings)
     .insert_resource(RenderErrorHandler(|error, world, _| {
         world
@@ -175,15 +173,11 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
         );
         ticks
     });
-    if let Some(count) = option("fixed-per-frame").map(|value| positive(&value)) {
-        assert!(count <= 16, "use at most 16 fixed steps per frame");
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-            count as f64 * Time::<Fixed>::from_hz(60.0).timestep().as_secs_f64(),
-        )));
-    }
-    app.insert_resource(GalleryPlayback {
-        interactive: checkpoints.is_empty(),
-    });
+    configure_gallery_clock(
+        &mut app,
+        checkpoints.is_empty(),
+        option("fixed-per-frame").map(|value| positive(&value)),
+    );
     app.insert_resource(Example {
         name,
         checkpoints,

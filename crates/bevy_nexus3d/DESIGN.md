@@ -553,6 +553,15 @@ fixed overstep for that request, so a slow or manually timed render frame
 does not advance extra ticks. The virtual clock stays paused. Finite probes
 keep control of their own clock and ignore interactive playback commands.
 
+Ordinary interactive browser gallery apps set `Time<Virtual>::max_delta` to
+one configured fixed timestep (1/60 s at startup). Bevy uses its normal fixed
+loop and retains sub-tick overstep, but a slow browser frame or tab resume
+can contribute at most one timestep of virtual time. Playback slows below
+60 frames/s instead of sealing a batch of catch-up ticks. Native gallery
+playback, explicit `fixed-per-frame` runs and finite probes retain their
+existing clocks. Consumer apps and the standalone reference choose their
+own pacing. Wall-clock diagnostics still measure real elapsed time.
+
 The joints example can select its limited revolute assembly for observation.
 It samples the fixed base and both platforms, with no changes to authored
 bodies or joints. For each consecutive pair, compute the relative rotation

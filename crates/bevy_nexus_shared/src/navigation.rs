@@ -1,6 +1,9 @@
 use std::time::Duration;
 
-use bevy::{ecs::system::SystemParam, input::InputSystems, prelude::*, window::PrimaryWindow};
+use bevy::{
+    ecs::system::SystemParam, input::InputSystems, prelude::*, time::TimeUpdateStrategy,
+    window::PrimaryWindow,
+};
 
 #[cfg(feature = "pan-input")]
 use bevy::{
@@ -19,6 +22,39 @@ use bevy::{
 #[derive(Resource)]
 pub struct GalleryPlayback {
     pub interactive: bool,
+}
+
+/// Configure the common gallery clock after installing Bevy's time plugin.
+pub fn configure_gallery_clock(app: &mut App, interactive: bool, fixed_per_frame: Option<u64>) {
+    configure_gallery_clock_for_target(
+        app,
+        interactive,
+        fixed_per_frame,
+        cfg!(target_arch = "wasm32"),
+    );
+}
+
+fn configure_gallery_clock_for_target(
+    app: &mut App,
+    interactive: bool,
+    fixed_per_frame: Option<u64>,
+    browser: bool,
+) {
+    let fixed = Time::<Fixed>::from_hz(60.0);
+    let timestep = fixed.timestep();
+    app.insert_resource(fixed)
+        .insert_resource(GalleryPlayback { interactive });
+    if let Some(count) = fixed_per_frame {
+        assert!(
+            (1..=16).contains(&count),
+            "use 1 to 16 fixed steps per frame"
+        );
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(timestep * count as u32));
+    } else if browser && interactive {
+        app.world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .set_max_delta(timestep);
+    }
 }
 
 pub struct GalleryNavigationPlugin;
@@ -251,10 +287,45 @@ fn orbit_input(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::time::{TimePlugin, TimeUpdateStrategy};
+    use bevy::time::TimePlugin;
 
     #[derive(Default, Resource)]
     struct Ticks(u32);
+
+    #[test]
+    fn browser_catch_up_cap_applies_only_to_ordinary_interactive_playback() {
+        for (browser, interactive, manual, expected) in [
+            (true, true, None, 1),
+            (false, true, None, 9),
+            (true, false, None, 9),
+            (true, true, Some(4), 4),
+            (true, false, Some(4), 4),
+        ] {
+            let mut app = App::new();
+            app.add_plugins(TimePlugin)
+                .init_resource::<Ticks>()
+                .add_systems(FixedUpdate, |mut ticks: ResMut<Ticks>| ticks.0 += 1);
+            configure_gallery_clock_for_target(&mut app, interactive, manual, browser);
+
+            let timestep = app.world().resource::<Time<Fixed>>().timestep();
+            let cap = if browser && interactive && manual.is_none() {
+                timestep
+            } else {
+                Time::<Virtual>::default().max_delta()
+            };
+            assert_eq!(app.world().resource::<Time<Virtual>>().max_delta(), cap);
+            if manual.is_none() {
+                // Inject a slow OS/browser frame into Bevy's real time and fixed schedules.
+                app.insert_resource(TimeUpdateStrategy::ManualDuration(timestep * 9));
+            }
+            app.update();
+            for _ in 0..3 {
+                let before = app.world().resource::<Ticks>().0;
+                app.update();
+                assert_eq!(app.world().resource::<Ticks>().0 - before, expected);
+            }
+        }
+    }
 
     #[test]
     fn paused_single_step_uses_exact_fixed_loop_even_after_a_slow_frame() {
@@ -262,15 +333,15 @@ mod tests {
         app.add_plugins(TimePlugin)
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<Ticks>()
-            .insert_resource(GalleryPlayback { interactive: true })
-            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-                230,
-            )))
             .add_systems(
                 RunFixedMainLoop,
                 playback.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
             )
             .add_systems(FixedUpdate, |mut ticks: ResMut<Ticks>| ticks.0 += 1);
+        configure_gallery_clock_for_target(&mut app, true, None, true);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            230,
+        )));
         app.world_mut().resource_mut::<Time<Virtual>>().pause();
         app.update();
         assert_eq!(app.world().resource::<Ticks>().0, 0);
