@@ -9,7 +9,7 @@ pub use bevy_nexus_shared::interaction::PickOutcome as NexusPickOutcome;
 use bevy_nexus_shared::interaction::{InteractionStatus, PickCommand, PickHub, PickReport};
 use serde::{Serialize, Serializer};
 
-use crate::NexusPhysicsStatus;
+use crate::{NexusEnvironment, NexusPhysicsStatus};
 
 /// Enables GPU ray queries and fixed-tick ECS point springs for a Nexus world.
 /// Add after the app's render and physics plugins.
@@ -50,6 +50,7 @@ pub struct NexusPickHit {
     pub request_id: u64,
     #[serde(serialize_with = "serialize_entity")]
     pub entity: Entity,
+    pub environment: NexusEnvironment,
     pub created_tick: u64,
     #[serde(serialize_with = "serialize_vector")]
     pub local_point: Vec3,
@@ -64,6 +65,7 @@ pub struct NexusPickHit {
 pub struct NexusPointSpring {
     request_id: u64,
     pub(crate) entity: Entity,
+    pub(crate) environment: NexusEnvironment,
     pub(crate) created_tick: u64,
     pub(crate) local_point: Vec3,
     pub target: Vec3,
@@ -80,6 +82,7 @@ impl NexusPointSpring {
         Self {
             request_id: hit.request_id,
             entity: hit.entity,
+            environment: hit.environment,
             created_tick: hit.created_tick,
             local_point: hit.local_point,
             target,
@@ -107,6 +110,7 @@ pub struct NexusSpringStatus {
     pub request_id: u64,
     #[serde(serialize_with = "serialize_entity")]
     pub entity: Entity,
+    pub environment: NexusEnvironment,
     pub created_tick: u64,
     #[serde(serialize_with = "serialize_vector")]
     pub local_point: Vec3,
@@ -122,6 +126,7 @@ pub struct NexusSpringStatus {
 pub(crate) struct RayQuery {
     pub ray: Ray3d,
     pub max_distance: f32,
+    pub environment: Option<NexusEnvironment>,
 }
 
 pub(crate) type PickRequest = PickCommand<RayQuery>;
@@ -184,8 +189,28 @@ impl NexusInteractions {
         self.shared.status()
     }
 
-    /// Sample the current GPU scene at the next render-side query opportunity.
+    /// Sample the nearest collider across all environments at the next render-side query opportunity.
     pub fn request_pick(&self, ray: Ray3d, max_distance: f32) -> Result<u64, &'static str> {
+        self.request_pick_filtered(None, ray, max_distance)
+    }
+
+    /// Sample one environment, even when other environments overlap its geometry.
+    /// The asynchronous receipt reports `Unsupported` for an absent environment.
+    pub fn request_pick_in(
+        &self,
+        environment: NexusEnvironment,
+        ray: Ray3d,
+        max_distance: f32,
+    ) -> Result<u64, &'static str> {
+        self.request_pick_filtered(Some(environment), ray, max_distance)
+    }
+
+    fn request_pick_filtered(
+        &self,
+        environment: Option<NexusEnvironment>,
+        ray: Ray3d,
+        max_distance: f32,
+    ) -> Result<u64, &'static str> {
         if !ray.origin.is_finite()
             || !ray.direction.as_vec3().is_normalized()
             || !max_distance.is_finite()
@@ -194,7 +219,11 @@ impl NexusInteractions {
             return Err("Nexus ray and range must be finite with positive range");
         }
         self.shared.request(
-            RayQuery { ray, max_distance },
+            RayQuery {
+                ray,
+                max_distance,
+                environment,
+            },
             self.physics.submitted_tick(),
         )
     }
@@ -239,6 +268,7 @@ impl NexusInteractions {
                     *current = Some(NexusSpringStatus {
                         request_id: spring.request_id,
                         entity: spring.entity,
+                        environment: spring.environment,
                         created_tick: spring.created_tick,
                         local_point: spring.local_point,
                         target: spring.target,

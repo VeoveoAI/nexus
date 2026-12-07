@@ -174,6 +174,15 @@ impl Interactions {
                 .complete_pick(request, tick, NexusPickOutcome::Unsupported, None, 0);
             return;
         };
+        if request
+            .query
+            .environment
+            .is_some_and(|env| env.0 >= state.num_batches())
+        {
+            self.shared
+                .complete_pick(request, tick, NexusPickOutcome::Unsupported, None, 0);
+            return;
+        }
         if state.num_active_colliders() == 0 {
             self.shared
                 .complete_pick(request, tick, NexusPickOutcome::Miss, None, 0);
@@ -196,8 +205,16 @@ impl Interactions {
         tick: u64,
     ) -> Result<(), &'static str> {
         let error = |_| "Nexus pick requires the shared WebGPU buffers";
+        let per_environment = state.num_active_colliders();
+        let environments = state.num_batches();
+        let (count, indices) = request
+            .query
+            .environment
+            .map_or((per_environment * environments, (0, 1)), |env| {
+                (per_environment, (env.0, environments))
+            });
         let geometry = PickGeometry {
-            count: state.num_active_colliders(),
+            count,
             poses: raw(state.body_poses().buffer()).map_err(error)?,
             local_poses: raw(state.collider_local_poses().buffer()).map_err(error)?,
             shapes: raw(state.shapes().buffer()).map_err(error)?,
@@ -209,7 +226,7 @@ impl Interactions {
         let picking = self
             .picking
             .get_or_insert_with(|| PickPass::new(device, include_str!("pick.wgsl")));
-        let mapping = picking.submit(
+        let mapping = picking.submit_indexed(
             device,
             queue,
             geometry,
@@ -218,6 +235,7 @@ impl Interactions {
                 max_distance: request.query.max_distance,
                 direction: request.query.ray.direction.as_vec3().to_array(),
             },
+            indices,
         );
         self.pending = Some(Pending {
             request,
@@ -243,6 +261,12 @@ impl Interactions {
                 bodies,
             )
         });
+        let (outcome, hit) = match (pending.request.query.environment, hit) {
+            (Some(expected), Some(hit)) if hit.environment != expected => {
+                (NexusPickOutcome::Error, None)
+            }
+            _ => (outcome, hit),
+        };
         self.shared.complete_pick(
             pending.request,
             pending.sampled_tick,
@@ -296,11 +320,17 @@ impl Interactions {
             .by_entity
             .get(&spring.entity)
             .filter(|slot| {
-                slot.created_tick == spring.created_tick && slot.body == NexusRigidBody::Dynamic
+                slot.created_tick == spring.created_tick
+                    && slot.environment == spring.environment
+                    && slot.body == NexusRigidBody::Dynamic
             })
             .ok_or("Nexus point spring body has retired")?;
         let multibodies = state.multibodies();
-        let [body, link] = multibodies.link_of_body(0, slot.index);
+        let [body, link] = if state.num_batches() == 1 {
+            multibodies.link_of_body(0, slot.index)
+        } else {
+            [u32::MAX; 2]
+        };
         if body != u32::MAX {
             let layout = multibodies
                 .multibody_layout(0, body)
@@ -485,6 +515,7 @@ fn decode_hit(
         Some(NexusPickHit {
             request_id,
             entity,
+            environment: body.environment,
             created_tick: body.created_tick,
             local_point,
             world_point,
@@ -507,6 +538,7 @@ mod tests {
         let sampled_identities = [retired, survivor];
         let slot = |created_tick| Slot {
             index: 0,
+            environment: crate::NexusEnvironment(1),
             created_tick,
             body: NexusRigidBody::Dynamic,
             collider: None,
@@ -527,7 +559,9 @@ mod tests {
         };
         let (outcome, hit) = decode_hit(sample, 1, 2, &sampled_identities, &bodies);
         assert_eq!(outcome, NexusPickOutcome::Hit);
-        assert_eq!(hit.unwrap().entity, survivor);
+        let hit = hit.unwrap();
+        assert_eq!(hit.entity, survivor);
+        assert_eq!(hit.environment, crate::NexusEnvironment(1));
 
         let sample = PickSample { slot: 0, ..sample };
         assert_eq!(
@@ -577,12 +611,12 @@ mod tests {
         let vertices = buffer("unused vertices", &[0; 16]);
         let indices = buffer("unused indices", &[0; 4]);
         let pass = PickPass::new(device, include_str!("pick.wgsl"));
-        let sample = |z| {
-            let pending = pass.submit(
+        let sample = |z, count, indices_range| {
+            let pending = pass.submit_indexed(
                 device,
                 &queue,
                 PickGeometry {
-                    count: 65,
+                    count,
                     poses: &poses,
                     local_poses: &local_poses,
                     shapes: &shapes,
@@ -596,6 +630,7 @@ mod tests {
                     max_distance: 30.,
                     direction: [1., 0., 0.],
                 },
+                indices_range,
             );
             device
                 .poll(wgpu::PollType::Wait {
@@ -605,11 +640,16 @@ mod tests {
                 .unwrap();
             pending.poll().unwrap().unwrap()
         };
-        let nearest = sample(0.);
+        let nearest = sample(0., 65, (0, 1));
         assert_eq!(nearest.slot, 1);
         assert_eq!(nearest.distance, 2.5);
         assert_eq!(nearest.local_point, [2.5, 0., 0.]);
-        assert_eq!(sample(12.).slot, u32::MAX);
+        assert_eq!(sample(12., 65, (0, 1)).slot, u32::MAX);
+        // Collider 0 is at distance 4.5, while collider 64 is closer. An indexed
+        // query visits only the requested world-local range and returns a global slot.
+        assert_eq!(sample(0., 1, (0, 2)).slot, 0);
+        assert_eq!(sample(0., 33, (0, 2)).slot, 1);
+        assert_eq!(sample(0., 32, (1, 2)).slot, u32::MAX);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

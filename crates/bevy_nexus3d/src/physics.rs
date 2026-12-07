@@ -32,8 +32,8 @@ use crate::{
     WORKGROUP_STORAGE_BYTES,
     fixed_input::{
         self, BodyDescription, ChildCollider, FixedPacket, FixedQueue, NexusCollider,
-        NexusColliderShape, NexusInitialVelocity, NexusJoint, NexusJointKind, NexusRigidBody,
-        NexusVisual,
+        NexusColliderShape, NexusEnvironment, NexusInitialVelocity, NexusJoint, NexusJointKind,
+        NexusRigidBody, NexusVisual,
     },
     interaction::NexusInteractions,
 };
@@ -53,14 +53,18 @@ mod particle_draw;
 #[path = "physics/visual.rs"]
 mod visual;
 
-/// Configuration for one Nexus world.
+/// Configuration for one Nexus simulation with independent RBD environments.
 /// Insert before the app starts, either before or after plugin registration.
 /// Friction mode is the only field sampled on every fixed tick.
 #[derive(Clone, Resource)]
 pub struct NexusPhysicsSettings {
+    /// Number of independent RBD environments. Defaults to one.
+    pub environment_count: u32,
+    /// Maximum total authored body count across all environments.
     pub body_capacity: u32,
     /// Maximum authored collider count. Defaults to the body reservation.
     pub collider_capacity: Option<u32>,
+    /// Pair reservation per environment. Nexus shares the resulting total across the batch.
     pub collision_pair_capacity: u32,
     /// Requested contact-constraint slots for reduced-coordinate multibodies.
     /// Nexus may increase the slab to satisfy its minimum per-assembly reserve.
@@ -84,6 +88,7 @@ pub struct NexusPhysicsSettings {
 impl Default for NexusPhysicsSettings {
     fn default() -> Self {
         Self {
+            environment_count: 1,
             body_capacity: 128,
             collider_capacity: None,
             collision_pair_capacity: 8_192,
@@ -106,6 +111,8 @@ impl Default for NexusPhysicsSettings {
 #[derive(Clone, Debug, Default)]
 pub struct NexusPhysicsProgress {
     pub ready: bool,
+    /// Actual active environment count after the first fixed tick.
+    pub environment_count: u32,
     pub submitted_tick: u64,
     pub active_bodies: usize,
     pub active_colliders: u32,
@@ -139,6 +146,7 @@ pub struct NexusPhysicsProgress {
 #[derive(Clone, Debug)]
 pub struct NexusObservedPose {
     pub entity: Entity,
+    pub environment: NexusEnvironment,
     pub translation: Vec3,
     pub rotation: Quat,
 }
@@ -325,6 +333,7 @@ struct BodySlots {
 
 struct Slot {
     index: u32,
+    environment: NexusEnvironment,
     created_tick: u64,
     body: NexusRigidBody,
     collider: Option<NexusCollider>,
@@ -364,11 +373,30 @@ fn initialize(
         status.fail("Nexus requires positive capacities and substeps, with 1 to 63 solver colors");
         return;
     }
+    if settings.environment_count == 0
+        || settings.environment_count > settings.body_capacity
+        || settings
+            .collision_pair_capacity
+            .checked_mul(settings.environment_count)
+            .is_none()
+    {
+        status.fail("Nexus requires positive environment count, body slots for every environment and a representable total pair reservation");
+        return;
+    }
+    #[cfg(feature = "mpm")]
+    if settings.environment_count > 1 && settings.mpm.is_some() {
+        status.fail("Nexus MPM requires a single environment");
+        return;
+    }
     if !settings.gravity.is_finite() {
         status.fail("Nexus gravity must be finite");
         return;
     }
     let raw = device.wgpu_device();
+    if settings.environment_count > raw.limits().max_compute_workgroups_per_dimension {
+        status.fail("Nexus environment count exceeds the Bevy device's compute dispatch limit");
+        return;
+    }
     if raw.limits().max_compute_workgroup_storage_size < WORKGROUP_STORAGE_BYTES
         || raw.limits().max_storage_buffers_per_shader_stage < 8
         || adapter.get_info().device_type == wgpu::DeviceType::Cpu
@@ -570,6 +598,7 @@ impl BodySlots {
                 continue;
             };
             let physical_changed = existing.body != body.body
+                || existing.environment != body.environment
                 || existing.collider != body.collider
                 || existing.child_colliders != body.child_colliders
                 || existing.velocity != body.velocity
@@ -619,6 +648,7 @@ impl BodySlots {
             body.entity,
             Slot {
                 index,
+                environment: body.environment,
                 created_tick,
                 body: body.body,
                 collider: body.collider,
@@ -781,45 +811,40 @@ impl Runtime {
         joints: &[(Entity, Option<NexusJoint>)],
         seconds: f32,
     ) -> Result<(), String> {
-        for &(entity, joint) in joints {
-            if let Some(joint) = joint {
-                validate_joint_descriptor(&joint.data)
-                    .map_err(|error| format!("unsupported Nexus joint {entity}: {error}"))?;
-            }
-        }
+        validate_environment_topology(bodies, joints, settings.environment_count)?;
         self.sealed_topology = sealed;
         if self.sealed_topology {
             let prepared = bodies
                 .iter()
                 .map(prepare_sealed_body)
                 .collect::<Result<Vec<_>, _>>()?;
+            for _ in 1..settings.environment_count {
+                self.scene.add_environment();
+            }
             self.scene.set_rbd_timestep(seconds, settings.substeps);
             let mut handles = EntityHashMap::default();
             for (description, prepared) in bodies.iter().zip(prepared) {
+                let env = description.environment.0 as usize;
                 let handle = self
                     .scene
-                    .insert_body_in(0, prepared.body, description.coupling());
+                    .insert_body_in(env, prepared.body, description.coupling());
                 for collider in prepared.colliders {
-                    self.scene.insert_collider_in(0, collider, Some(handle));
+                    self.scene.insert_collider_in(env, collider, Some(handle));
                 }
-                handles.insert(description.entity, handle);
+                handles.insert(description.entity, (env, handle));
             }
             for &(entity, joint) in joints {
                 let Some(joint) = joint else { continue };
-                let (&parent, &child) = handles
-                    .get(&joint.parent)
-                    .zip(handles.get(&joint.child))
-                    .filter(|(parent, child)| parent != child)
-                    .ok_or_else(|| {
-                        format!("joint {entity} must connect two distinct authored bodies")
-                    })?;
+                let (env, parent) = handles[&joint.parent];
+                let (_, child) = handles[&joint.child];
                 match joint.kind {
                     NexusJointKind::Impulse => {
-                        self.scene.insert_impulse_joint(parent, child, joint.data);
+                        self.scene
+                            .insert_impulse_joint_in(env, parent, child, joint.data);
                     }
                     NexusJointKind::Multibody => {
                         self.scene
-                            .insert_multibody_joint(parent, child, joint.data)
+                            .insert_multibody_joint_in(env, parent, child, joint.data)
                             .ok_or_else(|| {
                                 format!("joint {entity} cannot be added to the multibody topology")
                             })?;
@@ -833,12 +858,8 @@ impl Runtime {
                 .iter()
                 .map(BodyDescription::collider_count)
                 .sum::<usize>();
-            let active_colliders = self
-                .scene
-                .rbd
-                .as_ref()
-                .expect("sealed RBD")
-                .num_active_colliders() as usize;
+            let state = self.scene.rbd.as_ref().expect("sealed RBD");
+            let active_colliders = (state.num_active_colliders() * state.num_batches()) as usize;
             if active_colliders != expected_colliders {
                 return Err(format!(
                     "Nexus collider allocation mismatch: authored {expected_colliders}, GPU {active_colliders}",
@@ -846,15 +867,23 @@ impl Runtime {
             }
             let mut ordered = Vec::with_capacity(bodies.len());
             for body in bodies {
+                let (env, handle) = handles[&body.entity];
                 let index = self
                     .scene
-                    .rigid_body_gpu_index(0, handles[&body.entity])
+                    .rigid_body_gpu_index(env, handle)
                     .ok_or_else(|| {
                         format!("Nexus did not allocate a GPU slot for {}", body.entity)
                     })?;
                 ordered.push((index, body.clone()));
             }
             ordered.sort_unstable_by_key(|(index, _)| *index);
+            if ordered
+                .iter()
+                .enumerate()
+                .any(|(expected, (slot, _))| expected != *slot as usize)
+            {
+                return Err("Nexus did not allocate a contiguous active rigid-body prefix".into());
+            }
             for (index, body) in ordered {
                 self.slots.add(body, index, 1);
                 #[cfg(feature = "mesh")]
@@ -868,11 +897,12 @@ impl Runtime {
             .rbd
             .as_mut()
             .expect("Nexus rigid-body state initialized");
-        if state.collision_pairs_capacity() < settings.collision_pair_capacity {
+        let requested_pairs = settings.collision_pair_capacity * settings.environment_count;
+        if state.collision_pairs_capacity() < requested_pairs {
             return Err(format!(
                 "Nexus device supports {} collision-pair slots, requested {}",
                 state.collision_pairs_capacity(),
-                settings.collision_pair_capacity,
+                requested_pairs,
             ));
         }
         state.set_gravity(&self.backend, settings.gravity.to_array());
@@ -901,6 +931,14 @@ impl Runtime {
         let plan = self
             .slots
             .plan(packet.captures, &packet.removals, settings.body_capacity)?;
+        for body in &plan.append {
+            if body.environment.0 >= settings.environment_count {
+                return Err(format!(
+                    "Nexus body {} belongs to absent environment {}",
+                    body.entity, body.environment.0
+                ));
+            }
+        }
         let wants_sealed_layout = !packet.joints.is_empty()
             || plan.append.iter().any(|body| {
                 body.is_coupled() || body.has_collider_children() || body.has_shared_geometry()
@@ -913,7 +951,7 @@ impl Runtime {
                 "live rigid-body topology edits are unsupported with joints, compound colliders, shared geometry or MPM boundaries".into(),
             );
         }
-        let sealed = self.sealed_topology || wants_sealed_layout;
+        let sealed = settings.environment_count > 1 || self.sealed_topology || wants_sealed_layout;
         if packet.tick == 1 || !plan.append.is_empty() || !plan.remove.is_empty() {
             let collider_count = self.slots.in_slot.len() - plan.remove.len()
                 + plan
@@ -1063,12 +1101,9 @@ impl Runtime {
             self.scene.run_stats.coloring_round_budget
         };
         progress.active_bodies = self.slots.in_slot.len();
-        progress.active_colliders = self
-            .scene
-            .rbd
-            .as_ref()
-            .expect("active RBD")
-            .num_active_colliders();
+        let gpu = self.scene.rbd.as_ref().expect("active RBD");
+        progress.environment_count = gpu.num_batches();
+        progress.active_colliders = gpu.num_active_colliders() * gpu.num_batches();
         progress.additions += if packet.tick == 1 && self.sealed_topology {
             progress.active_bodies as u64
         } else {
@@ -1076,7 +1111,6 @@ impl Runtime {
         };
         if packet.tick == 1 && self.sealed_topology {
             let counts = self.scene.counts();
-            let gpu = self.scene.rbd.as_ref().expect("finalized rigid topology");
             progress.impulse_joints = counts.impulse_joints;
             progress.collision_geometry = gpu.collision_geometry();
             progress.multibodies = counts.multibodies;
@@ -1088,7 +1122,8 @@ impl Runtime {
                 .multibodies()
                 .map(|body| body.links().count().saturating_sub(1))
                 .sum();
-            progress.gpu_rigid_impulse_joints = gpu.joints().num_active_joints();
+            progress.gpu_rigid_impulse_joints =
+                gpu.joints().num_active_joints() * gpu.num_batches();
             progress.gpu_multibody_dof_slots_per_batch = gpu.multibodies().dofs_per_batch();
         }
         #[cfg(feature = "mpm")]
@@ -1193,6 +1228,80 @@ impl BodyDescription {
         }
         RbdCoupling::None
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct EnvironmentTopology {
+    bodies: usize,
+    colliders: usize,
+    impulse_joints: usize,
+}
+
+fn validate_environment_topology(
+    bodies: &[BodyDescription],
+    joints: &[(Entity, Option<NexusJoint>)],
+    count: u32,
+) -> Result<(), String> {
+    let mut topology = vec![EnvironmentTopology::default(); count as usize];
+    for body in bodies {
+        let env = topology
+            .get_mut(body.environment.0 as usize)
+            .ok_or_else(|| {
+                format!(
+                    "Nexus body {} belongs to absent environment {}",
+                    body.entity, body.environment.0
+                )
+            })?;
+        env.bodies += 1;
+        env.colliders += body.collider_count();
+    }
+    if !joints.is_empty() {
+        let environments: EntityHashMap<_> = bodies
+            .iter()
+            .map(|body| (body.entity, body.environment.0))
+            .collect();
+        for &(entity, joint) in joints {
+            let Some(joint) = joint else { continue };
+            validate_joint_descriptor(&joint.data)
+                .map_err(|error| format!("unsupported Nexus joint {entity}: {error}"))?;
+            let (&parent_env, &child_env) = environments
+                .get(&joint.parent)
+                .zip(environments.get(&joint.child))
+                .filter(|_| joint.parent != joint.child)
+                .ok_or_else(|| {
+                    format!("joint {entity} must connect two distinct authored bodies")
+                })?;
+            if parent_env != child_env {
+                return Err(format!(
+                    "joint {entity} connects Nexus environments {parent_env} and {child_env}"
+                ));
+            }
+            if joint.kind == NexusJointKind::Impulse {
+                topology[parent_env as usize].impulse_joints += 1;
+            } else if count > 1 {
+                return Err(format!(
+                    "reduced-coordinate joint {entity} requires one Nexus environment"
+                ));
+            }
+        }
+    }
+    if count > 1 {
+        let first = topology[0];
+        if first.bodies == 0 || first.colliders == 0 {
+            return Err("batched Nexus environment zero requires bodies and colliders".into());
+        }
+        if let Some((env, actual)) = topology
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, env)| **env != first)
+        {
+            return Err(format!(
+                "batched Nexus environment {env} must match environment zero: {actual:?} versus {first:?}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn validate_joint_descriptor(joint: &crate::GenericJoint) -> Result<(), &'static str> {
@@ -1439,6 +1548,7 @@ mod tests {
     fn description(world: &mut World) -> BodyDescription {
         BodyDescription {
             entity: world.spawn_empty().id(),
+            environment: NexusEnvironment::default(),
             body: NexusRigidBody::Dynamic,
             collider: Some(NexusCollider::ball(0.5)),
             child_colliders: Vec::new(),
@@ -1449,6 +1559,69 @@ mod tests {
             #[cfg(feature = "mpm")]
             boundary: None,
         }
+    }
+
+    #[test]
+    fn batched_preflight_requires_equal_populations_and_local_joint_endpoints() {
+        let mut world = World::new();
+        let mut bodies = std::array::from_fn::<_, 4, _>(|_| description(&mut world));
+        for body in &mut bodies[2..] {
+            body.environment = NexusEnvironment(1);
+        }
+        let fixed = crate::FixedJointBuilder::new().build().data;
+        let mut joints = [
+            (
+                world.spawn_empty().id(),
+                Some(NexusJoint {
+                    parent: bodies[0].entity,
+                    child: bodies[1].entity,
+                    kind: NexusJointKind::Impulse,
+                    data: fixed,
+                }),
+            ),
+            (
+                world.spawn_empty().id(),
+                Some(NexusJoint {
+                    parent: bodies[2].entity,
+                    child: bodies[3].entity,
+                    kind: NexusJointKind::Impulse,
+                    data: fixed,
+                }),
+            ),
+        ];
+        assert_eq!(validate_environment_topology(&bodies, &joints, 2), Ok(()));
+        assert!(
+            validate_environment_topology(&bodies, &joints[..1], 2)
+                .unwrap_err()
+                .contains("must match")
+        );
+        assert!(
+            validate_environment_topology(&bodies[..3], &[], 2)
+                .unwrap_err()
+                .contains("must match")
+        );
+        joints[1].1.as_mut().unwrap().child = bodies[0].entity;
+        assert!(
+            validate_environment_topology(&bodies, &joints, 2)
+                .unwrap_err()
+                .contains("connects Nexus environments 1 and 0")
+        );
+        bodies[2].environment = NexusEnvironment(2);
+        assert!(
+            validate_environment_topology(&bodies, &[], 2)
+                .unwrap_err()
+                .contains("absent environment 2")
+        );
+    }
+
+    #[test]
+    fn live_body_environment_cannot_be_reassigned() {
+        let mut world = World::new();
+        let mut body = description(&mut world);
+        let mut slots = BodySlots::default();
+        slots.add(body.clone(), 0, 1);
+        body.environment = NexusEnvironment(1);
+        assert!(slots.plan(vec![body], &[], 1).is_err());
     }
 
     #[cfg(feature = "mpm")]

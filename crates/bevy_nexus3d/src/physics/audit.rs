@@ -432,19 +432,20 @@ impl Audit {
         let mut poses = Vec::with_capacity(pending.entities.len());
         let mut discarded = Vec::new();
         for (index, entity) in pending.entities.into_iter().enumerate() {
-            if bodies
+            let Some(body) = bodies
                 .by_entity
                 .get(&entity)
-                .is_none_or(|body| body.created_tick > pending.tick)
-            {
+                .filter(|body| body.created_tick <= pending.tick)
+            else {
                 discarded.push(entity);
                 continue;
-            }
+            };
             let offset = (HEALTH_BYTES + index as u64 * POSE_BYTES) as usize;
             let pose: Pose =
                 bytemuck::pod_read_unaligned(&bytes[offset..offset + POSE_BYTES as usize]);
             poses.push(NexusObservedPose {
                 entity,
+                environment: body.environment,
                 translation: Vec3::from_array(pose.translation.to_array()),
                 rotation: Quat::from_array(pose.rotation.to_array()),
             });

@@ -33,6 +33,12 @@ pub enum NexusRigidBody {
     KinematicVelocity,
 }
 
+/// Index of a body's independent RBD environment. Omit this component for
+/// environment zero. Membership is fixed once the body becomes live.
+#[derive(Clone, Copy, Component, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[component(immutable)]
+pub struct NexusEnvironment(pub u32);
+
 /// Inline primitives and prepared, shared geometry.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NexusColliderShape {
@@ -151,6 +157,7 @@ pub(crate) struct ChildCollider {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BodyDescription {
     pub entity: Entity,
+    pub environment: NexusEnvironment,
     pub body: NexusRigidBody,
     pub collider: Option<NexusCollider>,
     pub child_colliders: Vec<ChildCollider>,
@@ -252,6 +259,8 @@ pub(crate) fn install(app: &mut App, shared: std::sync::Arc<Mutex<FixedQueue>>, 
         .add_observer(on_remove::<NexusVisual>)
         .add_observer(on_insert::<NexusInitialVelocity>)
         .add_observer(on_remove::<NexusInitialVelocity>)
+        .add_observer(on_insert::<NexusEnvironment>)
+        .add_observer(on_remove::<NexusEnvironment>)
         .add_observer(collider_inserted::<ChildOf>)
         .add_observer(collider_removed::<ChildOf>)
         .add_observer(
@@ -339,6 +348,7 @@ type AuthoredBodyQuery<'w, 's> = Query<
         Option<&'static NexusInitialVelocity>,
         Has<ChildOf>,
         Option<&'static Children>,
+        Option<&'static NexusEnvironment>,
     ),
 >;
 
@@ -447,8 +457,17 @@ fn seal_tick(
         ..
     } = &mut *dirty;
     for entity in order.drain(..) {
-        let Ok((_, body, collider, initial_pose, visual, velocity, parented, children)) =
-            bodies.get(entity)
+        let Ok((
+            _,
+            body,
+            collider,
+            initial_pose,
+            visual,
+            velocity,
+            parented,
+            children,
+            environment,
+        )) = bodies.get(entity)
         else {
             removals.push(entity);
             continue;
@@ -478,6 +497,7 @@ fn seal_tick(
         }
         captures.push(BodyDescription {
             entity,
+            environment: environment.copied().unwrap_or_default(),
             body: *body,
             collider: collider.cloned(),
             child_colliders,

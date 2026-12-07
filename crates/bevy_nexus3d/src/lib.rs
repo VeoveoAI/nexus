@@ -36,8 +36,8 @@ pub use control::{
     GpuInfo, Metrics, NexusController, Observation, ObservedBody, PassClock, Phase, Status,
 };
 pub use fixed_input::{
-    NexusCollider, NexusColliderShape, NexusFixedInput, NexusInitialVelocity, NexusJoint,
-    NexusJointKind, NexusRigidBody, NexusVisual,
+    NexusCollider, NexusColliderShape, NexusEnvironment, NexusFixedInput, NexusInitialVelocity,
+    NexusJoint, NexusJointKind, NexusRigidBody, NexusVisual,
 };
 pub use interaction::{
     NexusInteractionPlugin, NexusInteractionStatus, NexusInteractions, NexusPick, NexusPickHit,

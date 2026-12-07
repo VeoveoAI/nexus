@@ -16,6 +16,8 @@ struct Ray {
     direction: vec3<f32>,
     count: u32,
     groups: u32,
+    index_start: u32,
+    index_stride: u32,
 }
 
 struct Hit {
@@ -231,15 +233,16 @@ fn reduce(lane: u32, best: vec2<u32>) {
 fn pick_candidates(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) batch: vec3<u32>) {
     var best = vec2(NONE, NONE);
     for (var i = batch.x * 64u + lane; i < ray.count; i += ray.groups * 64u) {
-        let body = poses[parents[i]];
-        let local = local_poses[i];
+        let collider = ray.index_start + i * ray.index_stride;
+        let body = poses[parents[collider]];
+        let local = local_poses[collider];
         let body_origin = inverse_rotate(body.rotation, ray.origin - body.translation.xyz);
         let body_direction = inverse_rotate(body.rotation, ray.direction);
         let origin = inverse_rotate(local.rotation, body_origin - local.translation.xyz);
         let direction = inverse_rotate(local.rotation, body_direction);
-        let distance = cast_shape(origin, direction, shapes[i]);
+        let distance = cast_shape(origin, direction, shapes[collider]);
         if distance < MISS && distance <= ray.max_distance && distance >= 0.0 {
-            best = closest(best, vec2(bitcast<u32>(distance + 0.0), i));
+            best = closest(best, vec2(bitcast<u32>(distance + 0.0), collider));
         }
     }
     reduce(lane, best);

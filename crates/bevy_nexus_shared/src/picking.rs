@@ -16,7 +16,9 @@ struct Input {
     direction: [f32; 3],
     count: u32,
     groups: u32,
-    padding: [u32; 3],
+    index_start: u32,
+    index_stride: u32,
+    padding: u32,
 }
 
 #[repr(C)]
@@ -170,6 +172,20 @@ impl PickPass {
         geometry: PickGeometry<'_>,
         ray: Ray,
     ) -> PendingPick {
+        self.submit_indexed(device, queue, geometry, ray, (0, 1))
+    }
+
+    /// Pick from an interleaved collider buffer. `geometry.count` is the
+    /// number of visited colliders and `indices` supplies the start and stride.
+    /// The shader must read both uniform fields and return global slots.
+    pub fn submit_indexed(
+        &self,
+        device: &gpu::Device,
+        queue: &gpu::Queue,
+        geometry: PickGeometry<'_>,
+        ray: Ray,
+        indices: (u32, u32),
+    ) -> PendingPick {
         let groups = geometry.count.div_ceil(LANES).clamp(1, MAX_GROUPS);
         queue.write_buffer(
             &self.input,
@@ -180,7 +196,9 @@ impl PickPass {
                 direction: ray.direction,
                 count: geometry.count,
                 groups,
-                padding: [0; 3],
+                index_start: indices.0,
+                index_stride: indices.1,
+                padding: 0,
             }),
         );
         let input = [

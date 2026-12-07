@@ -714,8 +714,9 @@ Pyramids, Keva Tower, Spherical Joints, Fixed Joints, and Revolute Joints.
 Joints, Prismatic Joints, Multibody Pendulum, Compound Colliders, Dynamic
 Insertion, Pyramid, and Trimesh retain their existing public routes.
 Box Pile remains a separate example from the upstream stress registry.
-Native importers, multi-world batched examples, TileLang comparison and
-other stress registry entries are outside this catalog.
+Native importers, TileLang comparison and other stress registry entries
+are outside the single-world catalog. The batched gallery runs two
+additional upstream rigid scenarios.
 
 The gallery authors the original single-world populations, shape seed,
 local collider geometry, rigid-body origins, joint graphs, and initialization
@@ -741,3 +742,45 @@ declared pair and solver palette reservations.
 
 The full Boxes bin reserves 1,000,000 collision pairs for the late settling
 interval. Its other solver settings match the spatial rigid catalog.
+
+### Batched rigid-body environments
+
+One `NexusPhysicsPlugin` can step multiple independent RBD environments
+on the shared device from the same fixed-clock packet. Set
+`NexusPhysicsSettings::environment_count` before plugin finish, and put
+`NexusEnvironment(index)` on each rigid body outside the default environment
+zero. Bodies still use ordinary Bevy entities, transforms, meshes, colliders
+and entity-based `NexusJoint`s. A body's transform remains in presentation
+world coordinates. Two environments may overlap visually without colliding.
+
+The adapter finalizes batched topology at the first fixed tick. Each
+environment must have equal nonzero body and collider counts and the same
+number of impulse joints, as required by Nexus's packed solver. Joint
+endpoints must be distinct bodies in the same environment. Invalid batch
+indices, joint membership, uneven topology and allocations outside the
+declared reservations fail before GPU topology creation. Batched mode
+supports impulse joints and sealed rigid colliders. Material-point coupling
+and reduced-coordinate joints require a single environment. Live physical
+topology edits and environment reassignment are rejected after finalization.
+Unchanged ticks do not traverse every body, joint or environment on the host.
+
+The body and collider reservations count the whole authored population.
+The pair reservation is the per-environment sizing hint used by Nexus for
+one flat GPU slab, with total capacity equal to the hint times the environment
+count. A clipped GPU allocation is reported. Progress and health counters
+report whole-batch totals. The adapter resolves each Bevy entity through
+its environment-local host handle to the actual interleaved GPU pose slot.
+The same slot table drives presentation, bounded exact observations and
+spring forces. Observed poses and grab receipts report their environment.
+Ray picks may search all environments or one explicit environment. The
+scoped GPU dispatch reads only that environment's interleaved colliders.
+Picking and observations transfer only compact results, and do not mirror
+the body's pose on the CPU each frame.
+
+Many Pyramids (Batched) and Revolute Joints (Batched) use the upstream
+40 and 2,000 environments. The pyramid recipe has 3,661 bodies per
+environment, including one floor and two 60-layer pyramids. The revolute
+recipe has 41 bodies and 40 impulse joints per environment. Their native
+and web launch options select a reproducible prefix of environments and an
+environment for named observations. The HUD and exact receipts identify
+the number of active environments and the environment being inspected.
