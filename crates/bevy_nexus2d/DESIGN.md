@@ -158,7 +158,7 @@ the reserved solver palette. Planar settings expose the same optional
 The ordinary budget and palette allocation are preserved by default. The
 Pyramid scene uses a 256-round floor because its first fixed tick begins
 with 160,000 pair candidates. Dense bin examples can also need a wider
-palette after the bodies land. Balls reserves 32 colors, Boxes 63 with
+palette after the bodies land. Balls reserves 63 colors, Boxes 63 with
 a 128-round floor and 450,000 pair slots, and Boxes & Balls 63 with a
 64-round floor. The shared diagnostics report the configured palette and
 actual scheduled rounds.
