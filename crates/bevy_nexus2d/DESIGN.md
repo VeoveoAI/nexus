@@ -197,7 +197,11 @@ impact-row brick and upper brick. Its ordinary body updates and camera controls
 use the public adapter. Stress routes reserve fixed pair and color budgets for
 qualification and publish the effective capacity and any failed interval.
 A reservation beyond the device's supported pair storage is rejected before
-building the scene's GPU state.
+building the scene's GPU state. The 400×100 Wrecking Ball uses a 512-round
+coloring floor with 63 solver colors and 220,000 pair slots. Metal at 256
+rounds left active contacts unsolved at the first tick. The direct matched
+512-round control cleared the convergence and skipped-contact checks through
+tick 120 with the same palette and pair capacity.
 
 The full planar stress catalog adds the 50-, 100- and 200-row pyramids,
 three sizes of seeded Box Rain, the 320×320 and 512×512 welded lattices,

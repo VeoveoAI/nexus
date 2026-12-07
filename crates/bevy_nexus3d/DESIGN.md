@@ -842,3 +842,7 @@ adaptive viewer's AABB estimate. Large scenes are authored at their full
 stock size and report device or physical interval limits through the same
 diagnostics as smaller scenes. They reuse the same handful of GPU mesh
 assets and do not mirror body or joint state to the host during a frame.
+Brick Ring (110k) uses a 512-round coloring floor with 63 solver colors and
+1,000,000 pair slots. Metal at 256 rounds left active contacts unsolved
+at tick 2. The direct matched 512-round control cleared the convergence
+and skipped-contact checks through tick 120 at the same palette and pair capacity.

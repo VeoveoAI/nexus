@@ -16,6 +16,6 @@ pub(crate) fn run() -> AppExit {
             ("ring-top", 110_318),
         ],
         1_000_000,
-        256,
+        512,
     )
 }

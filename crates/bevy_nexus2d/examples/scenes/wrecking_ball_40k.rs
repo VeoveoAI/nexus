@@ -16,6 +16,6 @@ pub(crate) fn run() -> AppExit {
             ("brick-top", 39_601),
         ],
         220_000,
-        256,
+        512,
     )
 }
