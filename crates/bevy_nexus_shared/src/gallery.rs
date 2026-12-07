@@ -30,6 +30,8 @@ pub struct PhysicsStats {
     pub error: Option<String>,
     pub bodies: usize,
     pub colliders: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environments: Option<EnvironmentStats>,
     pub impulse_joints: usize,
     pub articulated_joints: usize,
     pub particles: usize,
@@ -46,6 +48,14 @@ pub struct PhysicsStats {
     pub mapped_readback_bytes: u64,
     pub observation: Option<ObservationStats>,
     pub grab: Option<GrabStats>,
+}
+
+#[derive(Serialize)]
+pub struct EnvironmentStats {
+    pub configured: u32,
+    pub active: u32,
+    pub selected: u32,
+    pub scoped_pick: bool,
 }
 
 #[derive(Serialize)]
@@ -167,6 +177,18 @@ impl Snapshot {
             "{rate}\n{execution} | {device}\nTick {tick} | {:.0} Hz fixed{paused}\nBodies {} | colliders {}\nJoints {joint_count} | particles {}\nNexus CPU step {cpu} | GPU {gpu}\nBevy Update {update} | Render {render}\nH HUD | D details | Space pause | N step",
             physics.fixed_hz, physics.bodies, physics.colliders, physics.particles,
         );
+        if let Some(environments) = &physics.environments {
+            let picking = if environments.scoped_pick {
+                "selected only"
+            } else {
+                "all"
+            };
+            let _ = write!(
+                text,
+                "\nEnvs {}/{} | inspect #{} | grab {picking}",
+                environments.active, environments.configured, environments.selected
+            );
+        }
         if let Some(grab) = &physics.grab {
             let action = if grab.requests > grab.completed {
                 "picking"

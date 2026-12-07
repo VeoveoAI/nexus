@@ -20,8 +20,8 @@ balls-2d boxes-2d boxes-and-balls-2d pyramid-2d primitives-2d
 spherical-joints-2d prismatic-joints-2d fixed-joints-2d'
 scenes_3d='dynamic-insertion joints multibody-pendulum prismatic-joints sand-emitter box-pile
 compound-colliders pyramid trimesh cantilever-beam sand heightfield elastic-cut erosion snow jelly-drop
-balls boxes boxes-and-balls primitives many-pyramids
-keva-tower spherical-joints fixed-joints revolute-joints'
+balls boxes boxes-and-balls primitives many-pyramids many-pyramids-batched
+keva-tower spherical-joints fixed-joints revolute-joints revolute-joints-batched'
 
 case "$gallery_profile" in
     standalone|shared) ;;

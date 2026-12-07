@@ -124,6 +124,11 @@ path = "examples/many_pyramids.rs"
 required-features = ["gallery"]
 
 [[example]]
+name = "many-pyramids-batched"
+path = "examples/many_pyramids_batched.rs"
+required-features = ["gallery"]
+
+[[example]]
 name = "keva-tower"
 path = "examples/keva_tower.rs"
 required-features = ["gallery"]
@@ -141,6 +146,11 @@ required-features = ["gallery"]
 [[example]]
 name = "revolute-joints"
 path = "examples/revolute_joints.rs"
+required-features = ["gallery"]
+
+[[example]]
+name = "revolute-joints-batched"
+path = "examples/revolute_joints_batched.rs"
 required-features = ["gallery"]
 
 [[example]]

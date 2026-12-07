@@ -598,7 +598,7 @@ impl BodySlots {
                 continue;
             };
             let physical_changed = existing.body != body.body
-                || existing.environment != body.environment
+                || existing.environment != body.environment()
                 || existing.collider != body.collider
                 || existing.child_colliders != body.child_colliders
                 || existing.velocity != body.velocity
@@ -648,7 +648,7 @@ impl BodySlots {
             body.entity,
             Slot {
                 index,
-                environment: body.environment,
+                environment: body.environment(),
                 created_tick,
                 body: body.body,
                 collider: body.collider,
@@ -824,7 +824,7 @@ impl Runtime {
             self.scene.set_rbd_timestep(seconds, settings.substeps);
             let mut handles = EntityHashMap::default();
             for (description, prepared) in bodies.iter().zip(prepared) {
-                let env = description.environment.0 as usize;
+                let env = description.environment().0 as usize;
                 let handle = self
                     .scene
                     .insert_body_in(env, prepared.body, description.coupling());
@@ -932,23 +932,27 @@ impl Runtime {
             .slots
             .plan(packet.captures, &packet.removals, settings.body_capacity)?;
         for body in &plan.append {
-            if body.environment.0 >= settings.environment_count {
+            if body.environment().0 >= settings.environment_count {
                 return Err(format!(
                     "Nexus body {} belongs to absent environment {}",
-                    body.entity, body.environment.0
+                    body.entity,
+                    body.environment().0
                 ));
             }
         }
         let wants_sealed_layout = !packet.joints.is_empty()
             || plan.append.iter().any(|body| {
-                body.is_coupled() || body.has_collider_children() || body.has_shared_geometry()
+                body.environment.is_some()
+                    || body.is_coupled()
+                    || body.has_collider_children()
+                    || body.has_shared_geometry()
             });
         if packet.tick != 1
             && (wants_sealed_layout
                 || (self.sealed_topology && (!plan.append.is_empty() || !plan.remove.is_empty())))
         {
             return Err(
-                "live rigid-body topology edits are unsupported with joints, compound colliders, shared geometry or MPM boundaries".into(),
+                "live rigid-body topology edits are unsupported with explicit environments, joints, compound colliders, shared geometry or MPM boundaries".into(),
             );
         }
         let sealed = settings.environment_count > 1 || self.sealed_topology || wants_sealed_layout;
@@ -1245,11 +1249,12 @@ fn validate_environment_topology(
     let mut topology = vec![EnvironmentTopology::default(); count as usize];
     for body in bodies {
         let env = topology
-            .get_mut(body.environment.0 as usize)
+            .get_mut(body.environment().0 as usize)
             .ok_or_else(|| {
                 format!(
                     "Nexus body {} belongs to absent environment {}",
-                    body.entity, body.environment.0
+                    body.entity,
+                    body.environment().0
                 )
             })?;
         env.bodies += 1;
@@ -1258,7 +1263,7 @@ fn validate_environment_topology(
     if !joints.is_empty() {
         let environments: EntityHashMap<_> = bodies
             .iter()
-            .map(|body| (body.entity, body.environment.0))
+            .map(|body| (body.entity, body.environment().0))
             .collect();
         for &(entity, joint) in joints {
             let Some(joint) = joint else { continue };
@@ -1548,7 +1553,7 @@ mod tests {
     fn description(world: &mut World) -> BodyDescription {
         BodyDescription {
             entity: world.spawn_empty().id(),
-            environment: NexusEnvironment::default(),
+            environment: None,
             body: NexusRigidBody::Dynamic,
             collider: Some(NexusCollider::ball(0.5)),
             child_colliders: Vec::new(),
@@ -1566,7 +1571,7 @@ mod tests {
         let mut world = World::new();
         let mut bodies = std::array::from_fn::<_, 4, _>(|_| description(&mut world));
         for body in &mut bodies[2..] {
-            body.environment = NexusEnvironment(1);
+            body.environment = Some(NexusEnvironment(1));
         }
         let fixed = crate::FixedJointBuilder::new().build().data;
         let mut joints = [
@@ -1606,7 +1611,7 @@ mod tests {
                 .unwrap_err()
                 .contains("connects Nexus environments 1 and 0")
         );
-        bodies[2].environment = NexusEnvironment(2);
+        bodies[2].environment = Some(NexusEnvironment(2));
         assert!(
             validate_environment_topology(&bodies, &[], 2)
                 .unwrap_err()
@@ -1620,7 +1625,7 @@ mod tests {
         let mut body = description(&mut world);
         let mut slots = BodySlots::default();
         slots.add(body.clone(), 0, 1);
-        body.environment = NexusEnvironment(1);
+        body.environment = Some(NexusEnvironment(1));
         assert!(slots.plan(vec![body], &[], 1).is_err());
     }
 

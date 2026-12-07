@@ -5,5 +5,5 @@ mod common;
 mod scene;
 
 fn main() -> bevy::prelude::AppExit {
-    scene::run()
+    scene::run(false)
 }

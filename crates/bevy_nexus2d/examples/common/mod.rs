@@ -254,6 +254,7 @@ fn report(
         shared_device: progress.shared_device,
         error: error.clone(),
         bodies: progress.active_bodies,
+        environments: None,
         colliders: progress.active_colliders,
         impulse_joints: progress.impulse_joints,
         articulated_joints: 0,

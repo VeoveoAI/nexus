@@ -17,7 +17,7 @@ use bevy::{
 };
 use bevy_nexus_shared::{
     gallery::{
-        ColoringStats, GalleryDiagnostics, GalleryDiagnosticsPlugin, GrabStats,
+        ColoringStats, EnvironmentStats, GalleryDiagnostics, GalleryDiagnosticsPlugin, GrabStats,
         MultibodyContactStats, ObservationStats, PhysicsStats,
     },
     navigation::{
@@ -26,8 +26,8 @@ use bevy_nexus_shared::{
     },
 };
 use bevy_nexus3d::{
-    FrictionModel, NexusFixedInput, NexusInteractionPlugin, NexusInteractions, NexusPhysicsPlugin,
-    NexusPhysicsSettings, NexusPhysicsStatus, nexus_wgpu_settings,
+    FrictionModel, NexusEnvironment, NexusFixedInput, NexusInteractionPlugin, NexusInteractions,
+    NexusPhysicsPlugin, NexusPhysicsSettings, NexusPhysicsStatus, nexus_wgpu_settings,
 };
 
 mod grab;
@@ -68,6 +68,44 @@ impl Inspect {
     pub fn name(&mut self, entity: Entity, name: &'static str) {
         self.0.push(entity);
         self.1.insert(entity, name);
+    }
+}
+
+#[derive(Clone, Copy, Resource)]
+pub(super) struct BatchSelection {
+    pub count: u32,
+    pub selected: NexusEnvironment,
+    pub scoped_pick: bool,
+}
+
+impl BatchSelection {
+    #[allow(dead_code)] // Only the batched scenes read these startup options.
+    pub fn from_options(maximum: u32) -> Self {
+        let count = option("environments").map_or(maximum, |value| {
+            value
+                .parse()
+                .expect("environments expects a positive integer")
+        });
+        assert!(
+            (1..=maximum).contains(&count),
+            "use 1..={maximum} environments"
+        );
+        let selected = option("environment");
+        let scoped_pick = selected.is_some();
+        let selected = selected.map_or(0, |value| {
+            value
+                .parse()
+                .expect("environment expects a zero-based index")
+        });
+        assert!(
+            selected < count,
+            "environment {selected} is outside the {count} environments"
+        );
+        Self {
+            count,
+            selected: NexusEnvironment(selected),
+            scoped_pick,
+        }
     }
 }
 
@@ -223,6 +261,7 @@ struct ReportUi<'w, 's> {
     interactions: Option<Res<'w, NexusInteractions>>,
     settings: Res<'w, NexusPhysicsSettings>,
     fixed: Res<'w, Time<Fixed>>,
+    batch: Option<Res<'w, BatchSelection>>,
     exit: MessageWriter<'w, AppExit>,
     last_error: Local<'s, Option<String>>,
 }
@@ -237,6 +276,7 @@ fn report(
     mut ui: ReportUi,
 ) {
     let progress = status.progress();
+    let selected_environment = ui.batch.as_ref().map(|batch| batch.selected.0);
     let collision_geometry = || {
         serde_json::json!({
             "packed_shapes": progress.collision_geometry.packed_shapes,
@@ -274,7 +314,7 @@ fn report(
         "tick": sample.tick,
         "poses": sample.poses.iter().map(|p| serde_json::json!({
             "entity": p.entity.to_bits().to_string(),
-            "name": inspect.1.get(&p.entity),
+            "name": inspect.1.get(&p.entity), "environment": p.environment.0,
             "translation": p.translation.to_array(), "rotation": p.rotation.to_array(),
         })).collect::<Vec<_>>(),
         "missing": sample.missing.iter().map(|e| e.to_bits().to_string()).collect::<Vec<_>>(),
@@ -328,6 +368,12 @@ fn report(
         shared_device: progress.shared_device,
         error: failure.clone(),
         bodies: progress.active_bodies,
+        environments: ui.batch.as_ref().map(|batch| EnvironmentStats {
+            configured: batch.count,
+            active: progress.environment_count,
+            selected: batch.selected.0,
+            scoped_pick: batch.scoped_pick,
+        }),
         colliders: progress.active_colliders,
         impulse_joints: progress.impulse_joints,
         articulated_joints: progress.multibody_joints,
@@ -378,6 +424,7 @@ fn report(
             example.receipts.push(serde_json::json!({
                 "tick": tick, "active_bodies": progress.active_bodies, "active_colliders": progress.active_colliders,
                 "additions": progress.additions, "removals": progress.removals,
+                "environment_count": progress.environment_count, "selected_environment": selected_environment,
                 "impulse_joints": progress.impulse_joints, "multibody_joints": progress.multibody_joints,
                 "multibodies": progress.multibodies, "multibody_dofs": progress.multibody_dofs,
                 "gpu_rigid_impulse_joints": progress.gpu_rigid_impulse_joints,
@@ -438,7 +485,8 @@ fn report(
         "complete": complete, "authored_tick": example.authored_tick,
         "checkpoints": example.receipts, "capture": example.capture.as_ref().and_then(|c| c.as_ref().ok()),
         "active_bodies": progress.active_bodies, "active_colliders": progress.active_colliders, "additions": progress.additions,
-        "impulse_joints": progress.impulse_joints, "multibody_joints": progress.multibody_joints,
+        "environment_count": progress.environment_count, "selected_environment": selected_environment,
+                "impulse_joints": progress.impulse_joints, "multibody_joints": progress.multibody_joints,
         "multibodies": progress.multibodies, "multibody_dofs": progress.multibody_dofs,
         "gpu_rigid_impulse_joints": progress.gpu_rigid_impulse_joints,
         "gpu_multibody_dof_slots_per_batch": progress.gpu_multibody_dof_slots_per_batch,

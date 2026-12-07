@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Browse 46 interactive WebGPU physics examples for Nexus and Bevy 0.20.1.">
+<meta name="description" content="Browse 48 interactive WebGPU physics examples for Nexus and Bevy 0.20.1.">
 <title>Nexus physics examples · Bevy 0.20.1</title>
 <link rel="stylesheet" href="./gallery.css">
 <script type="module" src="./gallery-nav.mjs"></script>
@@ -13,7 +13,7 @@
 <header class="gallery-bar">
     <div class="shell bar-content">
         <a class="wordmark" href="./" aria-label="Nexus physics examples">Nexus <span>for Bevy</span></a>
-        <a class="bar-link" href="#examples">Browse 46 examples <span aria-hidden="true">↓</span></a>
+        <a class="bar-link" href="#examples">Browse 48 examples <span aria-hidden="true">↓</span></a>
     </div>
 </header>
 <main class="shell">
@@ -55,7 +55,7 @@
                 <button type="button" data-filter="dimension" value="3d" aria-pressed="false">3D</button>
             </div>
         </div>
-        <p id="example-count" class="result-count" role="status">46 examples</p>
+        <p id="example-count" class="result-count" role="status">48 examples</p>
         <div id="example-groups">
             <section class="example-group" data-category="rigid" aria-labelledby="rigid">
                 <h3 id="rigid">Rigid bodies</h3>
@@ -261,6 +261,16 @@
                         <!-- scene-source many-pyramids -->
                     </li>
                     <li>
+                        <a class="scene-card" href="many-pyramids-batched/" data-scene-link="many-pyramids-batched" data-dimension="3d">
+                            <img src="./previews/many-pyramids-batched.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Many pyramids (batched)</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Run forty independent environments with two pyramid banks across the batch.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source many-pyramids-batched -->
+                    </li>
+                    <li>
                         <a class="scene-card" href="keva-tower/" data-scene-link="keva-tower" data-dimension="3d">
                             <img src="./previews/keva-tower.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
                             <div class="card-copy">
@@ -329,6 +339,16 @@
                             </div>
                         </a>
                         <!-- scene-source revolute-joints -->
+                    </li>
+                    <li>
+                        <a class="scene-card" href="revolute-joints-batched/" data-scene-link="revolute-joints-batched" data-dimension="3d">
+                            <img src="./previews/revolute-joints-batched.webp" width="800" height="520" alt="" loading="lazy" decoding="async">
+                            <div class="card-copy">
+                                <div class="card-heading"><span class="card-title">Revolute joints (batched)</span><span class="dimension">3D</span></div>
+                                <span class="card-description">Simulate 2,000 independent forty-hinge chains in one GPU batch.</span>
+                            </div>
+                        </a>
+                        <!-- scene-source revolute-joints-batched -->
                     </li>
                 </ul>
             </section>

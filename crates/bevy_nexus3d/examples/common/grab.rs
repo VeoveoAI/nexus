@@ -1,3 +1,4 @@
+use super::BatchSelection;
 use bevy::{
     camera_controller::pan_orbit_camera::prelude::PanOrbitCamera, ecs::system::SystemParam,
     prelude::*,
@@ -42,6 +43,7 @@ pub(super) struct Scene<'w, 's> {
     springs: Query<'w, 's, &'static mut NexusPointSpring>,
     bodies: Query<'w, 's, (), With<NexusRigidBody>>,
     tool: ToolView<'w, 's>,
+    batch: Option<Res<'w, BatchSelection>>,
 }
 
 #[derive(SystemParam)]
@@ -125,7 +127,11 @@ pub(super) fn grab(
 
     match &mut *drag {
         GalleryGrab::Idle if pressed => {
-            if let Ok(id) = interactions.request_pick(ray, projection.far()) {
+            let id = match scene.batch.as_ref().filter(|batch| batch.scoped_pick) {
+                Some(batch) => interactions.request_pick_in(batch.selected, ray, projection.far()),
+                None => interactions.request_pick(ray, projection.far()),
+            };
+            if let Ok(id) = id {
                 *drag = GalleryGrab::Pending {
                     id,
                     projection: transform.forward(),

@@ -157,7 +157,7 @@ pub(crate) struct ChildCollider {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BodyDescription {
     pub entity: Entity,
-    pub environment: NexusEnvironment,
+    pub environment: Option<NexusEnvironment>,
     pub body: NexusRigidBody,
     pub collider: Option<NexusCollider>,
     pub child_colliders: Vec<ChildCollider>,
@@ -170,6 +170,10 @@ pub(crate) struct BodyDescription {
 }
 
 impl BodyDescription {
+    pub fn environment(&self) -> NexusEnvironment {
+        self.environment.unwrap_or_default()
+    }
+
     pub fn collider_count(&self) -> usize {
         usize::from(self.collider.is_some()) + self.child_colliders.len()
     }
@@ -497,7 +501,7 @@ fn seal_tick(
         }
         captures.push(BodyDescription {
             entity,
-            environment: environment.copied().unwrap_or_default(),
+            environment: environment.copied(),
             body: *body,
             collider: collider.cloned(),
             child_colliders,

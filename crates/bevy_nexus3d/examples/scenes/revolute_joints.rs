@@ -1,9 +1,9 @@
-//! The upstream 2,000 anchored forty-hinge chains from `rbd_joint_revolute3.rs`.
+//! Shared authoring for the upstream single and batched revolute chains.
 
 use bevy::prelude::*;
 use bevy_nexus3d::{
-    FrictionModel, NexusCollider, NexusJoint, NexusJointKind, NexusPhysicsSettings,
-    NexusPhysicsStatus, NexusRigidBody, NexusVisual, RevoluteJointBuilder,
+    FrictionModel, NexusCollider, NexusEnvironment, NexusJoint, NexusJointKind,
+    NexusPhysicsSettings, NexusPhysicsStatus, NexusRigidBody, NexusVisual, RevoluteJointBuilder,
 };
 
 use crate::common;
@@ -13,20 +13,46 @@ const LEVELS: usize = 4;
 const COLUMNS: usize = 50;
 const BLOCKS: usize = 10;
 const SHIFT: f32 = 2.0;
-const BODIES: usize = DEPTH * LEVELS * COLUMNS * (1 + 4 * BLOCKS);
+const CHAINS: usize = DEPTH * LEVELS * COLUMNS;
 
-pub(crate) fn run() -> AppExit {
-    common::app(
-        "Revolute Joints",
+pub(crate) fn run(batched: bool) -> AppExit {
+    let batch = batched.then(|| common::BatchSelection::from_options(CHAINS as u32));
+    let chains = batch.map_or(CHAINS, |batch| batch.count as usize);
+    let mut app = common::app(
+        if batched {
+            "Revolute Joints (Batched)"
+        } else {
+            "Revolute Joints"
+        },
         NexusPhysicsSettings {
-            body_capacity: BODIES as u32,
+            environment_count: batch.map_or(1, |batch| batch.count),
+            body_capacity: (chains * (1 + 4 * BLOCKS)) as u32,
             friction_model: FrictionModel::Simplified,
-            collision_pair_capacity: 240_000,
+            collision_pair_capacity: if batched { 32 } else { 240_000 },
             ..default()
         },
+    );
+    if let Some(batch) = batch {
+        app.insert_resource(batch);
+    }
+    app.add_systems(Startup, setup).run()
+}
+
+fn chain_grid(index: usize) -> (usize, usize, usize) {
+    (
+        index / (COLUMNS * LEVELS),
+        index / COLUMNS % LEVELS,
+        index % COLUMNS,
     )
-    .add_systems(Startup, setup)
-    .run()
+}
+
+fn anchor(index: usize) -> Vec3 {
+    let (depth, level, column) = chain_grid(index);
+    Vec3::new(
+        (column as f32 - COLUMNS as f32 / 2.0) * SHIFT * 4.0,
+        level as f32 * SHIFT * BLOCKS as f32 * 3.0,
+        (depth as f32 - DEPTH as f32 / 2.0) * BLOCKS as f32 * SHIFT * 2.1,
+    )
 }
 
 fn setup(
@@ -35,6 +61,7 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut inspect: ResMut<common::Inspect>,
     status: Res<NexusPhysicsStatus>,
+    batch: Option<Res<common::BatchSelection>>,
 ) {
     let mesh = meshes.add(Cuboid::new(0.8, 0.8, 0.8));
     let collider = NexusCollider::cuboid(Vec3::splat(0.4));
@@ -53,60 +80,65 @@ fn setup(
         RevoluteJointBuilder::new(Vec3::X).local_anchor2(Vec3::new(SHIFT, 0.0, 0.0)),
     ];
     let mut selected = [Entity::PLACEHOLDER; 4];
-    for depth in 0..DEPTH {
-        for level in 0..LEVELS {
-            let y = level as f32 * SHIFT * BLOCKS as f32 * 3.0;
-            for column in 0..COLUMNS {
-                let x = (column as f32 - COLUMNS as f32 / 2.0) * SHIFT * 4.0;
-                let z = (depth as f32 - DEPTH as f32 / 2.0) * BLOCKS as f32 * SHIFT * 2.1;
-                let sample = (depth, level, column) == (0, 0, 0);
-                let mut parent = commands
+    let count = batch.as_ref().map_or(CHAINS, |batch| batch.count as usize);
+    let inspected = batch.as_ref().map_or(0, |batch| batch.selected.0 as usize);
+    for index in 0..count {
+        let (depth, level, column) = chain_grid(index);
+        let [x, y, z] = anchor(index).to_array();
+        let sample = index == inspected;
+        let environment = batch.as_ref().map(|_| NexusEnvironment(index as u32));
+        let mut parent = commands
+            .spawn((
+                NexusRigidBody::Fixed,
+                collider.clone(),
+                Transform::from_xyz(x, y, z),
+                NexusVisual::default(),
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(fixed.clone()),
+            ))
+            .id();
+        if let Some(environment) = environment {
+            commands.entity(parent).insert(environment);
+        }
+        if sample {
+            selected[0] = parent;
+        }
+        for block in 0..BLOCKS {
+            let z = z + block as f32 * SHIFT * 2.0 + SHIFT;
+            let positions = [
+                Vec3::new(x, y, z),
+                Vec3::new(x + SHIFT, y, z),
+                Vec3::new(x + SHIFT, y, z + SHIFT),
+                Vec3::new(x, y, z + SHIFT),
+            ];
+            let bodies = positions.map(|position| {
+                let material = &links[(depth + level + column + block) % links.len()];
+                let entity = commands
                     .spawn((
-                        NexusRigidBody::Fixed,
+                        NexusRigidBody::Dynamic,
                         collider.clone(),
-                        Transform::from_xyz(x, y, z),
+                        Transform::from_translation(position),
                         NexusVisual::default(),
                         Mesh3d(mesh.clone()),
-                        MeshMaterial3d(fixed.clone()),
+                        MeshMaterial3d(material.clone()),
                     ))
                     .id();
-                if sample {
-                    selected[0] = parent;
+                if let Some(environment) = environment {
+                    commands.entity(entity).insert(environment);
                 }
-                for block in 0..BLOCKS {
-                    let z = z + block as f32 * SHIFT * 2.0 + SHIFT;
-                    let positions = [
-                        Vec3::new(x, y, z),
-                        Vec3::new(x + SHIFT, y, z),
-                        Vec3::new(x + SHIFT, y, z + SHIFT),
-                        Vec3::new(x, y, z + SHIFT),
-                    ];
-                    let bodies = positions.map(|position| {
-                        let material = &links[(depth + level + column + block) % links.len()];
-                        commands
-                            .spawn((
-                                NexusRigidBody::Dynamic,
-                                collider.clone(),
-                                Transform::from_translation(position),
-                                NexusVisual::default(),
-                                Mesh3d(mesh.clone()),
-                                MeshMaterial3d(material.clone()),
-                            ))
-                            .id()
-                    });
-                    for (index, child) in bodies.into_iter().enumerate() {
-                        commands.spawn(NexusJoint {
-                            parent,
-                            child,
-                            kind: NexusJointKind::Impulse,
-                            data: joint[index].into(),
-                        });
-                        parent = child;
-                    }
-                    if sample && block == 0 {
-                        selected[1..].copy_from_slice(&bodies[..3]);
-                    }
-                }
+                entity
+            });
+            for (index, child) in bodies.into_iter().enumerate() {
+                commands.spawn(NexusJoint {
+                    parent,
+                    child,
+                    kind: NexusJointKind::Impulse,
+                    data: joint[index].into(),
+                });
+                parent = child;
+            }
+            if sample && block == 0 {
+                selected[1..].copy_from_slice(&bodies[..3]);
             }
         }
     }
@@ -119,10 +151,11 @@ fn setup(
         inspect.name(body, name);
     }
     status.observe(&selected).expect("revolute sample bodies");
+    let view_offset = anchor(inspected) - anchor(0);
     common::camera(
         &mut commands,
-        Vec3::new(-240.0, 28.0, -240.0),
-        Vec3::new(-169.0, -8.0, -176.0),
+        Vec3::new(-240.0, 28.0, -240.0) + view_offset,
+        Vec3::new(-169.0, -8.0, -176.0) + view_offset,
         Vec3::Y,
     );
 }

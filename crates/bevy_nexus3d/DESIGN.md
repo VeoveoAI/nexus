@@ -753,7 +753,9 @@ zero. Bodies still use ordinary Bevy entities, transforms, meshes, colliders
 and entity-based `NexusJoint`s. A body's transform remains in presentation
 world coordinates. Two environments may overlap visually without colliding.
 
-The adapter finalizes batched topology at the first fixed tick. Each
+The adapter finalizes batched topology at the first fixed tick. Explicitly
+authored environment zero uses the finalized path even for a one-environment
+scaling control. Each
 environment must have equal nonzero body and collider counts and the same
 number of impulse joints, as required by Nexus's packed solver. Joint
 endpoints must be distinct bodies in the same environment. Invalid batch

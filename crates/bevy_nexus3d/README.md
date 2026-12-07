@@ -266,6 +266,64 @@ reported separately from the selective physics readback.
 
 ### Explore the upstream rigid scenes
 
+### Independent rigid-body environments
+
+Set `NexusPhysicsSettings::environment_count` and add `NexusEnvironment(index)`
+to bodies outside environment zero. Each environment has the same number of
+bodies, colliders and impulse joints. Author all of them before the first fixed
+tick. Joint entities still reference ordinary Bevy body entities, and both
+endpoints must belong to the same environment. Body and collider reservations
+count the entire batch. The pair reservation is a per-environment hint for a
+shared allocation. Material-point coupling and reduced-coordinate joints use
+one environment.
+
+Insert the settings before the app starts and register the body authoring
+system in `Startup`.
+
+```rust
+use bevy::prelude::*;
+use bevy_nexus3d::{NexusCollider, NexusEnvironment, NexusPhysicsSettings, NexusRigidBody};
+
+fn batch_settings() -> NexusPhysicsSettings {
+    NexusPhysicsSettings { environment_count: 2, body_capacity: 4, ..default() }
+}
+
+fn setup(mut commands: Commands) {
+    for index in 0..2 {
+        let world = NexusEnvironment(index);
+        let x = 8.0 * index as f32;
+        commands.spawn((
+            NexusRigidBody::Fixed,
+            NexusCollider::cuboid(Vec3::new(3.0, 0.5, 3.0)),
+            Transform::from_xyz(x, -0.5, 0.0),
+            world,
+        ));
+        commands.spawn((
+            NexusRigidBody::Dynamic,
+            NexusCollider::ball(0.5),
+            Transform::from_xyz(x, 3.0, 0.0),
+            world,
+        ));
+    }
+}
+```
+
+`NexusObservedPose::environment` identifies the environment of a sampled body.
+`NexusInteractions::request_pick_in` restricts a ray to one environment. The
+ordinary `request_pick` chooses the closest hit across the batch.
+
+```sh
+cargo run -p bevy_nexus3d --release --features gallery --example many-pyramids-batched
+cargo run -p bevy_nexus3d --release --features gallery --example revolute-joints-batched -- --environments 20 --environment 5
+```
+
+The defaults are 40 pyramid environments and 2,000 revolute environments.
+Set `--environments N` and `--environment I` to select a smaller prefix and an
+inspection environment by zero-based index. In the browser use e.g.
+`revolute-joints-batched/?environments=20&environment=5`. An explicit inspection
+index also scopes Shift-drag picking. The HUD and receipts report both the
+active environment count and the selected index.
+
 The catalog includes the portable, single-world rigid scenes from both upstream
 dimension registries. Every route has a matching Cargo example. For instance,
 run the original 63,000-cube `boxes` scene with:
@@ -289,8 +347,8 @@ sh crates/bevy_nexus3d/web/package-gallery.sh dist/nexus-gallery
 python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/nexus-gallery
 ```
 
-Open `http://127.0.0.1:8765/` for all 46 scenes, including the
-27 portable single-world upstream rigid scenes. Search by name or description
+Open `http://127.0.0.1:8765/` for all 48 scenes, including the
+27 portable single-world upstream rigid scenes and two batched scenes. Search by name or description
 and filter by category or dimension. Each simulation links back to your
 catalog position and offers a keyboard-accessible scene switcher.
 Each card and player links to its Rust scene module at the packaged Git
