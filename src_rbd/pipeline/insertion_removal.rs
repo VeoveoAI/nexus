@@ -299,6 +299,7 @@ impl RbdState {
             collision_pairs,
             collision_pairs_len,
             resize_readback,
+            resize_readback_palette: capacities.solver_colors,
             collision_pairs_indirect,
             contacts_capacity_cpu,
             collision_pairs_capacity_cpu,
@@ -329,6 +330,7 @@ impl RbdState {
             colored,
             constraints_rands,
             color_buckets,
+            color_buckets_stride,
             sorted_links,
             curr_color: Tensor::scalar(
                 backend,

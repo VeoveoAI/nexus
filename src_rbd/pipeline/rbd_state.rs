@@ -435,6 +435,8 @@ pub struct RbdState {
     /// `(max_colors + 3) * num_batches`: counts, then scanned exclusive
     /// starts, then post-scatter exclusive ends (what the solve kernels read).
     pub(super) color_buckets: Tensor<u32>,
+    /// Actual per-environment stride of the color bucket allocation.
+    pub(super) color_buckets_stride: u32,
     /// The constraint links bucket-sorted by `(color, batch)`.
     pub(super) sorted_links: Tensor<crate::shaders::dynamics::ContactLink>,
     pub(super) curr_color: Tensor<u32>,
@@ -551,7 +553,7 @@ impl RbdState {
     /// `GpuMultibodySet::set_impulse_joints`). Call whenever a cap edit
     /// happens that any kernel reads via its `batch_ids` uniform.
     pub(super) fn rebuild_batch_indices(&mut self, backend: &GpuBackend) {
-        let indices = self.batch_indices_value(self.allocated_color_stride());
+        let indices = self.batch_indices_value(self.color_buckets_stride);
         self.graph_generation += 1;
         backend
             .write_buffer(self.batch_indices.buffer_mut(), 0, &[indices])
@@ -580,10 +582,6 @@ impl RbdState {
         bi
     }
 
-    pub(super) fn allocated_color_stride(&self) -> u32 {
-        (self.color_buckets.len() / u64::from(self.num_batches)) as u32
-    }
-
     /// Shared per-batch index uniform.
     pub fn batch_indices(&self) -> &Tensor<BatchIndices> {
         &self.batch_indices
@@ -602,7 +600,7 @@ impl RbdState {
     /// Applies a pending explicit palette edit before recording the next step.
     /// Do this before looking up a compute graph or beginning new capture.
     pub fn prepare_color_palette(&mut self, backend: &GpuBackend) -> Result<(), GpuBackendError> {
-        if u64::from(self.max_colors) + 3 == u64::from(self.allocated_color_stride()) {
+        if u64::from(self.max_colors) + 3 == u64::from(self.color_buckets_stride) {
             return Ok(());
         }
         // CUDA executes immediately; it cannot retain prior device addresses
@@ -651,6 +649,7 @@ impl RbdState {
         self.graph_generation += 1;
         self.max_colors = max_colors;
         self.color_buckets = buckets;
+        self.color_buckets_stride = stride;
         self.batch_indices = indices;
         Ok(())
     }

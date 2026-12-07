@@ -934,6 +934,7 @@ impl RbdState {
             colored,
             constraints_rands,
             color_buckets,
+            color_buckets_stride,
             sorted_links,
             curr_color: Tensor::scalar(
                 backend,

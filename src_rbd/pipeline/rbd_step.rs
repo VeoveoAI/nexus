@@ -694,7 +694,7 @@ impl RbdPipeline {
             != RbdResizePolicy::Fixed
             || state.capacities.collisions_resize_policy != RbdResizePolicy::Fixed;
 
-        let solved_palette = state.allocated_color_stride() - 3;
+        let solved_palette = state.color_buckets_stride - 3;
         let mut feedback = ResizeFeedback::zeroed();
         if state.resize_readback.try_take(
             backend,
