@@ -1160,6 +1160,7 @@ fn initialize(
         .rbd_collisions(settings.collision_pair_capacity)
         .rbd_resize_policy(RbdResizePolicy::Fixed);
     capacities.rbd.solver_colors_resize_policy = RbdResizePolicy::Fixed;
+    capacities.rbd.scheduling_feedback = cfg!(target_arch = "wasm32");
     capacities.rbd.solver_colors = settings.solver_colors;
     capacities.rbd.solver_coloring_round_floor = settings.solver_coloring_round_floor;
     if let Some(mpm) = &settings.mpm {

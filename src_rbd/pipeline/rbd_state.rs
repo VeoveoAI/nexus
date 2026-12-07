@@ -116,10 +116,8 @@ pub struct RbdCapacities {
     pub mb_contact_constraints_capacity: u32,
     /// How internal collision buffers gets automatically resized (or not).
     ///
-    /// Note that setting both [`Self::collisions_resize_policy`] and
-    /// [`Self::solver_colors_resize_policy`] to [`RbdResizePolicy::Fixed`] eliminates a
-    /// GPU->CPU buffer readback, resulting in a larger performance gain than just setting
-    /// only one of them to `Fixed`.
+    /// Fixed pair and color policies disable the feedback readback unless
+    /// [`Self::scheduling_feedback`] is enabled.
     pub collisions_resize_policy: RbdResizePolicy,
     /// Initial/minimum solver color reservation. Large adaptive scenes start with additional
     /// convergence margin; sparse contact graphs can shrink back to this minimum.
@@ -133,11 +131,14 @@ pub struct RbdCapacities {
     /// Adaptive policies resize the color buckets and change the default round
     /// budget. They grow on failed convergence and shrink above the minimum reservation.
     ///
-    /// Note that setting both [`Self::collisions_resize_policy`] and
-    /// [`Self::solver_colors_resize_policy`] to [`RbdResizePolicy::Fixed`] eliminates a
-    /// GPU->CPU buffer readback, resulting in a larger performance gain than just setting
-    /// only one of them to `Fixed`.
+    /// Fixed pair and color policies disable the feedback readback unless
+    /// [`Self::scheduling_feedback`] is enabled.
     pub solver_colors_resize_policy: RbdResizePolicy,
+    /// Collect asynchronous pair and color-bucket sizes for solver dispatch
+    /// scheduling even when both resize policies are fixed. The hints never
+    /// resize GPU buffers, change the palette, or bound the contacts solved.
+    /// Disabled by default. Adaptive policies already collect this feedback.
+    pub scheduling_feedback: bool,
 }
 
 impl Default for RbdCapacities {
@@ -151,11 +152,17 @@ impl Default for RbdCapacities {
             solver_colors: 8,
             solver_coloring_round_floor: None,
             solver_colors_resize_policy: RbdResizePolicy::Grow,
+            scheduling_feedback: false,
         }
     }
 }
 
 impl RbdCapacities {
+    pub(super) fn automatic_resize_enabled(&self) -> bool {
+        self.solver_colors_resize_policy != RbdResizePolicy::Fixed
+            || self.collisions_resize_policy != RbdResizePolicy::Fixed
+    }
+
     fn coloring_round_budget(&self, max_colors: u32) -> u32 {
         max_colors
             .max(self.solver_coloring_round_floor.unwrap_or(0))
@@ -367,10 +374,10 @@ pub struct RbdState {
     pub(super) collision_pairs_len: Tensor<u32>,
     /// Non-blocking readback of the [`ResizeFeedback`] words, used by
     /// [`RbdPipeline::auto_resize_buffers`](crate::pipeline::RbdPipeline::auto_resize_buffers)
-    /// to grow buffers without stalling.
+    /// for automatic resizing and dispatch scheduling without stalling.
     pub(super) resize_readback: GpuReadback<u32>,
-    /// Palette associated with the outstanding resize feedback.
-    pub(super) resize_readback_palette: u32,
+    /// Palette of the outstanding feedback, or `None` if its color data was invalidated.
+    pub(super) resize_readback_palette: Option<u32>,
     pub(super) collision_pairs_indirect: Tensor<[u32; 3]>,
     /// CPU-side mirrors of the dynamic capacities. The capacity values
     /// live in the [`BatchIndices`] uniform; these mirrors let
@@ -613,13 +620,7 @@ impl RbdState {
         if backend.is_cuda() {
             backend.synchronize()?;
         }
-        self.resize_color_buckets(backend, self.max_colors)?;
-        self.coloring_dispatch.dispatch_threads.fill(0);
-        self.coloring_dispatch.fuse_tail_colors = false;
-        // Any unread counters still belong to the previous allocation. A
-        // submitted feedback copy keeps its original palette tag.
-        self.stepped_since_readback = false;
-        Ok(())
+        self.resize_color_buckets(backend, self.max_colors)
     }
 
     pub(super) fn resize_color_buckets(
@@ -656,7 +657,27 @@ impl RbdState {
         self.color_buckets = buckets;
         self.color_buckets_stride = stride;
         self.batch_indices = indices;
+        self.coloring_dispatch.dispatch_threads.fill(0);
+        self.coloring_dispatch.fuse_tail_colors = false;
+        // Samples from the previous allocation cannot publish color hints,
+        // even after another edit restores the same numeric palette.
+        self.resize_readback_palette = None;
+        self.stepped_since_readback = false;
         Ok(())
+    }
+
+    pub(super) fn feedback_enabled(&self) -> bool {
+        self.capacities.automatic_resize_enabled()
+            || (self.capacities.scheduling_feedback
+                && !self.rb_contacts_inert
+                && self.num_active_colliders() != 0)
+    }
+
+    /// Records a newly submitted graph replay for opt-in scheduling feedback.
+    /// Call before polling with [`crate::pipeline::RbdPipeline::auto_resize_buffers`].
+    #[doc(hidden)]
+    pub fn note_graph_replay(&mut self) {
+        self.stepped_since_readback |= self.capacities.scheduling_feedback;
     }
 
     /// Grows [`Self::color_uniforms`] so indices `0..n` are available.

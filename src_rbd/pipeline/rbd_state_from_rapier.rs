@@ -903,7 +903,7 @@ impl RbdState {
             collision_pairs,
             collision_pairs_len,
             resize_readback,
-            resize_readback_palette: max_colors,
+            resize_readback_palette: None,
             collision_pairs_indirect,
             contacts_capacity_cpu,
             collision_pairs_capacity_cpu,

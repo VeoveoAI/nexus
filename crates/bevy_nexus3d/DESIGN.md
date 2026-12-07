@@ -389,6 +389,28 @@ submissions. The gallery reports the scheduled round budget from the host
 without extra GPU reads. It does not report the number of completed rounds
 or imply convergence from the scheduled budget.
 
+### Rigid solver scheduling feedback
+
+Pair and palette reservation policy does not have to control scheduling.
+`RbdCapacities::scheduling_feedback` opts a fixed-reservation world into the
+same bounded asynchronous counter copy used by adaptive worlds. It neither
+resizes the contact and multibody slabs nor adjusts the palette or Topo-GC
+round budget. The planar adapter, the spatial adapter and the standalone
+reference enable it on WASM. Native fixed-reservation paths keep it off.
+Adaptive worlds continue to gather feedback for resizing.
+
+The next step can use the last completed pair count to choose fused solver
+dispatches, and bucket sizes to choose per-color workgroup counts or fuse a
+sparse late-color range. These are work-distribution hints: kernels cover
+the actual GPU counts even when those hints lag. Before the first result, use
+the reserved pair count and GPU indirect grids. An inert fixed world does not
+start a map. A changed palette discards old bucket hints and invalidates an
+outstanding palette sample. Changed workgroup hints invalidate recorded solver
+graphs. One outstanding compact readback bounds copy and map work. No body
+pose leaves the GPU for scheduling.
+
+### Articulated-contact capacity
+
 For reduced-coordinate multibodies, `multibody_contact_capacity` requests
 the startup contact-constraint slab size. Nexus can raise the actual slab
 to meet its per-assembly reserve. The adapter uses the finalized capacity

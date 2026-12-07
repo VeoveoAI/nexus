@@ -452,6 +452,7 @@ fn initialize(
             solver_colors: settings.solver_colors,
             solver_coloring_round_floor: settings.solver_coloring_round_floor,
             solver_colors_resize_policy: RbdResizePolicy::Fixed,
+            scheduling_feedback: cfg!(target_arch = "wasm32"),
             ..Default::default()
         },
         #[cfg(feature = "mpm")]
@@ -719,16 +720,18 @@ impl Runtime {
                 .simulate_step(&self.backend, &mut self.scene, timestamps)
                 .map_err(|error| error.to_string())?;
         } else {
-            self.scene.run_stats = self
+            let pipeline = self
                 .pipeline
                 .rbd_pipeline
                 .as_mut()
-                .expect("Nexus RBD pipeline")
-                .step(
-                    &self.backend,
-                    self.scene.rbd.as_mut().expect("Nexus rigid-body state"),
-                    timestamps,
-                )
+                .expect("Nexus RBD pipeline");
+            let rbd = self.scene.rbd.as_mut().expect("Nexus rigid-body state");
+            self.scene.run_stats = pipeline
+                .step(&self.backend, rbd, timestamps)
+                .map_err(|error| error.to_string())?;
+            #[cfg(target_arch = "wasm32")]
+            pipeline
+                .auto_resize_buffers(&self.backend, rbd)
                 .map_err(|error| error.to_string())?;
             if timed {
                 self.timing.request_read(&self.backend);

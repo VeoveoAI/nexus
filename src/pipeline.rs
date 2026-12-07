@@ -148,6 +148,7 @@ impl<Driver> SolverPipeline<Driver> {
                         "[RBD] compute graph",
                         timestamps.as_deref_mut(),
                     )?;
+                    rbd.note_graph_replay();
                 }
                 ComputeGraphPlan::Capture => {
                     // Recording: nothing executes, and pass timestamps would

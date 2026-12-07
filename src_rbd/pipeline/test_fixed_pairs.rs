@@ -373,6 +373,113 @@ async fn test_fixed_mesh_pairs_do_not_expand_or_grow_capacity() {
 #[futures_test::test]
 #[serial_test::serial]
 #[ignore = "requires a GPU"]
+async fn fixed_scheduling_feedback_updates_dispatches_without_resizing() {
+    let backend = backend().await;
+    let pipeline = RbdPipeline::new(&backend).unwrap();
+    let mut bodies = RigidBodySet::new();
+    let mut colliders = ColliderSet::new();
+    for (body, y) in [
+        (RigidBodyBuilder::fixed(), 0.0),
+        (RigidBodyBuilder::dynamic(), 0.99),
+    ] {
+        let body = bodies.insert(body.translation(point(0.0, y)));
+        colliders.insert_with_parent(ColliderBuilder::ball(0.5), body, &mut bodies);
+    }
+    let joints = ImpulseJointSet::new();
+    let multibodies = MultibodyJointSet::new();
+    let params = RbdSimParams::tgs_soft();
+    let caps = RbdCapacities {
+        collisions_capacity: 256,
+        solver_colors: 63,
+        ..capacities(1, 2)
+    };
+    let scheduled = RbdCapacities {
+        scheduling_feedback: true,
+        ..caps
+    };
+    let empty = RbdState::empty(&backend, scheduled);
+    assert!(!empty.feedback_enabled());
+    let mut fixed_bodies = RigidBodySet::new();
+    let mut fixed_colliders = ColliderSet::new();
+    let floor = fixed_bodies.insert(RigidBodyBuilder::fixed());
+    fixed_colliders.insert_with_parent(ColliderBuilder::ball(0.5), floor, &mut fixed_bodies);
+    let mut inert = RbdState::from_rapier(
+        &backend,
+        &[(
+            &fixed_bodies,
+            &fixed_colliders,
+            &joints,
+            &multibodies,
+            &params,
+        )],
+        scheduled,
+    );
+    assert!(inert.rb_contacts_inert());
+    assert!(!inert.feedback_enabled());
+    pipeline.step(&backend, &mut inert, None).unwrap();
+    pipeline.auto_resize_buffers(&backend, &mut inert).unwrap();
+    assert!(inert.resize_readback.is_idle());
+    let env = (&bodies, &colliders, &joints, &multibodies, &params);
+    let mut control = RbdState::from_rapier(&backend, &[env], caps);
+    pipeline.step(&backend, &mut control, None).unwrap();
+    pipeline
+        .auto_resize_buffers(&backend, &mut control)
+        .unwrap();
+    assert!(control.resize_readback.is_idle());
+    assert_eq!(control.collision_pairs_len_cpu, None);
+    assert!(!RbdPipeline::fused_color_dispatches(&control));
+
+    let mut state = RbdState::from_rapier(&backend, &[env], scheduled);
+    let initial_buckets = state.color_buckets_gpu().len();
+    assert!(!RbdPipeline::fused_color_dispatches(&state));
+    pipeline.step(&backend, &mut state, None).unwrap();
+    pipeline.auto_resize_buffers(&backend, &mut state).unwrap();
+    assert!(!state.resize_readback.is_idle());
+    let before = state.graph_key(1);
+    backend.synchronize().unwrap();
+    pipeline.auto_resize_buffers(&backend, &mut state).unwrap();
+    assert!(state.resize_readback.is_idle());
+    assert_eq!(state.collision_pairs_len_cpu, Some(1));
+    assert!(RbdPipeline::fused_color_dispatches(&state));
+    assert!(state.coloring_dispatch.fuse_tail_colors);
+    assert!(state.coloring_dispatch.dispatch_threads[1] > 0);
+    assert_ne!(state.graph_key(1).generation, before.generation);
+    assert_eq!(state.max_colors(), 63);
+    assert_eq!(state.color_buckets_gpu().len(), initial_buckets);
+    assert_eq!(state.collision_pairs_capacity(), caps.collisions_capacity);
+
+    // A map from the old allocation must not republish bucket hints even if
+    // two explicit palette edits restore the same numeric limit before it completes.
+    pipeline.step(&backend, &mut state, None).unwrap();
+    pipeline.auto_resize_buffers(&backend, &mut state).unwrap();
+    assert!(!state.resize_readback.is_idle());
+    state.set_max_colors(62);
+    state.prepare_color_palette(&backend).unwrap();
+    state.set_max_colors(63);
+    state.prepare_color_palette(&backend).unwrap();
+    backend.synchronize().unwrap();
+    pipeline.auto_resize_buffers(&backend, &mut state).unwrap();
+    assert!(state.resize_readback.is_idle());
+    assert!(!state.coloring_dispatch.fuse_tail_colors);
+    assert_eq!(state.coloring_dispatch.dispatch_threads, [0; 64]);
+
+    // Rigid-body slots and pair capacity survive the scheduling changes.
+    for _ in 0..12 {
+        pipeline.step(&backend, &mut state, None).unwrap();
+        pipeline.auto_resize_buffers(&backend, &mut state).unwrap();
+    }
+    let poses: Vec<Pose> = backend
+        .slow_read_vec(state.body_poses().buffer())
+        .await
+        .unwrap();
+    assert!((0.98..1.02).contains(&poses[1].translation.y));
+    assert_eq!(state.collision_pairs_capacity(), caps.collisions_capacity);
+    assert_eq!(state.color_buckets_gpu().len(), initial_buckets);
+}
+
+#[futures_test::test]
+#[serial_test::serial]
+#[ignore = "requires a GPU"]
 async fn live_color_palette_updates_rebind_buckets_before_solving() {
     let backend = backend().await;
     let pipeline = RbdPipeline::new(&backend).unwrap();

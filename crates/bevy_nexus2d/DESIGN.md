@@ -84,6 +84,11 @@ An exact observation reserves one future tick and a selection. The runtime
 queues its copy before advancing past that tick, even if a previous
 observation still occupies the staging buffer.
 
+The WASM adapter opts into the rigid solver's bounded asynchronous scheduling
+feedback while keeping pair and color allocations fixed. It follows the same
+[feedback rules](../bevy_nexus3d/DESIGN.md#rigid-solver-scheduling-feedback)
+as the spatial adapter. Native fixed reservations leave this feedback off.
+
 Planar gallery apps use the same optional diagnostics HUD and sampled GPU
 solver timing as the 3D gallery. The shared design specifies the clock,
 status fields, and HUD-free qualification capture. [Gallery diagnostics](../bevy_nexus3d/DESIGN.md#next-milestone-for-the-bevy-api)

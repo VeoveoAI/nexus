@@ -181,6 +181,7 @@ impl SceneState {
             collisions_resize_policy: RbdResizePolicy::Fixed,
             solver_colors: 63,
             solver_colors_resize_policy: RbdResizePolicy::Fixed,
+            scheduling_feedback: cfg!(target_arch = "wasm32"),
             ..Default::default()
         };
         let mut state = match authored.config.topology {
