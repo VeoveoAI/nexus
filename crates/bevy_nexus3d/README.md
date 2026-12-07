@@ -273,7 +273,10 @@ tick. Joint entities still reference ordinary Bevy body entities, and both
 endpoints must belong to the same environment. Body and collider reservations
 count the entire batch. The pair reservation is a per-environment hint for a
 shared allocation. Material-point coupling and reduced-coordinate joints use
-one environment.
+one environment. An explicitly attached `NexusEnvironment(0)` also selects
+sealed authoring for a single world. To insert free bodies after startup in
+a single-world app, omit the environment component and use the existing
+incremental topology rules.
 
 Insert the settings before the app starts and register the body authoring
 system in `Startup`.
@@ -320,7 +323,9 @@ Set `--environments N` and `--environment I` to select a smaller prefix and an
 inspection environment by zero-based index. In the browser use e.g.
 `revolute-joints-batched/?environments=20&environment=5`. An explicit inspection
 index also scopes Shift-drag picking. The HUD and receipts report both the
-active environment count and the selected index.
+active environment count and the selected index. For a supplemental Pyramid
+floor sample, pass `--inspect floor` or `?inspect=floor` alongside the ordinary
+probe options.
 
 ### Explore the upstream rigid scenes
 

@@ -743,6 +743,16 @@ declared pair and solver palette reservations.
 The full Boxes bin reserves 1,000,000 collision pairs for the late settling
 interval. Its other solver settings match the spatial rigid catalog.
 
+### Runtime contact palette changes
+
+The core `RbdState::set_max_colors` accessor can request a new solve palette
+after finalization. The next solver submission applies that setting to both
+the GPU color bucket allocation and its shared stride before dispatch. Resize
+paths preserve the solver state and synchronize any outstanding commands that
+could reference the old stride. Empty and unchanged settings retain their
+ordinary no-resize path, and any graph compiled against an older allocation is
+invalidated. Bevy's gallery continues to configure its palette at startup.
+
 ### Batched rigid-body environments
 
 One `NexusPhysicsPlugin` can step multiple independent RBD environments
@@ -791,3 +801,5 @@ recipe has 41 bodies and 40 impulse joints per environment. Their native
 and web launch options select a reproducible prefix of environments and an
 environment for named observations. The HUD and exact receipts identify
 the number of active environments and the environment being inspected.
+The optional Pyramid floor probe replaces the final sampled apex with that
+environment's fixed floor while retaining the ordinary four-body selection.

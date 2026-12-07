@@ -87,19 +87,18 @@ fn setup(
         let [x, y, z] = anchor(index).to_array();
         let sample = index == inspected;
         let environment = batch.as_ref().map(|_| NexusEnvironment(index as u32));
-        let mut parent = commands
-            .spawn((
+        let mut parent = common::spawn_in(
+            &mut commands,
+            (
                 NexusRigidBody::Fixed,
                 collider.clone(),
                 Transform::from_xyz(x, y, z),
                 NexusVisual::default(),
                 Mesh3d(mesh.clone()),
                 MeshMaterial3d(fixed.clone()),
-            ))
-            .id();
-        if let Some(environment) = environment {
-            commands.entity(parent).insert(environment);
-        }
+            ),
+            environment,
+        );
         if sample {
             selected[0] = parent;
         }
@@ -113,20 +112,18 @@ fn setup(
             ];
             let bodies = positions.map(|position| {
                 let material = &links[(depth + level + column + block) % links.len()];
-                let entity = commands
-                    .spawn((
+                common::spawn_in(
+                    &mut commands,
+                    (
                         NexusRigidBody::Dynamic,
                         collider.clone(),
                         Transform::from_translation(position),
                         NexusVisual::default(),
                         Mesh3d(mesh.clone()),
                         MeshMaterial3d(material.clone()),
-                    ))
-                    .id();
-                if let Some(environment) = environment {
-                    commands.entity(entity).insert(environment);
-                }
-                entity
+                    ),
+                    environment,
+                )
             });
             for (index, child) in bodies.into_iter().enumerate() {
                 commands.spawn(NexusJoint {

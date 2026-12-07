@@ -68,19 +68,22 @@ fn setup(
         Color::srgb(0.72, 0.51, 0.77),
     ]
     .map(|color| materials.add(color));
+    let inspect_floor = batch.is_some() && common::option("inspect").as_deref() == Some("floor");
     let mut selected = [Entity::PLACEHOLDER; 4];
     for pile in 0..piles {
         let environment = batch.as_ref().map(|_| NexusEnvironment(pile as u32));
         if pile == 0 || environment.is_some() {
-            let entity = commands
-                .spawn((
+            let entity = common::spawn_in(
+                &mut commands,
+                (
                     NexusRigidBody::Fixed,
                     NexusCollider::cuboid(floor),
                     Transform::from_xyz(0.0, -0.1, 0.0),
-                ))
-                .id();
-            if let Some(environment) = environment {
-                commands.entity(entity).insert(environment);
+                ),
+                environment,
+            );
+            if inspect_floor && pile == front {
+                selected[3] = entity;
             }
             // All isolated floors coincide visually. Render the one with geometry
             // and pose shared by every world, without redundant depth draws.
@@ -98,24 +101,23 @@ fn setup(
                 for column in layer..LAYERS {
                     let (i, j) = (layer as f32, column as f32);
                     let position = Vec3::new(i / 2.0 + (j - i), i, 0.0) + Vec3::new(x, 0.5, z);
-                    let entity = commands
-                        .spawn((
+                    let entity = common::spawn_in(
+                        &mut commands,
+                        (
                             NexusRigidBody::Dynamic,
                             collider.clone(),
                             Transform::from_translation(position),
                             NexusVisual::default(),
                             Mesh3d(cube.clone()),
                             MeshMaterial3d(colors[(2 * bank + pile % 2) % colors.len()].clone()),
-                        ))
-                        .id();
-                    if let Some(environment) = environment {
-                        commands.entity(entity).insert(environment);
-                    }
+                        ),
+                        environment,
+                    );
                     match (bank, layer, column) {
                         (0, 0, 30) if pile == front => selected[0] = entity,
                         (0, 59, 59) if pile == front => selected[1] = entity,
                         (1, 0, 30) if pile == back => selected[2] = entity,
-                        (1, 59, 59) if pile == back => selected[3] = entity,
+                        (1, 59, 59) if pile == back && !inspect_floor => selected[3] = entity,
                         _ => {}
                     }
                 }
@@ -126,7 +128,11 @@ fn setup(
         "pyramid-front-base",
         "pyramid-front-apex",
         "pyramid-back-base",
-        "pyramid-back-apex",
+        if inspect_floor {
+            "floor"
+        } else {
+            "pyramid-back-apex"
+        },
     ]) {
         inspect.name(entity, name);
     }

@@ -109,6 +109,18 @@ impl BatchSelection {
     }
 }
 
+#[allow(dead_code)] // Only the batched scene recipes attach environment membership.
+pub(super) fn spawn_in(
+    commands: &mut Commands,
+    bundle: impl Bundle,
+    environment: Option<NexusEnvironment>,
+) -> Entity {
+    match environment {
+        Some(environment) => commands.spawn((bundle, environment)).id(),
+        None => commands.spawn(bundle).id(),
+    }
+}
+
 pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
     if let Some(mode) = option("deterministic") {
         settings.deterministic = mode.parse().expect("deterministic expects true or false");
