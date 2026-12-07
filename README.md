@@ -21,6 +21,10 @@ systems and material handles to author a scene. Nexus runs physics on Bevy's
 WebGPU device. The gallery covers rigid bodies, joints and particle materials.
 [Open the live gallery](https://veoveoai.github.io/nexus/) · [3D crate and examples](crates/bevy_nexus3d/README.md) · [Planar crate](crates/bevy_nexus2d) · [Fork scope](VEOVEO_FORK.md)
 
+## Chrome on Linux with NVIDIA
+
+Open `chrome://flags/#enable-vulkan`, set **Vulkan** to **Enabled**, and restart Chrome.
+
 ## Physics modules
 
 Nexus is organized into independent physics modules, each available in 2D and 3D:
@@ -78,7 +82,7 @@ cargo install wasm-server-runner
 **WebGpu might not be enabled on your browser:**
 - It is often already enabled by default on Windows and Macos major browsers.
 - On Firefox, go to `about:config` then set `dom.webgpu.enabled` to `true`.
-- On chromium, go to `chrome://flags` then set `Unsafe WebGPU Support` to `Enabled`. Keep in mind that, on Ubuntu, we observed WebGPU performances to be significantly worse on chromium compared to Firefox.
+- For Chrome on Linux with an NVIDIA GPU, see [Chrome on Linux with NVIDIA](#chrome-on-linux-with-nvidia).
 - Safari is currently not supported by Nexus.
 
 ## Running the examples
