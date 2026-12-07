@@ -692,6 +692,123 @@ mod tests {
     use super::*;
     use bevy::render::{renderer::initialize_renderer, settings::RenderResources};
 
+    fn compact_copy(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        buffers: &[(&wgpu::Buffer, u64)],
+    ) -> Vec<u8> {
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Scripted contact audit result"),
+            size: buffers.iter().map(|(_, bytes)| bytes).sum(),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut offset = 0;
+        for &(buffer, size) in buffers {
+            encoder.copy_buffer_to_buffer(buffer, 0, &staging, offset, size);
+            offset += size;
+        }
+        queue.submit([encoder.finish()]);
+        staging
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |result| result.unwrap());
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(30)),
+            })
+            .unwrap();
+        staging.slice(..).get_mapped_range().unwrap().to_vec()
+    }
+
+    #[test]
+    #[ignore = "requires a native WebGPU device"]
+    fn combined_contact_audit_keeps_independent_latches_and_ignores_inert_buckets() {
+        let RenderResources(device, queue, ..) = bevy::tasks::block_on(initialize_renderer(
+            wgpu::Backends::PRIMARY,
+            None,
+            &crate::nexus_wgpu_settings(),
+        ));
+        let device = device.wgpu_device();
+        let storage = |words: &[u32], extra| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Scripted single-world contact audit buffer"),
+                contents: bytemuck::cast_slice(words),
+                usage: wgpu::BufferUsages::STORAGE | extra,
+            })
+        };
+        let pairs = storage(&[3], wgpu::BufferUsages::empty());
+        let converged = storage(&[1], wgpu::BufferUsages::empty());
+        let demand = storage(&[0], wgpu::BufferUsages::COPY_DST);
+        let buckets = storage(&[0; 5], wgpu::BufferUsages::COPY_DST);
+        for inert in [0, 1] {
+            let health = storage(&[64, inert, 0, 0, 0, 0, 0], wgpu::BufferUsages::COPY_SRC);
+            let batch = storage(&[1, 4, 0, 0], wgpu::BufferUsages::COPY_SRC);
+            let multibody = storage(&[4, 0, 0], wgpu::BufferUsages::COPY_SRC);
+            let pass = ContactAudit::batched(
+                device,
+                batch,
+                &pairs,
+                &converged,
+                &health,
+                &buckets,
+                Some((&demand, &multibody)),
+            );
+
+            for (requested, unsolved) in [(4_u32, 0_u32), (4, 2), (7, 1), (9, 10), (0, 0)] {
+                queue.write_buffer(&demand, 0, bytemuck::bytes_of(&requested));
+                queue.write_buffer(
+                    &buckets,
+                    0,
+                    bytemuck::cast_slice(&[0, 3, 6, 9, 9 + unsolved]),
+                );
+                submit_compute(
+                    device,
+                    &queue,
+                    &pass.audit.0,
+                    &pass.audit.1,
+                    "Scripted combined audit",
+                    1,
+                    None,
+                );
+            }
+
+            let bytes = compact_copy(
+                device,
+                &queue,
+                &[
+                    (&health, HEALTH_BYTES),
+                    (&pass.state, BATCH_HEALTH_BYTES),
+                    (&multibody, MULTIBODY_HEALTH_BYTES),
+                ],
+            );
+            let split = (HEALTH_BYTES + BATCH_HEALTH_BYTES) as usize;
+            let main: Health = bytemuck::pod_read_unaligned(&bytes[..HEALTH_BYTES as usize]);
+            let contacts: BatchHealth =
+                bytemuck::pod_read_unaligned(&bytes[HEALTH_BYTES as usize..split]);
+            let articulated: MultibodyHealth = bytemuck::pod_read_unaligned(&bytes[split..]);
+            assert_eq!(main.ticks, 5);
+            assert_eq!(
+                (articulated.peak_demand, articulated.first_overflow_tick),
+                (9, 3)
+            );
+            if inert == 0 {
+                assert_eq!((main.first_invalid_tick, main.invalid_code), (2, 4));
+                assert_eq!(
+                    (contacts.peak_unsolved, contacts.first_unsolved_tick),
+                    (10, 2)
+                );
+            } else {
+                assert_eq!((main.first_invalid_tick, main.invalid_code), (3, 3));
+                assert_eq!(
+                    (contacts.peak_unsolved, contacts.first_unsolved_tick),
+                    (0, 0)
+                );
+            }
+        }
+    }
+
     #[test]
     #[ignore = "requires a native WebGPU device"]
     fn batched_audit_latches_unsolved_contacts_across_environments() {
@@ -735,26 +852,11 @@ mod tests {
                 None,
             );
         }
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Scripted batch audit result"),
-            size: HEALTH_BYTES + BATCH_HEALTH_BYTES,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encoder.copy_buffer_to_buffer(&health, 0, &staging, 0, HEALTH_BYTES);
-        encoder.copy_buffer_to_buffer(&pass.state, 0, &staging, HEALTH_BYTES, BATCH_HEALTH_BYTES);
-        queue.submit([encoder.finish()]);
-        staging
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, |result| result.unwrap());
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_secs(30)),
-            })
-            .unwrap();
-        let bytes = staging.slice(..).get_mapped_range().unwrap();
+        let bytes = compact_copy(
+            device,
+            &queue,
+            &[(&health, HEALTH_BYTES), (&pass.state, BATCH_HEALTH_BYTES)],
+        );
         let health: Health = bytemuck::pod_read_unaligned(&bytes[..HEALTH_BYTES as usize]);
         let batch: BatchHealth = bytemuck::pod_read_unaligned(&bytes[HEALTH_BYTES as usize..]);
         assert_eq!(

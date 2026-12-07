@@ -1917,6 +1917,42 @@ mod tests {
 
     use super::*;
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a native WebGPU device"]
+    fn rejects_unsupported_pair_reservation_before_creating_runtime() {
+        use bevy::render::{renderer::initialize_renderer, settings::RenderResources};
+
+        let RenderResources(device, queue, _, adapter, instance, ..) = bevy::tasks::block_on(
+            initialize_renderer(wgpu::Backends::PRIMARY, None, &crate::nexus_wgpu_settings()),
+        );
+        let backend = GpuBackend::WebGpu(WebGpu::from_device(
+            (*instance).clone(),
+            (*adapter).clone(),
+            device.wgpu_device().clone(),
+            (*queue).clone(),
+        ));
+        let supported = max_collision_pairs(&backend);
+        let settings = NexusPhysicsSettings {
+            collision_pair_capacity: supported + 1,
+            ..default()
+        };
+        let requested = settings.collision_pair_capacity;
+        let status = NexusPhysicsStatus::default();
+        let mut world = World::new();
+        world.insert_resource(device);
+        world.insert_resource(queue);
+        world.insert_resource(instance);
+        world.insert_resource(adapter);
+        world.insert_resource(settings);
+        world.insert_resource(status.clone());
+        world.run_system_cached(initialize).unwrap();
+        assert!(!world.contains_resource::<Runtime>());
+        assert_eq!(status.progress().error.as_deref(), Some(format!(
+            "Nexus requires {requested} collision-pair slots, but the shared device supports {supported}"
+        ).as_str()));
+    }
+
     fn app(frame_ms: u64, fixed_ms: u64) -> App {
         let mut app = App::new();
         app.add_plugins(TimePlugin)
