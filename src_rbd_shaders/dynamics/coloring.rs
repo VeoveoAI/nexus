@@ -318,6 +318,77 @@ pub fn gpu_step_graph_coloring_topo_gc(
     #[spirv(uniform, descriptor_set = 0, binding = 8)] batch_ids: &BatchIndices,
     #[spirv(storage_buffer, descriptor_set = 0, binding = 9)] pending_colors: &mut [u32],
 ) {
+    step_graph_coloring_topo_gc(
+        invocation_id,
+        num_workgroups,
+        body_constraint_counts,
+        body_constraint_ids,
+        constraints,
+        constraints_colors,
+        colored,
+        num_colors,
+        contact_plan,
+        body_group,
+        batch_ids,
+        pending_colors,
+    );
+}
+
+/// Runs one Topo-GC coloring iteration when the current GPU round is active.
+#[cfg(any(feature = "entry-points", not(target_arch = "spirv")))]
+#[spirv_bindgen]
+#[spirv(compute(threads(64)))]
+pub fn gpu_step_graph_coloring_topo_gc_guarded(
+    #[spirv(global_invocation_id)] invocation_id: UVec3,
+    #[spirv(num_workgroups)] num_workgroups: UVec3,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] body_constraint_counts: &[u32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] body_constraint_ids: &[u32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] constraints: &[ContactLink],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 3)] constraints_colors: &mut [u32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 4)] colored: &mut [u32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 5)] num_colors: &mut u32,
+    #[spirv(uniform, descriptor_set = 0, binding = 6)] contact_plan: &ContactPlan,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 7)] body_group: &[u32],
+    #[spirv(uniform, descriptor_set = 0, binding = 8)] batch_ids: &BatchIndices,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 9)] pending_colors: &mut [u32],
+    #[spirv(uniform, descriptor_set = 0, binding = 10)] active_round: &u32,
+) {
+    // The existing clear/advance dispatch publishes the X word of this
+    // round's grid. It stays immutable even when a step marks non-convergence.
+    if *active_round == 0 {
+        return;
+    }
+    step_graph_coloring_topo_gc(
+        invocation_id,
+        num_workgroups,
+        body_constraint_counts,
+        body_constraint_ids,
+        constraints,
+        constraints_colors,
+        colored,
+        num_colors,
+        contact_plan,
+        body_group,
+        batch_ids,
+        pending_colors,
+    );
+}
+
+#[inline(always)]
+fn step_graph_coloring_topo_gc(
+    invocation_id: UVec3,
+    num_workgroups: UVec3,
+    body_constraint_counts: &[u32],
+    body_constraint_ids: &[u32],
+    constraints: &[ContactLink],
+    constraints_colors: &mut [u32],
+    colored: &mut [u32],
+    num_colors: &mut u32,
+    contact_plan: &ContactPlan,
+    body_group: &[u32],
+    batch_ids: &BatchIndices,
+    pending_colors: &mut [u32],
+) {
     let num_threads = num_workgroups.x * WORKGROUP_SIZE;
 
     let total = contact_plan.bound;
@@ -455,6 +526,77 @@ pub fn gpu_fix_conflicts_topo_gc(
     #[spirv(storage_buffer, descriptor_set = 0, binding = 7)] body_group: &[u32],
     #[spirv(uniform, descriptor_set = 0, binding = 8)] batch_ids: &BatchIndices,
     #[spirv(storage_buffer, descriptor_set = 0, binding = 9)] pending_colors: &[u32],
+) {
+    fix_conflicts_topo_gc(
+        invocation_id,
+        num_workgroups,
+        body_constraint_counts,
+        body_constraint_ids,
+        constraints,
+        constraints_colors,
+        colored,
+        num_colors,
+        contact_plan,
+        body_group,
+        batch_ids,
+        pending_colors,
+    );
+}
+
+/// Resolves Topo-GC conflicts when the current GPU round is active.
+#[cfg(any(feature = "entry-points", not(target_arch = "spirv")))]
+#[spirv_bindgen]
+#[spirv(compute(threads(64)))]
+pub fn gpu_fix_conflicts_topo_gc_guarded(
+    #[spirv(global_invocation_id)] invocation_id: UVec3,
+    #[spirv(num_workgroups)] num_workgroups: UVec3,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] body_constraint_counts: &[u32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] body_constraint_ids: &[u32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] constraints: &[ContactLink],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 3)] constraints_colors: &mut [u32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 4)] colored: &mut [u32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 5)] num_colors: &mut u32,
+    #[spirv(uniform, descriptor_set = 0, binding = 6)] contact_plan: &ContactPlan,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 7)] body_group: &[u32],
+    #[spirv(uniform, descriptor_set = 0, binding = 8)] batch_ids: &BatchIndices,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 9)] pending_colors: &[u32],
+    #[spirv(uniform, descriptor_set = 0, binding = 10)] active_round: &u32,
+) {
+    // The existing clear/advance dispatch publishes the X word of this
+    // round's grid. It stays immutable even when a step marks non-convergence.
+    if *active_round == 0 {
+        return;
+    }
+    fix_conflicts_topo_gc(
+        invocation_id,
+        num_workgroups,
+        body_constraint_counts,
+        body_constraint_ids,
+        constraints,
+        constraints_colors,
+        colored,
+        num_colors,
+        contact_plan,
+        body_group,
+        batch_ids,
+        pending_colors,
+    );
+}
+
+#[inline(always)]
+fn fix_conflicts_topo_gc(
+    invocation_id: UVec3,
+    num_workgroups: UVec3,
+    body_constraint_counts: &[u32],
+    body_constraint_ids: &[u32],
+    constraints: &[ContactLink],
+    constraints_colors: &mut [u32],
+    colored: &mut [u32],
+    num_colors: &mut u32,
+    contact_plan: &ContactPlan,
+    body_group: &[u32],
+    batch_ids: &BatchIndices,
+    pending_colors: &[u32],
 ) {
     let num_threads = num_workgroups.x * WORKGROUP_SIZE;
 

@@ -170,6 +170,12 @@ a 128-round floor and 450,000 pair slots, and Boxes & Balls 63 with a
 64-round floor. The shared diagnostics report the configured palette and
 actual scheduled rounds.
 
+On WASM, planar Topo-GC uses the same GPU-guarded positive dispatches as
+the [spatial adapter](../bevy_nexus3d/DESIGN.md#browser-topo-gc-dispatches).
+Each active round covers the actual GPU contact range, including polylines
+and composite shapes, even with a stale or zero host feedback count. The
+GPU convergence and skipped-constraint audits retain their existing meaning.
+
 The planar tick audit checks three independent conditions in the existing
 GPU pass. It compares the broad-phase candidate count to its reservation,
 checks the Topo-GC convergence flag, and measures the active constraints

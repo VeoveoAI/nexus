@@ -383,7 +383,7 @@ constraint solve schedule unchanged. Without a floor, the solver keeps its
 existing round budget based on the current color reservation. The round
 budget is the maximum of two, the current color reservation and the floor.
 Once the existing early-exit flag confirms a completed coloring, remaining
-candidate dispatches use an empty grid. The effective budget is part of the
+candidate work is gated by an empty GPU grid. The effective budget is part of the
 RBD graph key. Fixed scenes keep their existing health check and queue
 submissions. The gallery reports the scheduled round budget from the host
 without extra GPU reads. It does not report the number of completed rounds
@@ -403,11 +403,37 @@ The next step can use the last completed pair count to choose fused solver
 dispatches, and bucket sizes to choose per-color workgroup counts or fuse a
 sparse late-color range. These are work-distribution hints: kernels cover
 the actual GPU counts even when those hints lag. Before the first result, use
-the reserved pair count and GPU indirect grids. An inert fixed world does not
+the reserved pair count and GPU indirect grids for the colored solver. An inert fixed world does not
 start a map. A changed palette discards old bucket hints and invalidates an
 outstanding palette sample. Changed workgroup hints invalidate recorded solver
 graphs. One outstanding compact readback bounds copy and map work. No body
 pose leaves the GPU for scheduling.
+
+### Browser Topo-GC dispatches
+
+The browser dispatches the same bounded Topo-GC rounds with a positive host
+workgroup count. The reset, warm-start seed, first-round clear, advance and
+finalize operations keep their original order. The clear and advance kernels
+already publish a per-round GPU grid. Its X word is also a read-only uniform
+for the browser's step and conflict kernels. They return before traversing
+contacts when that word is zero. This guard is stable throughout both
+dispatches. The separate convergence word can still change as the round
+runs, and the health audit reads it unchanged. The first round validates
+warm-start seeds even if no new colors are selected. The finalizer still
+directs unresolved contacts to the unsolved bucket.
+
+Active rounds stride over the current GPU contact bound, including deferred
+shape pairs and all environments. The most recent compact scheduling feedback
+can size the 1D launch. A bounded positive fallback handles startup, failed
+or absent feedback, and growth between samples. Neither the hint nor the
+launch count limits coverage. The hint selects between eight and 256
+workgroups. On budgets of 63 rounds or fewer, rounds after the first eight
+use eight workgroups to limit idle launches. Larger configured budgets use
+the initial grid for every round. This uses the existing per-world grid buffer,
+adds one uniform binding and preserves the eight-storage-buffer requirement.
+Native execution keeps its indirect round dispatches and existing graph
+capture behavior. Pair capacity, the solved palette and the configured
+round budget do not change.
 
 ### Articulated-contact capacity
 

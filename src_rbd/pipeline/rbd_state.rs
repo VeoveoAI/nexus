@@ -242,6 +242,10 @@ pub enum RbdResizePolicy {
 pub(crate) struct ColoringDispatch {
     /// Grid of the current topo-gc iteration: empty once the coloring converged.
     pub(crate) coloring_indirect: Tensor<[u32; 3]>,
+    /// Last GPU count of broad-phase and deferred work-list slots. Launch
+    /// sizing only. ContactPlan's current GPU bound controls loop coverage.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) contact_slots_hint: Option<u32>,
     /// Grid of the colored dispatches: sized to the largest color bucket.
     pub(crate) dispatch_indirect: Tensor<[u32; 3]>,
     /// CPU scheduling hints, in threads, for colors 0..64. Never used as loop bounds.
@@ -279,8 +283,14 @@ impl ResizeFeedback {
 impl ColoringDispatch {
     pub(crate) fn new(backend: &GpuBackend) -> Self {
         let indirect = BufferUsages::STORAGE | BufferUsages::INDIRECT;
+        #[cfg(target_arch = "wasm32")]
+        let round_usage = indirect | BufferUsages::UNIFORM;
+        #[cfg(not(target_arch = "wasm32"))]
+        let round_usage = indirect;
         Self {
-            coloring_indirect: Tensor::scalar(backend, [0u32, 1, 1], indirect).unwrap(),
+            coloring_indirect: Tensor::scalar(backend, [0u32, 1, 1], round_usage).unwrap(),
+            #[cfg(target_arch = "wasm32")]
+            contact_slots_hint: None,
             dispatch_indirect: Tensor::scalar(backend, [0u32, 1, 1], indirect).unwrap(),
             dispatch_threads: [0; 64],
             fuse_tail_colors: false,

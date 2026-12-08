@@ -44,6 +44,9 @@ mod test_twist_friction;
 #[cfg(test)]
 mod test_color_buckets;
 
+#[cfg(all(test, feature = "webgpu"))]
+mod test_guarded_coloring;
+
 #[cfg(all(test, feature = "dim3", feature = "metal"))]
 mod test_multibody_dynamics;
 #[cfg(test)]

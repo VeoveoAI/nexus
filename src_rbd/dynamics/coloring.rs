@@ -15,6 +15,8 @@ use crate::shaders::dynamics::{
     GpuFixConflictsTopoGc, GpuResetCompletionFlagTopoGc, GpuResetLuby, GpuResetTopoGc,
     GpuStepGraphColoringLuby, GpuStepGraphColoringTopoGc,
 };
+#[cfg(any(target_arch = "wasm32", all(test, feature = "webgpu")))]
+use crate::shaders::dynamics::{GpuFixConflictsTopoGcGuarded, GpuStepGraphColoringTopoGcGuarded};
 use crate::utils::{GpuPrefixSum, PrefixSumWorkspace};
 use khal::Shader;
 use khal::backend::{
@@ -38,6 +40,10 @@ pub struct GpuColoring {
     step_graph_coloring_topo_gc_kernel: GpuStepGraphColoringTopoGc,
     /// Detects and fixes conflicts in TOPO-GC coloring.
     fix_conflicts_topo_gc_kernel: GpuFixConflictsTopoGc,
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "webgpu")))]
+    step_topo_gc_guarded: GpuStepGraphColoringTopoGcGuarded,
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "webgpu")))]
+    fix_topo_gc_guarded: GpuFixConflictsTopoGcGuarded,
     /// Clears unresolved colors after the bounded conflict-pruning rounds.
     finalize_topo_gc_kernel: GpuFinalizeTopoGc,
     reset_completion_flag_topo_gc: GpuResetCompletionFlagTopoGc,
@@ -369,8 +375,30 @@ impl GpuColoring {
     pub fn dispatch_topo_gc_iterations<'a>(
         &self,
         pass: &mut GpuPass,
-        mut args: ColoringArgs<'a>,
+        args: ColoringArgs<'a>,
         round_budget: u32,
+    ) -> Result<(), GpuBackendError> {
+        self.dispatch_topo_gc_rounds(pass, args, round_budget, TopoGcRounds::Indirect)
+    }
+
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "webgpu")))]
+    pub(crate) fn dispatch_topo_gc_guarded_iterations(
+        &self,
+        pass: &mut GpuPass,
+        args: ColoringArgs<'_>,
+        round_budget: u32,
+        contact_slots_hint: Option<u32>,
+    ) -> Result<(), GpuBackendError> {
+        let groups = guarded_workgroups(contact_slots_hint);
+        self.dispatch_topo_gc_rounds(pass, args, round_budget, TopoGcRounds::Guarded(groups))
+    }
+
+    fn dispatch_topo_gc_rounds(
+        &self,
+        pass: &mut GpuPass,
+        mut args: ColoringArgs<'_>,
+        round_budget: u32,
+        launch: TopoGcRounds,
     ) -> Result<(), GpuBackendError> {
         // The first fix-conflicts pass must validate the seeded colors even when the first step
         // colors nothing, so it starts from a cleared ("not converged") flag and a full grid. At
@@ -392,8 +420,24 @@ impl GpuColoring {
                     &mut *args.coloring_indirect,
                 )?;
             }
-            self.dispatch_step_topo_gc(pass, &mut args)?;
-            self.dispatch_fix_conflicts_topo_gc(pass, &mut args)?;
+            match launch {
+                TopoGcRounds::Indirect => {
+                    self.dispatch_step_topo_gc(pass, &mut args)?;
+                    self.dispatch_fix_conflicts_topo_gc(pass, &mut args)?;
+                }
+                #[cfg(any(target_arch = "wasm32", all(test, feature = "webgpu")))]
+                TopoGcRounds::Guarded(groups) => {
+                    // Most warm-started scenes converge early. Limit the idle
+                    // late launch while keeping large explicit round budgets
+                    // provisioned for dense graphs that take more rounds.
+                    let groups = if i >= 8 && round_budget <= 63 {
+                        8
+                    } else {
+                        groups
+                    };
+                    self.dispatch_guarded_round(pass, &mut args, groups)?;
+                }
+            }
         }
         self.finalize_topo_gc_kernel.call(
             pass,
@@ -405,4 +449,59 @@ impl GpuColoring {
 
         Ok(())
     }
+
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "webgpu")))]
+    fn dispatch_guarded_round(
+        &self,
+        pass: &mut GpuPass,
+        args: &mut ColoringArgs<'_>,
+        groups: u32,
+    ) -> Result<(), GpuBackendError> {
+        // The guard uniform reads only X, the first word of the buffer
+        // written by clear/advance. Y and Z remain the indirect grid's ones.
+        let active_round = args.coloring_indirect.buffer_slice().reinterpret::<u32>();
+        self.step_topo_gc_guarded.call(
+            pass,
+            [groups, 1, 1],
+            args.body_constraint_counts,
+            args.body_constraint_ids,
+            args.links,
+            args.constraints_colors,
+            args.colored,
+            args.uncolored,
+            args.contact_plan,
+            args.body_group,
+            args.batch_indices,
+            args.constraints_pending_colors,
+            &active_round,
+        )?;
+        self.fix_topo_gc_guarded.call(
+            pass,
+            [groups, 1, 1],
+            args.body_constraint_counts,
+            args.body_constraint_ids,
+            args.links,
+            args.constraints_colors,
+            args.colored,
+            args.uncolored,
+            args.contact_plan,
+            args.body_group,
+            args.batch_indices,
+            args.constraints_pending_colors,
+            &active_round,
+        )
+    }
+}
+
+enum TopoGcRounds {
+    Indirect,
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "webgpu")))]
+    Guarded(u32),
+}
+
+#[cfg(any(target_arch = "wasm32", all(test, feature = "webgpu")))]
+fn guarded_workgroups(contact_slots_hint: Option<u32>) -> u32 {
+    // A positive, device-independent 1D stride. It never limits the number
+    // of contacts visited, even after a sudden increase or buffer growth.
+    contact_slots_hint.unwrap_or(0).div_ceil(64).clamp(8, 256)
 }

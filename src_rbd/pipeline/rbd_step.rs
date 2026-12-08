@@ -514,10 +514,18 @@ impl RbdPipeline {
                     body_group: &state.body_group,
                     coloring_indirect: &mut state.coloring_dispatch.coloring_indirect,
                 };
+                #[cfg(not(target_arch = "wasm32"))]
                 self.coloring.dispatch_topo_gc_iterations(
                     &mut pass,
                     coloring_args,
                     coloring_round_budget,
+                )?;
+                #[cfg(target_arch = "wasm32")]
+                self.coloring.dispatch_topo_gc_guarded_iterations(
+                    &mut pass,
+                    coloring_args,
+                    coloring_round_budget,
+                    state.coloring_dispatch.contact_slots_hint,
                 )?;
 
                 // Bucket-sort the constraint ids by color so each colored solver
@@ -706,6 +714,16 @@ impl RbdPipeline {
                     state.resize_readback_palette.take() == Some(state.max_colors);
                 if feedback.coloring_converged != u32::MAX {
                     state.collision_pairs_len_cpu = Some(feedback.collision_pairs);
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        let capacity = state.collision_pairs_capacity_cpu;
+                        state.coloring_dispatch.contact_slots_hint = Some(
+                            feedback
+                                .collision_pairs
+                                .min(capacity)
+                                .saturating_add(feedback.pfm_pairs.min(capacity)),
+                        );
+                    }
                     if current_palette && !state.rb_contacts_inert {
                         Self::update_color_scheduling(state, &feedback);
                     }
