@@ -442,7 +442,7 @@ pub(crate) fn indirect_dispatch_tensor(tensor: &Tensor<u32>) -> &Tensor<[u32; 3]
 pub(crate) fn block_bookkeeping_dispatch<'a>(
     backend: &GpuBackend,
     indirect: &'a Tensor<u32>,
-    capacity: usize,
+    capacity: u64,
 ) -> DispatchGrid<'a, GpuBackend> {
     #[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
     if matches!(backend, GpuBackend::WebGpu(_)) {
