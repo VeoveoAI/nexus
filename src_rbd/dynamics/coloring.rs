@@ -462,7 +462,7 @@ impl GpuColoring {
         let active_round = args.coloring_indirect.buffer_slice().reinterpret::<u32>();
         self.step_topo_gc_guarded.call(
             pass,
-            [groups, 1, 1],
+            khal::backend::DispatchGrid::Grid([groups, 1, 1]),
             args.body_constraint_counts,
             args.body_constraint_ids,
             args.links,
@@ -477,7 +477,7 @@ impl GpuColoring {
         )?;
         self.fix_topo_gc_guarded.call(
             pass,
-            [groups, 1, 1],
+            khal::backend::DispatchGrid::Grid([groups, 1, 1]),
             args.body_constraint_counts,
             args.body_constraint_ids,
             args.links,
