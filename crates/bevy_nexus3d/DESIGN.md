@@ -47,6 +47,12 @@ blocks beyond the launch width. Empty grids perform no per-block writes.
 Block activation, particle transfers and native grid selection keep their
 existing indirect dispatches.
 
+Both dimensions build embedded SPIR-V from the shared `src_rbd_shaders` and
+`src_mpm_shaders` trees. Host build scripts track those directories so an
+incremental build re-embeds the kernels when their source changes. MPM also
+tracks the rigid shader directory because its coupled-boundary shaders use
+that code.
+
 The WebGPU adapter uses Bevy's device and queue on every supported platform.
 The upstream TileLang rigid-body runtime has its own execution and viewer
 integration. It adds no Python or TileLang dependency to Bevy applications.

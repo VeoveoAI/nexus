@@ -6,7 +6,11 @@ fn main() {
         .join("shaders-spirv");
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();
 
-    let mut builder = KhalBuilder::from_dependency("nexus_mpm_shaders2d", true).feature("dim2");
+    // The coupled-boundary kernels share code from the rigid shaders.
+    println!("cargo:rerun-if-changed=../../src_rbd_shaders");
+    let mut builder = KhalBuilder::from_dependency("nexus_mpm_shaders2d", true)
+        .shader_src("../../src_mpm_shaders")
+        .feature("dim2");
 
     // NOTE: this has a significant performance impact on native (not so much on web).
     builder = builder.feature("unsafe_remove_boundchecks");

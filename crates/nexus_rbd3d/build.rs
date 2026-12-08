@@ -8,6 +8,7 @@ fn main() {
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();
 
     let mut builder = KhalBuilder::from_dependency("nexus_rbd_shaders3d", true)
+        .shader_src("../../src_rbd_shaders")
         .feature("dim3")
         // Feature enabled unconditionally for the radix-sort device lost issue (see comment in the radix sort shader code).
         .feature("unsafe_remove_boundchecks");
