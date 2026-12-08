@@ -496,18 +496,50 @@ model_kernel! {
     ) {
         let slot = invocation_id.x;
         if slot < hub_counts.live_slots() {
-            let vel_slot = hub_counts.base + slot;
-            let index =
-                constraint_indices.read(hub_slot_constraint.read(slot as usize) as usize) as usize;
-            let h = header(tiles, index);
-            let (da, db) = tile_warmstart(tiles, index, &h);
-            let d = if h.vel_slot_a == vel_slot { da } else { db };
-            let mut vel = solver_vels.read(vel_slot as usize);
-            vel.linear += d.linear;
-            vel.angular += d.angular;
-            solver_vels.write(vel_slot as usize, vel);
+            hub_warmstart_slot(solver_vels, tiles, hub_slot_constraint, constraint_indices, hub_counts.base, slot);
         }
     }
+}
+
+model_kernel! {
+    /// Applies warmstart over the actual accepted slots across a bounded browser grid.
+    #[cfg(any(feature = "entry-points", not(target_arch = "spirv")))]
+    #[spirv_bindgen]
+    #[spirv(compute(threads(64)))]
+    pub fn gpu_hub_warmstart_constraints_guarded(
+        #[spirv(global_invocation_id)] invocation_id: UVec3,
+        #[spirv(num_workgroups)] num_workgroups: UVec3,
+        #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] solver_vels: &mut [Velocity],
+        #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] tiles: &[ContactTile],
+        #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] hub_slot_constraint: &[u32],
+        #[spirv(uniform, descriptor_set = 0, binding = 3)] plan: &HubCounts,
+        #[spirv(storage_buffer, descriptor_set = 0, binding = 4)] constraint_indices: &[u32],
+    ) {
+        let stride = num_workgroups.x * WORKGROUP_SIZE;
+        for slot in StepRng::new(invocation_id.x..plan.slots, stride) {
+            hub_warmstart_slot(solver_vels, tiles, hub_slot_constraint, constraint_indices, plan.base, slot);
+        }
+    }
+}
+
+#[inline(always)]
+fn hub_warmstart_slot(
+    solver_vels: &mut [Velocity],
+    tiles: &[ContactTile],
+    hub_slot_constraint: &[u32],
+    constraint_indices: &[u32],
+    base: u32,
+    slot: u32,
+) {
+    let vel_slot = base + slot;
+    let index = constraint_indices.read(hub_slot_constraint.read(slot as usize) as usize) as usize;
+    let h = header(tiles, index);
+    let (da, db) = tile_warmstart(tiles, index, &h);
+    let d = if h.vel_slot_a == vel_slot { da } else { db };
+    let mut vel = solver_vels.read(vel_slot as usize);
+    vel.linear += d.linear;
+    vel.angular += d.angular;
+    solver_vels.write(vel_slot as usize, vel);
 }
 
 #[cfg(all(test, feature = "dim3"))]

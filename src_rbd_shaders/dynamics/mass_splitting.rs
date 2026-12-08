@@ -67,6 +67,12 @@ impl HubCounts {
 /// Number of workgroups averaging the sub-bodies back into their hubs (at most).
 pub const HUB_AVERAGE_WORKGROUPS: u32 = 256;
 
+/// Bounded browser grid for hub work. The allocated pool is the same on host and GPU.
+#[inline(always)]
+pub fn hub_direct_workgroups(pool: u32) -> u32 {
+    pool.div_ceil(4096).clamp(8, 32)
+}
+
 /// The constraint range of `body` in the cumulative per-body constraint counts.
 #[inline(always)]
 fn constraint_range(counts: &Slice<u32>, body: u32) -> (u32, u32) {
@@ -186,6 +192,39 @@ pub fn gpu_hub_dispatch(
     average_indirect.write(0, [hubs.min(HUB_AVERAGE_WORKGROUPS), 1, 1]);
 }
 
+/// Publishes the accepted hub/slot extent for the browser's direct dispatches.
+#[cfg(any(feature = "entry-points", not(target_arch = "spirv")))]
+#[spirv_bindgen]
+#[spirv(compute(threads(1)))]
+pub fn gpu_hub_plan(
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] hub_counts: &HubCounts,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] hub_list: &[u32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] hub_first_slot: &[u32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 3)] body_constraint_counts: &[u32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 4)] plan: &mut HubCounts,
+) {
+    let hubs = hub_counts.live_hubs();
+    let mut slots = hub_counts.slots;
+    if slots > hub_counts.pool {
+        // Assignment reserves a contiguous prefix via atomic add. After a
+        // request first exceeds the pool, later requests cannot fit. The
+        // clamped demand can therefore include slots that no hub initialized.
+        slots = 0;
+        let counts = Slice(body_constraint_counts, 0);
+        for k in 0..hubs {
+            let body = hub_list.read(k as usize);
+            let (first, last) = constraint_range(&counts, body);
+            let end = hub_first_slot.read(body as usize) + (last - first);
+            slots = slots.max(end);
+        }
+    }
+    *plan = HubCounts {
+        hubs,
+        slots,
+        ..*hub_counts
+    };
+}
+
 /// Copies each hub's velocity into its sub-body slots.
 #[cfg(any(feature = "entry-points", not(target_arch = "spirv")))]
 #[spirv_bindgen]
@@ -198,11 +237,32 @@ pub fn gpu_hub_scatter(
 ) {
     let slot = invocation_id.x;
     if slot < hub_counts.live_slots() {
-        let base = hub_counts.base;
-        let body = hub_slot_body.read(slot as usize);
-        let vel = solver_vels.read(body as usize);
-        solver_vels.write((base + slot) as usize, vel);
+        scatter_slot(solver_vels, hub_slot_body, hub_counts.base, slot);
     }
+}
+
+/// Copies the live sub-body slots across a bounded positive browser dispatch.
+#[cfg(any(feature = "entry-points", not(target_arch = "spirv")))]
+#[spirv_bindgen]
+#[spirv(compute(threads(64)))]
+pub fn gpu_hub_scatter_guarded(
+    #[spirv(global_invocation_id)] invocation_id: UVec3,
+    #[spirv(num_workgroups)] num_workgroups: UVec3,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] solver_vels: &mut [Velocity],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] hub_slot_body: &[u32],
+    #[spirv(uniform, descriptor_set = 0, binding = 2)] plan: &HubCounts,
+) {
+    let stride = num_workgroups.x * WORKGROUP_SIZE;
+    for slot in StepRng::new(invocation_id.x..plan.slots, stride) {
+        scatter_slot(solver_vels, hub_slot_body, plan.base, slot);
+    }
+}
+
+#[inline(always)]
+fn scatter_slot(solver_vels: &mut [Velocity], hub_slot_body: &[u32], base: u32, slot: u32) {
+    let body = hub_slot_body.read(slot as usize);
+    let vel = solver_vels.read(body as usize);
+    solver_vels.write((base + slot) as usize, vel);
 }
 
 /// Averages the sub-body velocities back into their hub. One workgroup per hub.
@@ -221,11 +281,7 @@ pub fn gpu_hub_average(
     #[spirv(workgroup)] linear_sums: &mut [Vector; 64],
     #[spirv(workgroup)] angular_sums: &mut [AngVector; 64],
 ) {
-    let lane = local_id.x as usize;
-    let counts = Slice(body_constraint_counts, 0);
-    let base = hub_counts.base;
     let num_hubs = hub_counts.live_hubs();
-    let mut solver_vels = SliceMut(solver_vels, 0);
 
     // Uniform across the workgroup, so the barriers below are reached by every lane. The WGSL
     // uniformity analysis doesn't trust `workgroup_id`, so on the web the rounds are bounded by
@@ -240,8 +296,76 @@ pub fn gpu_hub_average(
     #[cfg(feature = "web-compat")]
     let num_rounds = hub_counts.max_hubs().div_ceil(HUB_AVERAGE_WORKGROUPS);
 
+    average_hub_slots(
+        local_id.x,
+        workgroup_id.x,
+        num_workgroups.x,
+        num_rounds,
+        num_hubs,
+        hub_counts.base,
+        solver_vels,
+        hub_list,
+        hub_first_slot,
+        body_constraint_counts,
+        linear_sums,
+        angular_sums,
+    );
+}
+
+/// Averages live hubs on a bounded grid, with a uniform trip count for barriers.
+#[cfg(any(feature = "entry-points", not(target_arch = "spirv")))]
+#[spirv_bindgen]
+#[spirv(compute(threads(64)))]
+pub fn gpu_hub_average_guarded(
+    #[spirv(local_invocation_id)] local_id: UVec3,
+    #[spirv(workgroup_id)] workgroup_id: UVec3,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] solver_vels: &mut [Velocity],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] hub_list: &[u32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] hub_first_slot: &[u32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 3)] body_constraint_counts: &[u32],
+    #[spirv(uniform, descriptor_set = 0, binding = 4)] plan: &HubCounts,
+    #[spirv(workgroup)] linear_sums: &mut [Vector; 64],
+    #[spirv(workgroup)] angular_sums: &mut [AngVector; 64],
+) {
+    // Both the count and launch size come from the same uniform. Do not
+    // put a workgroup ID or a storage load in the barrier loop's bound.
+    let groups = hub_direct_workgroups(plan.pool);
+    average_hub_slots(
+        local_id.x,
+        workgroup_id.x,
+        groups,
+        plan.hubs.div_ceil(groups),
+        plan.hubs,
+        plan.base,
+        solver_vels,
+        hub_list,
+        hub_first_slot,
+        body_constraint_counts,
+        linear_sums,
+        angular_sums,
+    );
+}
+
+#[inline(always)]
+fn average_hub_slots(
+    lane: u32,
+    workgroup: u32,
+    groups: u32,
+    num_rounds: u32,
+    num_hubs: u32,
+    base: u32,
+    solver_vels: &mut [Velocity],
+    hub_list: &[u32],
+    hub_first_slot: &[u32],
+    body_constraint_counts: &[u32],
+    linear_sums: &mut [Vector; 64],
+    angular_sums: &mut [AngVector; 64],
+) {
+    let lane = lane as usize;
+    let counts = Slice(body_constraint_counts, 0);
+    let mut solver_vels = SliceMut(solver_vels, 0);
     for round in 0..num_rounds {
-        let k = workgroup_id.x + round * num_workgroups.x;
+        let k = workgroup + round * groups;
         let active = k < num_hubs;
         let body = if active { hub_list.read(k as usize) } else { 0 };
         let s0 = if active {

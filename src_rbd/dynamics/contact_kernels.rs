@@ -210,11 +210,21 @@ tile_kernel!(GpuGatherWarmstartVelocities, tiles, [], (
     hub_first_slot: &Tensor<u32>,
     ids: &Tensor<BatchIndices>,
 ));
+#[cfg(not(target_arch = "wasm32"))]
 tile_kernel!(GpuHubWarmstartConstraints, tiles, [], (
     solver_vels: &mut Tensor<Velocity>,
     tiles: &ContactTiles,
     hub_slot_constraint: &Tensor<u32>,
     hub_counts: &Tensor<crate::shaders::dynamics::HubCounts>,
+    constraint_indices: &Tensor<u32>,
+));
+
+#[cfg(any(target_arch = "wasm32", all(test, feature = "webgpu")))]
+tile_kernel!(GpuHubWarmstartConstraintsGuarded, tiles, [], (
+    solver_vels: &mut Tensor<Velocity>,
+    tiles: &ContactTiles,
+    hub_slot_constraint: &Tensor<u32>,
+    plan: &Tensor<crate::shaders::dynamics::HubCounts>,
     constraint_indices: &Tensor<u32>,
 ));
 

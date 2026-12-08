@@ -447,6 +447,22 @@ single-batch count still use the existing indirect path. Sorting and
 stable equal-key order use the same buffers, shaders and pass order.
 Native dispatches are unchanged.
 
+### Browser mass-splitting dispatches
+
+Browser mass splitting uses bounded positive direct grids. The GPU keeps
+authority over the hubs that reserved space. Its existing grid preparation
+dispatch publishes a 16-byte plan with the accepted hub and slot counts.
+When demand exceeds the pool, the plan finds the real end of the accepted
+slots so a rejected hub cannot make an unassigned tail live. The split and
+per-slot kernels stride over the live ranges. The launch size is shared by
+the host and GPU and depends on the allocated pool, from eight to 32
+workgroups. Averaging computes a uniform loop count from that size and the
+live hub count. Every lane reaches the same barriers and an empty hub list
+performs no reduction. The existing per-hub mapping and lane reduction
+order stay the same. The browser path uses one stable plan instead of two
+indirect grids, with no new submission, CPU readback or solver substep.
+Native dispatches and the eight-storage-buffer limit remain in place.
+
 ### Articulated-contact capacity
 
 For reduced-coordinate multibodies, `multibody_contact_capacity` requests

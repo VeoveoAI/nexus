@@ -3,14 +3,23 @@
 //! See the `mass_splitting` shader module: a hub body is split into one sub-body per contact,
 //! each with its own solver velocity slot, so its contacts don't all need different colors.
 
-use super::contact_kernels::{ContactTiles, GpuHubWarmstartConstraints};
+use super::contact_kernels::ContactTiles;
+#[cfg(not(target_arch = "wasm32"))]
+use super::contact_kernels::GpuHubWarmstartConstraints;
+#[cfg(target_arch = "wasm32")]
+use super::contact_kernels::GpuHubWarmstartConstraintsGuarded;
 use crate::shaders::dynamics::{
-    ContactLink, GpuHubAssign, GpuHubAverage, GpuHubDispatch, GpuHubScatter,
-    GpuHubSplitConstraints, HUB_MIN_CONSTRAINTS, HubCounts, NOT_A_HUB, Velocity,
-    WorldMassProperties,
+    ContactLink, GpuHubAssign, GpuHubSplitConstraints, HUB_MIN_CONSTRAINTS, HubCounts, NOT_A_HUB,
+    Velocity, WorldMassProperties,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::shaders::dynamics::{GpuHubAverage, GpuHubDispatch, GpuHubScatter};
+#[cfg(target_arch = "wasm32")]
+use crate::shaders::dynamics::{
+    GpuHubAverageGuarded, GpuHubPlan, GpuHubScatterGuarded, hub_direct_workgroups,
 };
 use crate::shaders::utils::BatchIndices;
-use khal::backend::{GpuBackend, GpuBackendError, GpuPass};
+use khal::backend::{DispatchGrid, GpuBackend, GpuBackendError, GpuPass};
 use khal::{BufferUsages, Shader};
 use vortx::tensor::Tensor;
 
@@ -27,9 +36,14 @@ pub struct HubState {
     /// The hub counters of the current step.
     pub(crate) counts: Tensor<HubCounts>,
     /// Dispatch grid over the allocated sub-body slots.
+    #[cfg(not(target_arch = "wasm32"))]
     slots_indirect: Tensor<[u32; 3]>,
     /// Dispatch grid of the averaging kernel (one workgroup per hub).
+    #[cfg(not(target_arch = "wasm32"))]
     average_indirect: Tensor<[u32; 3]>,
+    /// Stable GPU snapshot of accepted hub and slot ranges for direct kernels.
+    #[cfg(target_arch = "wasm32")]
+    plan: Tensor<HubCounts>,
 }
 
 impl HubState {
@@ -40,6 +54,7 @@ impl HubState {
 
     pub(crate) fn new(backend: &GpuBackend, num_body_slots: usize) -> Self {
         let storage = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
+        #[cfg(not(target_arch = "wasm32"))]
         let indirect = BufferUsages::STORAGE | BufferUsages::INDIRECT;
         let pool = Self::pool(num_body_slots);
         let max_hubs = pool / HUB_MIN_CONSTRAINTS as usize + 1;
@@ -59,9 +74,37 @@ impl HubState {
                 storage,
             )
             .unwrap(),
+            #[cfg(not(target_arch = "wasm32"))]
             slots_indirect: Tensor::scalar(backend, [0u32, 1, 1], indirect).unwrap(),
+            #[cfg(not(target_arch = "wasm32"))]
             average_indirect: Tensor::scalar(backend, [0u32, 1, 1], indirect).unwrap(),
+            #[cfg(target_arch = "wasm32")]
+            plan: Tensor::scalar(
+                backend,
+                HubCounts::default(),
+                BufferUsages::STORAGE | BufferUsages::UNIFORM,
+            )
+            .unwrap(),
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn direct_grid(&self) -> DispatchGrid<'_, GpuBackend> {
+        DispatchGrid::Grid([hub_direct_workgroups(self.slot_body.len() as u32), 1, 1])
+    }
+
+    fn slot_dispatch(&self) -> (DispatchGrid<'_, GpuBackend>, &Tensor<HubCounts>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        return ((&self.slots_indirect).into(), &self.counts);
+        #[cfg(target_arch = "wasm32")]
+        return (self.direct_grid(), &self.plan);
+    }
+
+    fn average_dispatch(&self) -> (DispatchGrid<'_, GpuBackend>, &Tensor<HubCounts>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        return ((&self.average_indirect).into(), &self.counts);
+        #[cfg(target_arch = "wasm32")]
+        return (self.direct_grid(), &self.plan);
     }
 
     /// The solver velocity buffer: `vels` followed by the sub-body slots.
@@ -80,11 +123,23 @@ impl HubState {
 #[derive(Shader)]
 pub struct GpuMassSplitting {
     assign: GpuHubAssign,
+    #[cfg(not(target_arch = "wasm32"))]
     dispatch: GpuHubDispatch,
+    #[cfg(target_arch = "wasm32")]
+    plan: GpuHubPlan,
     split_constraints: GpuHubSplitConstraints,
+    #[cfg(not(target_arch = "wasm32"))]
     scatter: GpuHubScatter,
+    #[cfg(target_arch = "wasm32")]
+    scatter_guarded: GpuHubScatterGuarded,
+    #[cfg(not(target_arch = "wasm32"))]
     warmstart: GpuHubWarmstartConstraints,
+    #[cfg(target_arch = "wasm32")]
+    warmstart_guarded: GpuHubWarmstartConstraintsGuarded,
+    #[cfg(not(target_arch = "wasm32"))]
     average: GpuHubAverage,
+    #[cfg(target_arch = "wasm32")]
+    average_guarded: GpuHubAverageGuarded,
 }
 
 /// Inputs of [`GpuMassSplitting::split`].
@@ -125,6 +180,7 @@ impl GpuMassSplitting {
             &mut hubs.counts,
             args.batch_indices,
         )?;
+        #[cfg(not(target_arch = "wasm32"))]
         self.dispatch.call(
             pass,
             1u32,
@@ -132,9 +188,23 @@ impl GpuMassSplitting {
             &mut hubs.slots_indirect,
             &mut hubs.average_indirect,
         )?;
+        #[cfg(target_arch = "wasm32")]
+        self.plan.call(
+            pass,
+            1u32,
+            &hubs.counts,
+            &hubs.list,
+            &hubs.first_slot,
+            args.body_constraint_counts,
+            &mut hubs.plan,
+        )?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let grid = DispatchGrid::Indirect(hubs.average_indirect.buffer());
+        #[cfg(target_arch = "wasm32")]
+        let grid = DispatchGrid::Grid([hub_direct_workgroups(hubs.slot_body.len() as u32), 1, 1]);
         self.split_constraints.call(
             pass,
-            &hubs.average_indirect,
+            grid,
             args.body_constraint_counts,
             args.body_constraint_ids,
             &hubs.first_slot,
@@ -154,13 +224,12 @@ impl GpuMassSplitting {
         hubs: &HubState,
         solver_vels: &mut Tensor<Velocity>,
     ) -> Result<(), GpuBackendError> {
-        self.scatter.call(
-            pass,
-            &hubs.slots_indirect,
-            solver_vels,
-            &hubs.slot_body,
-            &hubs.counts,
-        )
+        let (grid, counts) = hubs.slot_dispatch();
+        #[cfg(not(target_arch = "wasm32"))]
+        let kernel = &self.scatter;
+        #[cfg(target_arch = "wasm32")]
+        let kernel = &self.scatter_guarded;
+        kernel.call(pass, grid, solver_vels, &hubs.slot_body, counts)
     }
 
     /// Applies each hub constraint's warmstart impulse to its sub-body.
@@ -172,13 +241,18 @@ impl GpuMassSplitting {
         tiles: &ContactTiles,
         constraint_indices: &Tensor<u32>,
     ) -> Result<(), GpuBackendError> {
-        self.warmstart.call(
+        let (grid, counts) = hubs.slot_dispatch();
+        #[cfg(not(target_arch = "wasm32"))]
+        let kernel = &self.warmstart;
+        #[cfg(target_arch = "wasm32")]
+        let kernel = &self.warmstart_guarded;
+        kernel.call(
             pass,
-            &hubs.slots_indirect,
+            grid,
             solver_vels,
             tiles,
             &hubs.slot_constraint,
-            &hubs.counts,
+            counts,
             constraint_indices,
         )
     }
@@ -191,14 +265,19 @@ impl GpuMassSplitting {
         solver_vels: &mut Tensor<Velocity>,
         body_constraint_counts: &Tensor<u32>,
     ) -> Result<(), GpuBackendError> {
-        self.average.call(
+        let (grid, counts) = hubs.average_dispatch();
+        #[cfg(not(target_arch = "wasm32"))]
+        let kernel = &self.average;
+        #[cfg(target_arch = "wasm32")]
+        let kernel = &self.average_guarded;
+        kernel.call(
             pass,
-            &hubs.average_indirect,
+            grid,
             solver_vels,
             &hubs.list,
             &hubs.first_slot,
             body_constraint_counts,
-            &hubs.counts,
+            counts,
         )
     }
 }

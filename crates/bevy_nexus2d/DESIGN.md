@@ -179,6 +179,9 @@ GPU convergence and skipped-constraint audits retain their existing meaning.
 The browser uses the shared
 [exact LBVH sort grids](../bevy_nexus3d/DESIGN.md#browser-radix-sort-dispatches).
 The two dimensions retain the same sort order and native dispatch path.
+The shared [hub dispatch plan](../bevy_nexus3d/DESIGN.md#browser-mass-splitting-dispatches)
+also retains the live GPU hub topology, including when the slot pool fills.
+
 
 The planar tick audit checks three independent conditions in the existing
 GPU pass. It compares the broad-phase candidate count to its reservation,
