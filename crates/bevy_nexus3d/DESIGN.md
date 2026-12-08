@@ -435,6 +435,18 @@ Native execution keeps its indirect round dispatches and existing graph
 capture behavior. Pair capacity, the solved palette and the configured
 round budget do not change.
 
+### Browser radix sort dispatches
+
+For the browser LBVH, the host provides the same live single-batch
+collider count it uses to fill the GPU sort-count buffer. The radix passes
+launch exact workgroup counts from that known extent. Padded collider
+storage stays allocated and untouched. A flattened batched sort launches
+from its known full flattened length, as its initialization writes active
+records and sentinels for every allocated slot. Sorts with only a GPU
+single-batch count still use the existing indirect path. Sorting and
+stable equal-key order use the same buffers, shaders and pass order.
+Native dispatches are unchanged.
+
 ### Articulated-contact capacity
 
 For reduced-coordinate multibodies, `multibody_contact_capacity` requests

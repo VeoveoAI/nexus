@@ -231,11 +231,9 @@ impl Lbvh {
         // padding slots `[active_per_batch, capacity)` are never sorted or built.
         state.resize_buffers(backend, colliders_len, num_batches);
 
-        // Tell the radix sort how many keys are actually live per batch (it sizes
-        // its indirect dispatch from `max(n_sort)` and sorts only that many,
-        // leaving padding untouched). The live count only changes when bodies are
-        // added/removed (or after a resize re-seeds the buffer), so skip the upload
-        // when it's unchanged rather than rewriting `n_sort` every frame.
+        // Tell the radix sort how many keys are live per batch. The single-batch
+        // browser path also uses this exact host count to launch its workgroups.
+        // Skip the upload until live counts change or buffers are reallocated.
         if state.n_sort_active != Some((active_per_batch, num_batches)) {
             let n_sort_data = vec![active_per_batch; num_batches as usize];
             backend.write_buffer(state.n_sort.buffer_mut(), 0, &n_sort_data)?;
@@ -276,6 +274,7 @@ impl Lbvh {
         drop(pass);
 
         let mut pass = encoder.begin_pass("[RBD] lbvh-sort-dispatch", timestamps.as_deref_mut());
+        #[cfg(not(target_arch = "wasm32"))]
         self.sort.dispatch(
             backend,
             &mut pass,
@@ -287,6 +286,20 @@ impl Lbvh {
             num_batches,
             &mut state.sorted_morton_keys,
             &mut state.sorted_colliders,
+        )?;
+        #[cfg(target_arch = "wasm32")]
+        self.sort.dispatch_known_count(
+            backend,
+            &mut pass,
+            &mut state.sort_workspace,
+            &state.unsorted_morton_keys,
+            &state.unsorted_colliders,
+            &state.n_sort,
+            32,
+            num_batches,
+            &mut state.sorted_morton_keys,
+            &mut state.sorted_colliders,
+            active_per_batch,
         )?;
         drop(pass);
 

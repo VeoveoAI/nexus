@@ -1,19 +1,25 @@
 //! Radix sort implementation, ported from `brush-sort`: <https://github.com/ArthurBrussee/brush/tree/main/crates/brush-sort>
 
 use crate::shaders::utils::radix_sort::{
-    GpuInitSortBatched, GpuInitSortDispatch, GpuSortCount, GpuSortReduce, GpuSortScan,
-    GpuSortScanAdd, GpuSortScatter, SortUniforms,
+    BIN_COUNT, BLOCK_SIZE, GpuInitSortBatched, GpuInitSortDispatch, GpuSortCount, GpuSortReduce,
+    GpuSortScan, GpuSortScanAdd, GpuSortScatter, SortUniforms,
 };
-use khal::backend::{GpuBackend, GpuBackendError, GpuPass};
+use khal::backend::{DispatchGrid, GpuBackend, GpuBackendError, GpuPass};
 use khal::{BufferUsages, Shader};
 use vortx::tensor::Tensor;
 
-// NOTE: must match the values from the shaders.
-const WG: u32 = 256;
-const ELEMENTS_PER_THREAD: u32 = 4;
-const BLOCK_SIZE: u32 = WG * ELEMENTS_PER_THREAD;
-const BITS_PER_PASS: u32 = 4;
-const BIN_COUNT: u32 = 1 << BITS_PER_PASS;
+/// The known single-batch grids match `gpu_init_sort_dispatch` exactly.
+fn known_grids(num_keys: u32) -> (u32, u32) {
+    let blocks = num_keys.div_ceil(BLOCK_SIZE);
+    (blocks, BIN_COUNT * blocks.div_ceil(BLOCK_SIZE))
+}
+
+fn sort_grid(workgroups: Option<u32>, indirect: &Tensor<[u32; 3]>) -> DispatchGrid<'_, GpuBackend> {
+    match workgroups {
+        Some(n) => DispatchGrid::Grid([n, 1, 1]),
+        None => indirect.into(),
+    }
+}
 
 /// GPU-accelerated radix sort for sorting large arrays of u32 keys with associated values.
 ///
@@ -109,6 +115,68 @@ impl RadixSort {
         output_keys: &mut Tensor<u32>,
         output_values: &mut Tensor<u32>,
     ) -> Result<(), GpuBackendError> {
+        self.dispatch_impl(
+            backend,
+            pass,
+            workspace,
+            input_keys,
+            input_values,
+            n_sort,
+            sorting_bits,
+            num_batches,
+            output_keys,
+            output_values,
+            None,
+        )
+    }
+
+    /// Uses the host count that was uploaded to the single-batch GPU count.
+    /// Flattened batches still use their full allocated extent so each
+    /// batch keeps its original stride and trailing sentinels.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn dispatch_known_count(
+        &self,
+        backend: &GpuBackend,
+        pass: &mut GpuPass,
+        workspace: &mut RadixSortWorkspace,
+        input_keys: &Tensor<u32>,
+        input_values: &Tensor<u32>,
+        n_sort: &Tensor<u32>,
+        sorting_bits: u32,
+        num_batches: u32,
+        output_keys: &mut Tensor<u32>,
+        output_values: &mut Tensor<u32>,
+        active_per_batch: u32,
+    ) -> Result<(), GpuBackendError> {
+        self.dispatch_impl(
+            backend,
+            pass,
+            workspace,
+            input_keys,
+            input_values,
+            n_sort,
+            sorting_bits,
+            num_batches,
+            output_keys,
+            output_values,
+            Some(active_per_batch),
+        )
+    }
+
+    fn dispatch_impl(
+        &self,
+        backend: &GpuBackend,
+        pass: &mut GpuPass,
+        workspace: &mut RadixSortWorkspace,
+        input_keys: &Tensor<u32>,
+        input_values: &Tensor<u32>,
+        n_sort: &Tensor<u32>,
+        sorting_bits: u32,
+        num_batches: u32,
+        output_keys: &mut Tensor<u32>,
+        output_values: &mut Tensor<u32>,
+        active_per_batch: Option<u32>,
+    ) -> Result<(), GpuBackendError> {
         assert_eq!(
             input_keys.len(),
             input_values.len(),
@@ -139,6 +207,7 @@ impl RadixSort {
                 sorting_bits,
                 output_keys,
                 output_values,
+                active_per_batch,
             )
         } else {
             self.dispatch_flattened(
@@ -152,6 +221,7 @@ impl RadixSort {
                 num_batches,
                 output_keys,
                 output_values,
+                cfg!(target_arch = "wasm32") || active_per_batch.is_some(),
             )
         }
     }
@@ -217,6 +287,7 @@ impl RadixSort {
         sorting_bits: u32,
         output_keys: &mut Tensor<u32>,
         output_values: &mut Tensor<u32>,
+        active_per_batch: Option<u32>,
     ) -> Result<(), GpuBackendError> {
         let max_n = input_keys.len() as u32;
         let per_batch_max = max_n;
@@ -235,13 +306,16 @@ impl RadixSort {
             workspace.reduced_buf = Tensor::vector(backend, &zeros, BufferUsages::STORAGE)?;
         }
 
-        self.init.call(
-            pass,
-            1u32,
-            n_sort,
-            &mut workspace.num_wgs,
-            &mut workspace.num_reduce_wgs,
-        )?;
+        let direct = active_per_batch.map(known_grids);
+        if direct.is_none() {
+            self.init.call(
+                pass,
+                1u32,
+                n_sort,
+                &mut workspace.num_wgs,
+                &mut workspace.num_reduce_wgs,
+            )?;
+        }
 
         if workspace.output_keys_pong.len() < input_keys.len() {
             workspace.output_keys_pong =
@@ -297,7 +371,7 @@ impl RadixSort {
 
                 self.count.call(
                     pass,
-                    &workspace.num_wgs,
+                    sort_grid(direct.map(|(blocks, _)| blocks), &workspace.num_wgs),
                     uniforms_buffer,
                     n_sort,
                     $src,
@@ -306,7 +380,7 @@ impl RadixSort {
 
                 self.reduce.call(
                     pass,
-                    &workspace.num_reduce_wgs,
+                    sort_grid(direct.map(|(_, reduce)| reduce), &workspace.num_reduce_wgs),
                     uniforms_buffer,
                     n_sort,
                     &workspace.count_buf,
@@ -318,7 +392,7 @@ impl RadixSort {
 
                 self.scan_add.call(
                     pass,
-                    &workspace.num_reduce_wgs,
+                    sort_grid(direct.map(|(_, reduce)| reduce), &workspace.num_reduce_wgs),
                     uniforms_buffer,
                     n_sort,
                     &workspace.reduced_buf,
@@ -327,7 +401,7 @@ impl RadixSort {
 
                 self.scatter.call(
                     pass,
-                    &workspace.num_wgs,
+                    sort_grid(direct.map(|(blocks, _)| blocks), &workspace.num_wgs),
                     uniforms_buffer,
                     n_sort,
                     $src,
@@ -372,6 +446,7 @@ impl RadixSort {
         num_batches: u32,
         output_keys: &mut Tensor<u32>,
         output_values: &mut Tensor<u32>,
+        use_direct_grid: bool,
     ) -> Result<(), GpuBackendError> {
         let total_n = input_keys.len() as u32;
         let per_batch = total_n / num_batches;
@@ -471,14 +546,16 @@ impl RadixSort {
         let mut cur_vals = output_values;
         let mut next_vals = &mut workspace.output_values_pong;
 
-        // Init indirect dispatch for flattened single-batch.
-        self.init.call(
-            pass,
-            1u32,
-            &workspace.n_sort_flat,
-            &mut workspace.num_wgs,
-            &mut workspace.num_reduce_wgs,
-        )?;
+        let direct = use_direct_grid.then(|| known_grids(total_n));
+        if direct.is_none() {
+            self.init.call(
+                pass,
+                1u32,
+                &workspace.n_sort_flat,
+                &mut workspace.num_wgs,
+                &mut workspace.num_reduce_wgs,
+            )?;
+        }
 
         // Run all sort passes with 3-stream ping-pong.
         // Stream mapping changes between key passes and batch_id passes:
@@ -496,7 +573,7 @@ impl RadixSort {
                 // Key pass: digit extraction from keys.
                 self.count.call(
                     pass,
-                    &workspace.num_wgs,
+                    sort_grid(direct.map(|(blocks, _)| blocks), &workspace.num_wgs),
                     uniforms,
                     n_sort_flat,
                     cur_keys,
@@ -504,7 +581,7 @@ impl RadixSort {
                 )?;
                 self.reduce.call(
                     pass,
-                    &workspace.num_reduce_wgs,
+                    sort_grid(direct.map(|(_, reduce)| reduce), &workspace.num_reduce_wgs),
                     uniforms,
                     n_sort_flat,
                     &workspace.count_buf,
@@ -514,7 +591,7 @@ impl RadixSort {
                     .call(pass, [1u32, 1, 1], n_sort_flat, &mut workspace.reduced_buf)?;
                 self.scan_add.call(
                     pass,
-                    &workspace.num_reduce_wgs,
+                    sort_grid(direct.map(|(_, reduce)| reduce), &workspace.num_reduce_wgs),
                     uniforms,
                     n_sort_flat,
                     &workspace.reduced_buf,
@@ -522,7 +599,7 @@ impl RadixSort {
                 )?;
                 self.scatter.call(
                     pass,
-                    &workspace.num_wgs,
+                    sort_grid(direct.map(|(blocks, _)| blocks), &workspace.num_wgs),
                     uniforms,
                     n_sort_flat,
                     cur_keys,
@@ -538,7 +615,7 @@ impl RadixSort {
                 // Remap: src=batch_ids, values=keys, aux=vals.
                 self.count.call(
                     pass,
-                    &workspace.num_wgs,
+                    sort_grid(direct.map(|(blocks, _)| blocks), &workspace.num_wgs),
                     uniforms,
                     n_sort_flat,
                     cur_aux,
@@ -546,7 +623,7 @@ impl RadixSort {
                 )?;
                 self.reduce.call(
                     pass,
-                    &workspace.num_reduce_wgs,
+                    sort_grid(direct.map(|(_, reduce)| reduce), &workspace.num_reduce_wgs),
                     uniforms,
                     n_sort_flat,
                     &workspace.count_buf,
@@ -556,7 +633,7 @@ impl RadixSort {
                     .call(pass, [1u32, 1, 1], n_sort_flat, &mut workspace.reduced_buf)?;
                 self.scan_add.call(
                     pass,
-                    &workspace.num_reduce_wgs,
+                    sort_grid(direct.map(|(_, reduce)| reduce), &workspace.num_reduce_wgs),
                     uniforms,
                     n_sort_flat,
                     &workspace.reduced_buf,
@@ -566,7 +643,7 @@ impl RadixSort {
                 //         out=next_bids, out_values=next_keys, out_aux=next_vals)
                 self.scatter.call(
                     pass,
-                    &workspace.num_wgs,
+                    sort_grid(direct.map(|(blocks, _)| blocks), &workspace.num_wgs),
                     uniforms,
                     n_sort_flat,
                     cur_aux,
@@ -967,6 +1044,99 @@ mod tests {
                 &orig_keys[..],
                 "batch {batch}: sorted keys don't match expected"
             );
+        }
+    }
+
+    #[test]
+    fn known_grid_matches_radix_block_and_reduction_boundaries() {
+        use super::{BIN_COUNT, BLOCK_SIZE, known_grids};
+        assert_eq!(known_grids(0), (0, 0));
+        assert_eq!(known_grids(1), (1, BIN_COUNT));
+        assert_eq!(known_grids(BLOCK_SIZE + 1), (2, BIN_COUNT));
+        assert_eq!(
+            known_grids(BLOCK_SIZE * BLOCK_SIZE),
+            (BLOCK_SIZE, BIN_COUNT)
+        );
+        assert_eq!(
+            known_grids(BLOCK_SIZE * BLOCK_SIZE + 1),
+            (BLOCK_SIZE + 1, 2 * BIN_COUNT),
+        );
+    }
+
+    #[futures_test::test]
+    #[serial_test::serial]
+    #[ignore = "requires a WebGPU adapter"]
+    async fn known_grid_preserves_stability_and_padded_batches() {
+        let gpu = GpuBackend::WebGpu(WebGpu::default().await.unwrap());
+        let sort = RadixSort::from_backend(&gpu).unwrap();
+        let mut workspace = RadixSortWorkspace::new(&gpu);
+        let storage = BufferUsages::STORAGE;
+        let output = storage | BufferUsages::COPY_SRC;
+        let capacity = 2073u32;
+        let untouched = 0xdeadbeef;
+        for active in [&[0u32][..], &[1031], &[1031, 0, 2069]] {
+            let total = capacity * active.len() as u32;
+            let keys: Vec<_> = (0..total)
+                .map(|i| ((i * 107) % 23) << 16 | ((i * 13) % 17))
+                .collect();
+            let values: Vec<_> = (0..total).collect();
+            let n_sort = Tensor::vector(&gpu, active, storage).unwrap();
+            let key_buffer = Tensor::vector(&gpu, &keys, storage).unwrap();
+            let value_buffer = Tensor::vector(&gpu, &values, storage).unwrap();
+            let padding = vec![untouched; total as usize];
+            let mut baseline = None;
+            for known in [false, true] {
+                let mut sorted_keys = Tensor::vector(&gpu, &padding, output).unwrap();
+                let mut sorted_values = Tensor::vector(&gpu, &padding, output).unwrap();
+                let mut encoder = gpu.begin_encoding();
+                let mut pass = encoder.begin_pass("radix grid test", None);
+                sort.dispatch_impl(
+                    &gpu,
+                    &mut pass,
+                    &mut workspace,
+                    &key_buffer,
+                    &value_buffer,
+                    &n_sort,
+                    32,
+                    active.len() as u32,
+                    &mut sorted_keys,
+                    &mut sorted_values,
+                    known.then_some(active[0]),
+                )
+                .unwrap();
+                drop(pass);
+                gpu.submit(encoder).unwrap();
+                let sorted_keys = gpu.slow_read_vec(sorted_keys.buffer()).await.unwrap();
+                let sorted_values = gpu.slow_read_vec(sorted_values.buffer()).await.unwrap();
+                for (batch, &count) in active.iter().enumerate() {
+                    let start = batch * capacity as usize;
+                    let end = start + count as usize;
+                    let mut expected = (start..end)
+                        .map(|i| (keys[i], values[i]))
+                        .collect::<Vec<_>>();
+                    expected.sort_by_key(|&(key, _)| key);
+                    assert!(
+                        sorted_keys[start..end]
+                            .iter()
+                            .zip(&sorted_values[start..end])
+                            .map(|(&key, &value)| (key, value))
+                            .eq(expected)
+                    );
+                    let tail = end..start + capacity as usize;
+                    let (key_pad, value_pad) = if active.len() == 1 {
+                        (untouched, untouched)
+                    } else {
+                        (u32::MAX, 0)
+                    };
+                    assert!(sorted_keys[tail.clone()].iter().all(|&k| k == key_pad));
+                    assert!(sorted_values[tail].iter().all(|&v| v == value_pad));
+                }
+                if known {
+                    assert_eq!(baseline.take().unwrap(), (sorted_keys, sorted_values));
+                } else {
+                    baseline = Some((sorted_keys, sorted_values));
+                }
+            }
         }
     }
 
