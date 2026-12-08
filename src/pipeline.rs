@@ -270,15 +270,7 @@ impl<Driver> SolverPipeline<Driver> {
                     }
                 }
                 ComputeGraphPlan::Direct => {
-                    for index in 0..substeps {
-                        pipeline.step_substep(
-                            backend,
-                            mpm,
-                            timestamps.as_deref_mut(),
-                            index,
-                            substeps,
-                        )?;
-                    }
+                    pipeline.step_substeps(backend, mpm, timestamps.as_deref_mut(), substeps)?;
                 }
             }
         }

@@ -63,6 +63,34 @@ pub struct MpmPipeline {
     pub integrate_bodies: WgIntegrateBodies,
 }
 
+#[derive(Default)]
+struct SubstepSwaps {
+    grid: bool,
+    particle_ids: bool,
+    rigid_particle_ids: bool,
+}
+
+#[cfg(feature = "webgpu")]
+impl SubstepSwaps {
+    fn undo(self, data: &mut MpmState) {
+        if self.grid {
+            data.grid.swap_buffers();
+        }
+        if self.particle_ids {
+            std::mem::swap(
+                &mut data.particles.sorted_ids,
+                &mut data.particles.stable_ids,
+            );
+        }
+        if self.rigid_particle_ids {
+            std::mem::swap(
+                &mut data.rigid_particles.sorted_ids,
+                &mut data.rigid_particles.stable_ids,
+            );
+        }
+    }
+}
+
 /// Motion of one kinematic sphere (disk in 2D) over a complete visible MPM tick.
 /// The tool transfers momentum to particles through the grid only.
 #[derive(Clone, Copy, Debug)]
@@ -547,6 +575,55 @@ impl MpmPipeline {
         self.step_substep(backend, data, timestamps, 0, 1)
     }
 
+    /// Submits `count` substeps of a tick using the current simulation parameters.
+    /// Call [`MpmState::write_substep_params`] to set the substep duration first.
+    /// Browser WebGPU uses one submission when timing and the point tool are inactive.
+    pub fn step_substeps(
+        &self,
+        backend: &GpuBackend,
+        data: &mut MpmState,
+        mut timestamps: Option<&mut GpuTimestamps>,
+        count: u32,
+    ) -> Result<(), GpuBackendError> {
+        #[cfg(feature = "webgpu")]
+        if cfg!(target_arch = "wasm32")
+            && matches!(backend, GpuBackend::WebGpu(_))
+            && count > 1
+            && timestamps.is_none()
+            && !data.has_point_tool()
+        {
+            return self.step_batched(backend, data, count);
+        }
+
+        for index in 0..count {
+            self.step_substep(backend, data, timestamps.as_deref_mut(), index, count)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "webgpu")]
+    fn step_batched(
+        &self,
+        backend: &GpuBackend,
+        data: &mut MpmState,
+        count: u32,
+    ) -> Result<(), GpuBackendError> {
+        // The only substep-specific queue upload belongs to the moving tool.
+        // Indirect grid commands and scratch data are produced on the GPU,
+        // and each dispatch observes preceding writes in the same encoder.
+        debug_assert!(matches!(backend, GpuBackend::WebGpu(_)) && !data.has_point_tool());
+        let mut encoder = backend.begin_encoding();
+        let mut swaps = SubstepSwaps::default();
+        for _ in 0..count {
+            if let Err(error) = self.encode_substep(backend, data, &mut encoder, None, &mut swaps) {
+                // The encoder is discarded, so the GPU never advances these buffers.
+                swaps.undo(data);
+                return Err(error);
+            }
+        }
+        backend.submit(encoder).inspect_err(|_| swaps.undo(data))
+    }
+
     /// Executes substep `index` of `count` within one visible tick. The index
     /// samples the configured tool's motion at the end of this substep.
     pub fn step_substep(
@@ -574,7 +651,35 @@ impl MpmPipeline {
             )?;
         }
         let mut encoder = backend.begin_encoding();
+        let mut swaps = SubstepSwaps::default();
+        if let Err(error) = self.encode_substep(
+            backend,
+            data,
+            &mut encoder,
+            timestamps.as_deref_mut(),
+            &mut swaps,
+        ) {
+            // WebGPU records commands without executing them until submit.
+            #[cfg(feature = "webgpu")]
+            if matches!(backend, GpuBackend::WebGpu(_)) {
+                swaps.undo(data);
+            }
+            return Err(error);
+        }
+        if let Some(timestamps) = timestamps {
+            timestamps.resolve(&mut encoder);
+        }
+        backend.submit(encoder)
+    }
 
+    fn encode_substep(
+        &self,
+        backend: &GpuBackend,
+        data: &mut MpmState,
+        encoder: &mut <GpuBackend as Backend>::Encoder,
+        mut timestamps: Option<&mut GpuTimestamps>,
+        swaps: &mut SubstepSwaps,
+    ) -> Result<(), GpuBackendError> {
         {
             let mut pass = encoder.begin_pass("[MPM] Rigid update", timestamps.as_deref_mut());
             self.integrate_bodies.launch_update_world_mass_properties(
@@ -592,6 +697,7 @@ impl MpmPipeline {
         {
             let mut pass = encoder.begin_pass("[MPM] Grid sort", timestamps.as_deref_mut());
             data.grid.swap_buffers();
+            swaps.grid = !swaps.grid;
             self.grid.launch_sort(
                 backend,
                 &mut pass,
@@ -603,6 +709,7 @@ impl MpmPipeline {
                 &self.prefix_sum,
                 data.deterministic,
             )?;
+            swaps.particle_ids ^= data.deterministic;
 
             if data.use_cpic {
                 self.sort.launch_sort_rigid_particles(
@@ -614,6 +721,7 @@ impl MpmPipeline {
                     &self.prefix_sum,
                     data.deterministic,
                 )?;
+                swaps.rigid_particle_ids ^= data.deterministic && !data.rigid_particles.is_empty();
             }
         }
 
@@ -720,11 +828,7 @@ impl MpmPipeline {
             )?;
         }
 
-        if let Some(timestamps) = timestamps {
-            timestamps.resolve(&mut encoder);
-        }
-
-        backend.submit(encoder)
+        Ok(())
     }
 
     /// Pushes the coupled bodies' MPM-integrated poses into `rbd_poses`, the
@@ -756,6 +860,116 @@ impl MpmPipeline {
             )?;
         }
         backend.submit(encoder)
+    }
+}
+
+#[cfg(all(test, feature = "webgpu", not(target_arch = "wasm32")))]
+mod submission_tests {
+    use super::*;
+    use crate::solver::{ParticleModel, ParticlePosition};
+    use khal::backend::WebGpu;
+    use rapier::prelude::{ColliderBuilder, ColliderSet, RigidBodyBuilder, RigidBodySet};
+
+    #[futures_test::test]
+    #[serial_test::serial]
+    #[ignore = "requires a native WebGPU device"]
+    async fn batched_substeps_match_separate_submissions_with_cpic() {
+        let backend = GpuBackend::WebGpu(WebGpu::default().await.unwrap());
+        let pipeline = MpmPipeline::new(&backend).unwrap();
+        let mut bodies = RigidBodySet::new();
+        let mut colliders = ColliderSet::new();
+        let floor = bodies.insert(
+            RigidBodyBuilder::kinematic_velocity_based()
+                .translation(-0.2 * Vector::Y)
+                .linvel(0.6 * Vector::Y),
+        );
+        #[cfg(feature = "dim2")]
+        let floor_collider = ColliderBuilder::cuboid(1.0, 0.1);
+        #[cfg(feature = "dim3")]
+        let floor_collider = ColliderBuilder::cuboid(1.0, 0.1, 1.0);
+        colliders.insert_with_parent(floor_collider, floor, &mut bodies);
+
+        let model = ParticleModel::water_for_depth(1000.0, 9.81, 1.0, 0.01);
+        let particles: Vec<_> = (0..9)
+            .map(|i| 0.05 * (i as f32 - 4.0) * Vector::X + 0.1 * Vector::Y)
+            .map(|point| Particle::new(point, 0.025, 1000.0, model))
+            .collect();
+        let params = SimulationParams {
+            gravity: -9.81 * Vector::Y,
+            dt: 1.0 / 60.0,
+            #[cfg(feature = "dim2")]
+            padding: 0.0,
+        };
+        let [mut separate, mut batched] = std::array::from_fn(|_| {
+            let mut data = MpmState::new(
+                &backend,
+                params,
+                &particles,
+                &bodies,
+                &colliders,
+                &[],
+                0.25,
+                4096,
+            )
+            .unwrap();
+            data.deterministic = true;
+            assert!(data.use_cpic && !data.rigid_particles.is_empty());
+            data
+        });
+
+        let mut expected_parity = separate.grid.parity();
+        for (tick, count) in [3, 4, 3].into_iter().enumerate() {
+            separate.write_substep_params(&backend, count).unwrap();
+            batched.write_substep_params(&backend, count).unwrap();
+            for index in 0..count {
+                pipeline
+                    .step_substep(&backend, &mut separate, None, index, count)
+                    .unwrap();
+            }
+            pipeline
+                .step_batched(&backend, &mut batched, count)
+                .unwrap();
+
+            expected_parity ^= count % 2 != 0;
+            assert_eq!(separate.grid.parity(), expected_parity);
+            assert_eq!(batched.grid.parity(), expected_parity);
+            assert_eq!(batched.particles.len(), particles.len());
+            let separate_positions: Vec<ParticlePosition> = backend
+                .slow_read_vec(separate.particles.positions().buffer())
+                .await
+                .unwrap();
+            let batched_positions: Vec<ParticlePosition> = backend
+                .slow_read_vec(batched.particles.positions().buffer())
+                .await
+                .unwrap();
+            assert!(separate_positions.len() >= particles.len());
+            assert!(batched_positions.len() >= particles.len());
+            for (a, b) in separate_positions
+                .iter()
+                .zip(&batched_positions)
+                .take(particles.len())
+            {
+                assert!(a.pt.is_finite() && b.pt.is_finite());
+                assert!(
+                    a.pt.abs_diff_eq(b.pt, 1.0e-6),
+                    "tick {}: {:?} vs {:?}",
+                    tick + 1,
+                    a.pt,
+                    b.pt
+                );
+            }
+            let separate_poses: Vec<Pose> = backend
+                .slow_read_vec(separate.bodies.poses().buffer())
+                .await
+                .unwrap();
+            let batched_poses: Vec<Pose> = backend
+                .slow_read_vec(batched.bodies.poses().buffer())
+                .await
+                .unwrap();
+            assert_eq!(separate_poses, batched_poses);
+            let expected_y = -0.2 + (tick + 1) as f32 * params.dt * 0.6;
+            assert!((batched_poses[0].translation.y - expected_y).abs() < 1.0e-6);
+        }
     }
 }
 

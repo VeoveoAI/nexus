@@ -13,6 +13,10 @@ the view's Z axis. The upstream Hourglass defines its neck at world Y = 0,
 so two exact counts below that plane measure net particle transfer between
 the chambers. [Material point examples and application API](../bevy_nexus3d/DESIGN.md#material-point-examples-and-application-api)
 
+Planar and spatial MPM use the same browser WebGPU submission policy. An
+untimed tick with no active particle tool records all substeps in one encoder.
+The solver, coupled boundaries and selected observations keep their tick order.
+
 The planar package operates Nexus 2D on the device and queue supplied by
 Bevy. It records each app fixed iteration after deferred commands. The
 packet uses the elapsed fixed-clock delta for that iteration. A change

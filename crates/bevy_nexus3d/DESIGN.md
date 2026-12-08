@@ -31,6 +31,15 @@ material group. Each result identifies the tick, selected population and
 mapped byte count. Drawing, interacting with the camera and viewing the
 diagnostics HUD all work with observations disabled.
 
+On browser WebGPU, the built-in MPM pipeline records an untimed tick in one
+command encoder when the particle tool is inactive. It still dispatches every
+configured substep in order with the same grid and particle index buffer
+swaps. Tick parameters are uploaded before recording and coupled body pose
+writeback and observations follow submission. Timing samples keep their
+per-substep pass boundaries and resolves. The moving particle tool keeps its
+per-substep upload and submission because each dispatch needs a different pose.
+Native execution and captured compute graphs use their existing paths.
+
 The WebGPU adapter uses Bevy's device and queue on every supported platform.
 The upstream TileLang rigid-body runtime has its own execution and viewer
 integration. It adds no Python or TileLang dependency to Bevy applications.
