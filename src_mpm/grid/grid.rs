@@ -6,7 +6,9 @@ use crate::mpm_shaders::grid::grid::{
     GridHashMapEntry, Node,
 };
 use crate::solver::{GpuParticles, GpuRigidParticles};
-use khal::backend::{Encoder, GpuBackend, GpuBackendError, GpuEncoder, GpuPass, GpuTimestamps};
+use khal::backend::{
+    DispatchGrid, Encoder, GpuBackend, GpuBackendError, GpuEncoder, GpuPass, GpuTimestamps,
+};
 use khal::{BufferUsages, Shader};
 use nexus_rbd::utils::{GpuPrefixSum, PrefixSumWorkspace};
 use vortx::tensor::Tensor;
@@ -142,9 +144,12 @@ impl WgGrid {
             &mut grid.indirect_n_g2p_p2g_groups,
         )?;
 
+        let capacity = grid.active_blocks.len();
+        let bookkeeping =
+            || block_bookkeeping_dispatch(backend, &grid.indirect_n_blocks_groups, capacity);
         sort_module.update_nbh_block_ids.call(
             pass,
-            indirect_dispatch_tensor(&grid.indirect_n_blocks_groups),
+            bookkeeping(),
             &grid.meta,
             &grid.hmap_entries,
             &mut grid.active_blocks,
@@ -162,7 +167,7 @@ impl WgGrid {
 
         sort_module.copy_particles_len_to_scan_value.call(
             pass,
-            indirect_dispatch_tensor(&grid.indirect_n_blocks_groups),
+            bookkeeping(),
             &grid.meta,
             &grid.active_blocks,
             &mut grid.scan_values,
@@ -171,7 +176,7 @@ impl WgGrid {
 
         sort_module.copy_scan_values_to_first_particles.call(
             pass,
-            indirect_dispatch_tensor(&grid.indirect_n_blocks_groups),
+            bookkeeping(),
             &grid.meta,
             &grid.scan_values,
             &mut grid.active_blocks,
@@ -430,6 +435,21 @@ impl WgGrid {
 /// memory layout to `Tensor<[u32; 3]>` with 1 element. Both `u32` and `[u32; 3]` are `Pod`.
 pub(crate) fn indirect_dispatch_tensor(tensor: &Tensor<u32>) -> &Tensor<[u32; 3]> {
     unsafe { &*(tensor as *const Tensor<u32> as *const Tensor<[u32; 3]>) }
+}
+
+/// Only for grid-striding, per-block bookkeeping kernels. The live count
+/// comes from the current GPU grid, even if it exceeds the launch width.
+pub(crate) fn block_bookkeeping_dispatch<'a>(
+    backend: &GpuBackend,
+    indirect: &'a Tensor<u32>,
+    capacity: usize,
+) -> DispatchGrid<'a, GpuBackend> {
+    #[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
+    if matches!(backend, GpuBackend::WebGpu(_)) {
+        return DispatchGrid::Grid([capacity.div_ceil(64).clamp(1, 32) as u32, 1, 1]);
+    }
+    let _ = (backend, capacity);
+    DispatchGrid::Indirect(indirect_dispatch_tensor(indirect).buffer())
 }
 
 /// GPU-resident sparse grid structure.

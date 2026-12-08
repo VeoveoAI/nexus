@@ -250,6 +250,13 @@ pub fn gpu_mark_rigid_particles_needing_block(
     }
 }
 
+// A valid grid reserves 64 nodes per block in a u32-sized tensor. Together
+// with WebGPU's workgroup limit, this leaves room for the last stride addition.
+#[inline]
+fn active_block_ids(first: u32, workgroups: u32, grid: &Grid) -> StepRng {
+    StepRng::new(first..grid.num_active_blocks, 64 * workgroups)
+}
+
 /// Precomputes, for each active block, the header IDs of its +1 neighbour blocks,
 /// caching them in `ActiveBlockHeader::nbh_block_ids`. Inactive neighbours are
 /// stored as `NONE`.
@@ -261,13 +268,13 @@ pub fn gpu_mark_rigid_particles_needing_block(
 #[spirv(compute(threads(64)))]
 pub fn gpu_update_nbh_block_ids(
     #[spirv(global_invocation_id)] invocation_id: khal_std::glamx::UVec3,
+    #[spirv(num_workgroups)] num_workgroups: khal_std::glamx::UVec3,
     #[spirv(uniform, descriptor_set = 0, binding = 0)] grid: &Grid,
     #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] hmap_entries: &[GridHashMapEntry],
     #[spirv(storage_buffer, descriptor_set = 0, binding = 2)]
     active_blocks: &mut [ActiveBlockHeader],
 ) {
-    let id = invocation_id.x;
-    if id < grid.num_active_blocks {
+    for id in active_block_ids(invocation_id.x, num_workgroups.x, grid) {
         let block0 = active_blocks.at_mut(id as usize);
         let vid = &block0.virtual_id;
         let assoc = BlockVirtualId::blocks_associated_to_block(vid);
@@ -357,12 +364,12 @@ pub fn gpu_update_block_particle_count(
 #[spirv(compute(threads(64)))]
 pub fn gpu_copy_particles_len_to_scan_value(
     #[spirv(global_invocation_id)] invocation_id: khal_std::glamx::UVec3,
+    #[spirv(num_workgroups)] num_workgroups: khal_std::glamx::UVec3,
     #[spirv(uniform, descriptor_set = 0, binding = 0)] grid: &Grid,
     #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] active_blocks: &[ActiveBlockHeader],
     #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] scan_values: &mut [u32],
 ) {
-    let id = invocation_id.x;
-    if id < grid.num_active_blocks {
+    for id in active_block_ids(invocation_id.x, num_workgroups.x, grid) {
         // The sorted array reserves room for every particle a block touches, extras
         // included. `num_particles_with_extras` is the sum of all slab buckets (the count
         // pass no longer maintains it as a separate atomic).
@@ -382,13 +389,13 @@ pub fn gpu_copy_particles_len_to_scan_value(
 #[spirv(compute(threads(64)))]
 pub fn gpu_copy_scan_values_to_first_particles(
     #[spirv(global_invocation_id)] invocation_id: khal_std::glamx::UVec3,
+    #[spirv(num_workgroups)] num_workgroups: khal_std::glamx::UVec3,
     #[spirv(uniform, descriptor_set = 0, binding = 0)] grid: &Grid,
     #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] scan_values: &[u32],
     #[spirv(storage_buffer, descriptor_set = 0, binding = 2)]
     active_blocks: &mut [ActiveBlockHeader],
 ) {
-    let id = invocation_id.x;
-    if id < grid.num_active_blocks {
+    for id in active_block_ids(invocation_id.x, num_workgroups.x, grid) {
         let idx = id as usize;
         let first = scan_values.read(idx);
         active_blocks.at_mut(idx).first_particle = first;
@@ -651,12 +658,12 @@ pub fn gpu_update_block_rigid_particle_count(
 #[spirv(compute(threads(64)))]
 pub fn gpu_copy_rigid_particles_len_to_scan_value(
     #[spirv(global_invocation_id)] invocation_id: khal_std::glamx::UVec3,
+    #[spirv(num_workgroups)] num_workgroups: khal_std::glamx::UVec3,
     #[spirv(uniform, descriptor_set = 0, binding = 0)] grid: &Grid,
     #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] active_blocks: &[ActiveBlockHeader],
     #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] scan_values: &mut [u32],
 ) {
-    let id = invocation_id.x;
-    if id < grid.num_active_blocks {
+    for id in active_block_ids(invocation_id.x, num_workgroups.x, grid) {
         scan_values.write(
             id as usize,
             active_blocks
@@ -674,13 +681,13 @@ pub fn gpu_copy_rigid_particles_len_to_scan_value(
 #[spirv(compute(threads(64)))]
 pub fn gpu_copy_scan_values_to_first_rigid_particles(
     #[spirv(global_invocation_id)] invocation_id: khal_std::glamx::UVec3,
+    #[spirv(num_workgroups)] num_workgroups: khal_std::glamx::UVec3,
     #[spirv(uniform, descriptor_set = 0, binding = 0)] grid: &Grid,
     #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] scan_values: &[u32],
     #[spirv(storage_buffer, descriptor_set = 0, binding = 2)]
     active_blocks: &mut [ActiveBlockHeader],
 ) {
-    let id = invocation_id.x;
-    if id < grid.num_active_blocks {
+    for id in active_block_ids(invocation_id.x, num_workgroups.x, grid) {
         let idx = id as usize;
         active_blocks.at_mut(idx).first_rigid_particle = scan_values.read(idx);
         active_blocks.at_mut(idx).num_rigid_particles_with_extras = 0;

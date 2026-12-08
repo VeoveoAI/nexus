@@ -3,7 +3,7 @@
 //! These kernels handle spatial hashing and sorting to group particles by grid block
 //! for efficient neighbor queries during P2G/G2P.
 
-use crate::grid::grid::{GpuGrid, indirect_dispatch_tensor};
+use crate::grid::grid::{GpuGrid, block_bookkeeping_dispatch, indirect_dispatch_tensor};
 use crate::mpm_shaders::grid::sort::{
     GpuCopyParticlesLenToScanValue, GpuCopyRigidParticlesLenToScanValue,
     GpuCopyScanValuesToFirstParticles, GpuCopyScanValuesToFirstRigidParticles,
@@ -64,6 +64,9 @@ impl WgSort {
         }
 
         let rigid_particles_len = rigid_particles.len() as u32;
+        let capacity = grid.active_blocks.len();
+        let bookkeeping =
+            || block_bookkeeping_dispatch(backend, &grid.indirect_n_blocks_groups, capacity);
 
         self.update_block_rigid_particle_count.call(
             pass,
@@ -76,7 +79,7 @@ impl WgSort {
 
         self.copy_rigid_particles_len_to_scan_value.call(
             pass,
-            indirect_dispatch_tensor(&grid.indirect_n_blocks_groups),
+            bookkeeping(),
             &grid.meta,
             &grid.active_blocks,
             &mut grid.scan_values,
@@ -85,7 +88,7 @@ impl WgSort {
 
         self.copy_scan_values_to_first_rigid_particles.call(
             pass,
-            indirect_dispatch_tensor(&grid.indirect_n_blocks_groups),
+            bookkeeping(),
             &grid.meta,
             &grid.scan_values,
             &mut grid.active_blocks,
@@ -117,5 +120,124 @@ impl WgSort {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "webgpu", not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::mpm_shaders::grid::grid::{
+        ActiveBlockHeader, BlockHeaderId, Grid, GridHashMapEntry, NONE,
+    };
+    use khal::BufferUsages;
+    use khal::backend::{Backend, DispatchGrid, Encoder, WebGpu};
+    use vortx::tensor::Tensor;
+
+    #[futures_test::test]
+    #[serial_test::serial]
+    #[ignore = "requires a native WebGPU device"]
+    async fn block_bookkeeping_strides_without_touching_inactive_headers() {
+        const CAPACITY: u32 = 256;
+        const SENTINEL: u32 = 1024;
+        let backend = GpuBackend::WebGpu(WebGpu::default().await.unwrap());
+        let sort = WgSort::from_backend(&backend).unwrap();
+        let entries = Tensor::vector(
+            &backend,
+            vec![
+                GridHashMapEntry {
+                    state: NONE,
+                    ..Default::default()
+                };
+                CAPACITY as usize
+            ],
+            BufferUsages::STORAGE,
+        )
+        .unwrap();
+        let initial_headers: Vec<_> = (0..CAPACITY)
+            .map(|id| {
+                let mut header = ActiveBlockHeader {
+                    first_particle: SENTINEL,
+                    first_rigid_particle: SENTINEL,
+                    num_rigid_particles_with_extras: 2 * id + 3,
+                    nbh_block_ids: [BlockHeaderId { id: SENTINEL }; _],
+                    ..Default::default()
+                };
+                header.sort_bucket_cursors[0] = id + 1;
+                header
+            })
+            .collect();
+
+        for count in [0, 63, 64, 129] {
+            let grid = Tensor::scalar(
+                &backend,
+                Grid {
+                    num_active_blocks: count,
+                    cell_width: 0.25,
+                    hmap_capacity: CAPACITY,
+                    capacity: CAPACITY,
+                },
+                BufferUsages::UNIFORM,
+            )
+            .unwrap();
+            let mut headers = Tensor::vector(
+                &backend,
+                &initial_headers,
+                BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+            )
+            .unwrap();
+            let mut scan_values = Tensor::vector(
+                &backend,
+                vec![SENTINEL; CAPACITY as usize],
+                BufferUsages::STORAGE,
+            )
+            .unwrap();
+            let grid_size = || DispatchGrid::Grid([1, 1, 1]);
+            let mut encoder = backend.begin_encoding();
+            {
+                let pass = &mut encoder.begin_pass("test grid bookkeeping", None);
+                sort.update_nbh_block_ids
+                    .call(pass, grid_size(), &grid, &entries, &mut headers)
+                    .unwrap();
+                sort.copy_particles_len_to_scan_value
+                    .call(pass, grid_size(), &grid, &headers, &mut scan_values)
+                    .unwrap();
+                sort.copy_scan_values_to_first_particles
+                    .call(pass, grid_size(), &grid, &scan_values, &mut headers)
+                    .unwrap();
+                sort.copy_rigid_particles_len_to_scan_value
+                    .call(pass, grid_size(), &grid, &headers, &mut scan_values)
+                    .unwrap();
+                sort.copy_scan_values_to_first_rigid_particles
+                    .call(pass, grid_size(), &grid, &scan_values, &mut headers)
+                    .unwrap();
+            }
+            backend.submit(encoder).unwrap();
+            let result: Vec<ActiveBlockHeader> =
+                backend.slow_read_vec(headers.buffer()).await.unwrap();
+            assert_eq!(result.len(), CAPACITY as usize);
+            for (index, header) in (0..CAPACITY).zip(result) {
+                if index < count {
+                    assert!(
+                        header
+                            .nbh_block_ids
+                            .iter()
+                            .all(|neighbor| neighbor.id == NONE)
+                    );
+                    assert_eq!(header.first_particle, index + 1);
+                    assert_eq!(header.first_rigid_particle, 2 * index + 3);
+                    assert_eq!(header.num_rigid_particles_with_extras, 0);
+                } else {
+                    assert!(
+                        header
+                            .nbh_block_ids
+                            .iter()
+                            .all(|neighbor| neighbor.id == SENTINEL)
+                    );
+                    assert_eq!(header.first_particle, SENTINEL);
+                    assert_eq!(header.first_rigid_particle, SENTINEL);
+                    assert_eq!(header.num_rigid_particles_with_extras, 2 * index + 3);
+                }
+            }
+        }
     }
 }

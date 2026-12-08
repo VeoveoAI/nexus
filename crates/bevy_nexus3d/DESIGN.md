@@ -40,6 +40,13 @@ per-substep pass boundaries and resolves. The moving particle tool keeps its
 per-substep upload and submission because each dispatch needs a different pose.
 Native execution and captured compute graphs use their existing paths.
 
+Sparse-grid sort on browser WebGPU uses bounded direct launches for
+neighbor-header lookup and the copies between active block headers and prefix
+sum storage. Each lane strides over the actual GPU active count, including
+blocks beyond the launch width. Empty grids perform no per-block writes.
+Block activation, particle transfers and native grid selection keep their
+existing indirect dispatches.
+
 The WebGPU adapter uses Bevy's device and queue on every supported platform.
 The upstream TileLang rigid-body runtime has its own execution and viewer
 integration. It adds no Python or TileLang dependency to Bevy applications.
