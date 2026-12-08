@@ -33,6 +33,7 @@ use crate::shaders::dynamics::{
     GpuSolverCountConstraints, GpuSolverFinalize, GpuSolverSortConstraints, LocalMassProperties,
     RbdSimParams, Velocity, WorldMassProperties,
 };
+use crate::utils::contact_grid::ContactGrids;
 use crate::utils::{GpuPrefixSum, PrefixSumWorkspace};
 use khal::Shader;
 use khal::backend::{
@@ -239,6 +240,23 @@ impl GpuSolver {
         args: SolverArgs<'a>,
         prefix_sum_workspace: &'a mut PrefixSumWorkspace,
     ) -> Result<(), GpuBackendError> {
+        self.prepare_with_grids(
+            backend,
+            pass,
+            args,
+            prefix_sum_workspace,
+            ContactGrids::default(),
+        )
+    }
+
+    pub(crate) fn prepare_with_grids<'a>(
+        &self,
+        backend: &GpuBackend,
+        pass: &mut GpuPass,
+        args: SolverArgs<'a>,
+        prefix_sum_workspace: &'a mut PrefixSumWorkspace,
+        grids: ContactGrids,
+    ) -> Result<(), GpuBackendError> {
         // Cleanup zeroes body_constraint_counts, solver_vels, vels, mprops.
         self.cleanup.call(
             pass,
@@ -279,7 +297,7 @@ impl GpuSolver {
 
         self.count_constraints.call(
             pass,
-            args.contacts_len_indirect,
+            grids.flat_contacts.resolve(args.contacts_len_indirect),
             args.contacts,
             args.body_constraint_counts,
             args.body_is_multibody,
@@ -299,7 +317,9 @@ impl GpuSolver {
 
         self.sort_constraints.call(
             pass,
-            args.contacts_len_indirect,
+            grids
+                .append(grids.flat_contacts)
+                .resolve(args.contacts_len_indirect),
             args.body_constraint_counts,
             args.mprops,
             args.contacts,

@@ -17,6 +17,7 @@ use crate::shaders::dynamics::{
 };
 #[cfg(any(target_arch = "wasm32", all(test, feature = "webgpu")))]
 use crate::shaders::dynamics::{GpuFixConflictsTopoGcGuarded, GpuStepGraphColoringTopoGcGuarded};
+use crate::utils::contact_grid::{ContactGrid, ContactGrids};
 use crate::utils::{GpuPrefixSum, PrefixSumWorkspace};
 use khal::Shader;
 use khal::backend::{
@@ -310,12 +311,31 @@ impl GpuColoring {
         prefix_sum: &GpuPrefixSum,
         prefix_workspace: &mut PrefixSumWorkspace,
     ) -> Result<(), GpuBackendError> {
+        self.dispatch_build_color_buckets_with_grids(
+            backend,
+            pass,
+            args,
+            prefix_sum,
+            prefix_workspace,
+            ContactGrids::default(),
+        )
+    }
+
+    pub(crate) fn dispatch_build_color_buckets_with_grids(
+        &self,
+        backend: &GpuBackend,
+        pass: &mut GpuPass,
+        args: ColorBucketsArgs<'_>,
+        prefix_sum: &GpuPrefixSum,
+        prefix_workspace: &mut PrefixSumWorkspace,
+        grids: ContactGrids,
+    ) -> Result<(), GpuBackendError> {
         let num_buckets = args.color_buckets.len() as u32;
         self.color_buckets_reset
             .call(pass, [num_buckets, 1, 1], args.color_buckets)?;
         self.color_buckets_count.call(
             pass,
-            args.contacts_len_indirect,
+            grids.flat_contacts.resolve(args.contacts_len_indirect),
             args.constraints_colors,
             args.links,
             args.contact_plan,
@@ -326,7 +346,9 @@ impl GpuColoring {
         prefix_sum.launch(backend, pass, prefix_workspace, args.color_buckets, 1)?;
         self.color_buckets_scatter.call(
             pass,
-            args.contacts_len_indirect,
+            grids
+                .append(grids.flat_contacts)
+                .resolve(args.contacts_len_indirect),
             args.constraints_colors,
             args.links,
             args.contact_plan,
@@ -378,7 +400,13 @@ impl GpuColoring {
         args: ColoringArgs<'a>,
         round_budget: u32,
     ) -> Result<(), GpuBackendError> {
-        self.dispatch_topo_gc_rounds(pass, args, round_budget, TopoGcRounds::Indirect)
+        self.dispatch_topo_gc_rounds(
+            pass,
+            args,
+            round_budget,
+            TopoGcRounds::Indirect,
+            ContactGrid::default(),
+        )
     }
 
     #[cfg(any(target_arch = "wasm32", all(test, feature = "webgpu")))]
@@ -388,9 +416,16 @@ impl GpuColoring {
         args: ColoringArgs<'_>,
         round_budget: u32,
         contact_slots_hint: Option<u32>,
+        finalize_grid: ContactGrid,
     ) -> Result<(), GpuBackendError> {
         let groups = guarded_workgroups(contact_slots_hint);
-        self.dispatch_topo_gc_rounds(pass, args, round_budget, TopoGcRounds::Guarded(groups))
+        self.dispatch_topo_gc_rounds(
+            pass,
+            args,
+            round_budget,
+            TopoGcRounds::Guarded(groups),
+            finalize_grid,
+        )
     }
 
     fn dispatch_topo_gc_rounds(
@@ -399,6 +434,7 @@ impl GpuColoring {
         mut args: ColoringArgs<'_>,
         round_budget: u32,
         launch: TopoGcRounds,
+        finalize_grid: ContactGrid,
     ) -> Result<(), GpuBackendError> {
         // The first fix-conflicts pass must validate the seeded colors even when the first step
         // colors nothing, so it starts from a cleared ("not converged") flag and a full grid. At
@@ -441,7 +477,7 @@ impl GpuColoring {
         }
         self.finalize_topo_gc_kernel.call(
             pass,
-            args.contacts_len_indirect,
+            finalize_grid.resolve(args.contacts_len_indirect),
             args.constraints_colors,
             args.colored,
             args.contact_plan,

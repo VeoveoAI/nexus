@@ -181,6 +181,10 @@ The browser uses the shared
 The two dimensions retain the same sort order and native dispatch path.
 The shared [hub dispatch plan](../bevy_nexus3d/DESIGN.md#browser-mass-splitting-dispatches)
 also retains the live GPU hub topology, including when the slot pool fills.
+The [contact-list grids](../bevy_nexus3d/DESIGN.md#browser-grids-for-contact-lists)
+also distinguish the analytic candidates from the deferred Polyline and
+convex work lists and cover each current GPU extent independently.
+
 
 
 The planar tick audit checks three independent conditions in the existing

@@ -74,6 +74,12 @@ pub fn gpu_color_buckets_count(
     let nb = batch_ids.num_batches;
     let stride = batch_ids.solver_color_buckets_stride;
     let total = contact_plan.bound;
+    // A positive browser launch can cover an empty list; no group needs
+    // to initialize its histogram. The bound is uniform across all lanes.
+    #[cfg(feature = "web-compat")]
+    if total == 0 {
+        return;
+    }
     let constraints = Slice(constraints, 0);
 
     // Naga lowers num_workgroups through a private global, so browser WGSL
@@ -143,6 +149,12 @@ pub fn gpu_color_buckets_scatter(
     let nb = batch_ids.num_batches;
     let stride = batch_ids.solver_color_buckets_stride;
     let total = contact_plan.bound;
+    // A positive browser launch can cover an empty list; no group needs
+    // to initialize its histogram. The bound is uniform across all lanes.
+    #[cfg(feature = "web-compat")]
+    if total == 0 {
+        return;
+    }
     let lane = local_id.x as usize;
     let num_threads = num_workgroups.x * WORKGROUP_SIZE;
     // Match the count fast path's bounds. Reserving one contiguous span per local

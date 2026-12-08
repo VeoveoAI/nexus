@@ -11,7 +11,7 @@ use crate::shaders::broad_phase::{
     GpuPfmSubShapeSortKeys, GpuResetNarrowPhase, NarrowPhasePfmPair,
 };
 use crate::shaders::shapes::Shape;
-use crate::utils::{RadixSort, RadixSortWorkspace};
+use crate::utils::{RadixSort, RadixSortWorkspace, contact_grid::ContactGrids};
 use khal::backend::{GpuBackend, GpuBackendError, GpuPass};
 use khal::{BufferUsages, Shader};
 use vortx::tensor::Tensor;
@@ -145,6 +145,71 @@ impl GpuNarrowPhase {
         // The flat pair/PFM buffer capacity, bounding the sort-key width.
         collision_pairs_capacity: u32,
     ) -> Result<(), GpuBackendError> {
+        self.dispatch_with_grids(
+            backend,
+            pass,
+            poses,
+            shapes,
+            vertices,
+            indices,
+            collision_pairs,
+            collision_pairs_len,
+            contacts,
+            contacts_indirect,
+            contact_plan,
+            mb_dispatch_indirect,
+            pfm_pairs,
+            pfm_pairs_len,
+            pfm_pairs_indirect,
+            pfm_sort,
+            batch_indices,
+            collider_parent,
+            collider_materials,
+            sim_params,
+            reduce_contacts,
+            canonical_runs,
+            collision_pairs_indirect,
+            collision_pairs_capacity,
+            ContactGrids::default(),
+        )
+    }
+
+    pub(crate) fn dispatch_with_grids(
+        &self,
+        backend: &GpuBackend,
+        pass: &mut GpuPass,
+        poses: &Tensor<Pose>,
+        shapes: &Tensor<Shape>,
+        vertices: &Tensor<PaddedVector>,
+        indices: &Tensor<u32>,
+        collision_pairs: &Tensor<CollisionPair>,
+        collision_pairs_len: &mut Tensor<u32>,
+        contacts: &mut Tensor<GpuIndexedContact>,
+        contacts_indirect: &mut Tensor<[u32; 3]>,
+        contact_plan: &mut Tensor<ContactPlan>,
+        mb_dispatch_indirect: &mut Tensor<[u32; 3]>,
+        pfm_pairs: &mut Tensor<NarrowPhasePfmPair>,
+        pfm_pairs_len: &mut Tensor<u32>,
+        pfm_pairs_indirect: &mut Tensor<[u32; 3]>,
+        pfm_sort: &mut PfmSortState,
+        batch_indices: &Tensor<crate::shaders::utils::BatchIndices>,
+        collider_parent: &Tensor<u32>,
+        collider_materials: &Tensor<crate::shaders::queries::ColliderMaterial>,
+        sim_params: &Tensor<crate::shaders::dynamics::RbdSimParams>,
+        // Optional: merge each collider pair's manifolds into one before the
+        // solvers see them. Enables the per-pair PFM sort (the manifolds of a
+        // pair must land in contiguous slots for the per-run reduction).
+        reduce_contacts: bool,
+        // Deterministic mode with composite shapes: also sort the PFM entries of a pair by
+        // sub-shape, since the reduction merges them in order.
+        canonical_runs: bool,
+        // The `[total/64, 1, 1]` grid written by the broad phase from the
+        // single global pair counter.
+        collision_pairs_indirect: &Tensor<[u32; 3]>,
+        // The flat pair/PFM buffer capacity, bounding the sort-key width.
+        collision_pairs_capacity: u32,
+        grids: ContactGrids,
+    ) -> Result<(), GpuBackendError> {
         // The per-run reduction kernel is 3D-only; without it the sort would
         // group entries nobody consumes.
         let reduce_contacts = reduce_contacts && cfg!(feature = "dim3");
@@ -157,7 +222,9 @@ impl GpuNarrowPhase {
         // counters must be final before the plan is published.
         self.shaders.narrow_phase_deferred.call(
             pass,
-            collision_pairs_indirect,
+            grids
+                .append(grids.broad_pairs)
+                .resolve(collision_pairs_indirect),
             collision_pairs,
             collision_pairs_len,
             poses,
@@ -188,7 +255,7 @@ impl GpuNarrowPhase {
         // Analytic pairs: pair `t` writes contact slot `t` (inert on a miss).
         self.shaders.narrow_phase.call(
             pass,
-            collision_pairs_indirect,
+            grids.broad_pairs.resolve(collision_pairs_indirect),
             collision_pairs,
             &*contact_plan,
             poses,
@@ -294,7 +361,7 @@ impl GpuNarrowPhase {
         };
         self.shaders.narrow_phase_pfm_pfm.call(
             pass,
-            &*pfm_pairs_indirect,
+            grids.deferred_pairs.resolve(pfm_pairs_indirect),
             contacts,
             pfm_pairs,
             pfm_order,

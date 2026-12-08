@@ -9,7 +9,7 @@ use crate::dynamics::{
     SolverArgs,
 };
 use crate::shaders::broad_phase::LbvhNode;
-use crate::utils::GpuPrefixSum;
+use crate::utils::{GpuPrefixSum, contact_grid::ContactGrids};
 use khal::Shader;
 
 use super::lbvh_validation::validate_lbvh_topology;
@@ -311,10 +311,20 @@ impl RbdPipeline {
         // Phase 2a: Narrow phase. Split out from solver-prep + coloring
         // so its CPU encoding overlaps with Phase 1's GPU work and its
         // own GPU work overlaps with Phase 2b's CPU encoding.
+        #[cfg(not(target_arch = "wasm32"))]
+        let contact_grids = ContactGrids::default();
+        #[cfg(target_arch = "wasm32")]
+        let contact_grids = ContactGrids::browser(
+            state
+                .collision_pairs_len_cpu
+                .map(|n| n.min(state.collision_pairs_capacity_cpu)),
+            state.coloring_dispatch.deferred_pairs_hint,
+            state.determinism.enabled,
+        );
         {
             let mut pass = encoder.begin_pass("[RBD] narrow-phase", timestamps.as_deref_mut());
 
-            self.narrow_phase.dispatch(
+            self.narrow_phase.dispatch_with_grids(
                 backend,
                 &mut pass,
                 &state.collider_world_poses,
@@ -339,6 +349,7 @@ impl RbdPipeline {
                 state.determinism.enabled && state.determinism.has_composite_shapes,
                 &state.collision_pairs_indirect,
                 state.collision_pairs_capacity_cpu,
+                contact_grids,
             )?;
 
             // Deterministic mode: the contact order follows the pair order, which changes per run.
@@ -430,11 +441,12 @@ impl RbdPipeline {
                 mass_splitting: &self.mass_splitting,
                 scale_warmstart_impulses: state.sim_params_cpu.warmstart_coefficient != 1.0,
             };
-            self.solver.prepare(
+            self.solver.prepare_with_grids(
                 backend,
                 &mut pass,
                 prepare_args,
                 &mut state.prefix_sum_workspace,
+                contact_grids,
             )?;
 
             // Deterministic mode: the body constraint lists are filled with atomics,
@@ -526,6 +538,7 @@ impl RbdPipeline {
                     coloring_args,
                     coloring_round_budget,
                     state.coloring_dispatch.contact_slots_hint,
+                    contact_grids.flat_contacts,
                 )?;
 
                 // Bucket-sort the constraint ids by color so each colored solver
@@ -544,12 +557,13 @@ impl RbdPipeline {
                     color_stats: &mut state.coloring_dispatch.color_stats,
                     dispatch_indirect: &mut state.coloring_dispatch.dispatch_indirect,
                 };
-                self.coloring.dispatch_build_color_buckets(
+                self.coloring.dispatch_build_color_buckets_with_grids(
                     backend,
                     &mut pass,
                     bucket_args,
                     &self.prefix_sum,
                     &mut state.bucket_prefix_workspace,
+                    contact_grids,
                 )?;
 
                 // `+1` because solver iterates 1..=max_colors (color 0 is unassigned).
@@ -723,6 +737,8 @@ impl RbdPipeline {
                                 .min(capacity)
                                 .saturating_add(feedback.pfm_pairs.min(capacity)),
                         );
+                        state.coloring_dispatch.deferred_pairs_hint =
+                            Some(feedback.pfm_pairs.min(capacity));
                     }
                     if current_palette && !state.rb_contacts_inert {
                         Self::update_color_scheduling(state, &feedback);

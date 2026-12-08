@@ -101,7 +101,14 @@ async fn guarded_topo_gc_matches_indirect_with_stale_hint_and_warmstart() {
                 let mut encoder = backend.begin_encoding();
                 let mut pass = encoder.begin_pass("guarded topo-gc", None);
                 if guarded {
-                    coloring.dispatch_topo_gc_guarded_iterations(&mut pass, args, budget, Some(0))
+                    coloring.dispatch_topo_gc_guarded_iterations(
+                        &mut pass,
+                        args,
+                        budget,
+                        Some(0),
+                        crate::utils::contact_grid::ContactGrids::browser(Some(0), Some(0), true)
+                            .flat_contacts,
+                    )
                 } else {
                     coloring.dispatch_topo_gc_iterations(&mut pass, args, budget)
                 }

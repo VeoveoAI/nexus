@@ -10,3 +10,5 @@ pub use radix_sort::{RadixSort, RadixSortWorkspace};
 mod compute_graph;
 mod prefix_sum;
 mod radix_sort;
+
+pub(crate) mod contact_grid;

@@ -2,6 +2,7 @@
 use crate::shaders::broad_phase::ContactPlan;
 use crate::shaders::dynamics::*;
 use crate::shaders::utils::BatchIndices;
+use crate::utils::contact_grid::ContactGrids;
 use khal::BufferUsages;
 use khal::backend::{Backend, Encoder, GpuBackend, WebGpu};
 use vortx::tensor::Tensor;
@@ -18,7 +19,14 @@ async fn color_bucket_histograms_preserve_membership_and_bounds() {
     let count = GpuColorBucketsCount::from_dir(&backend, &crate::SPIRV_DIR).unwrap();
     let scatter = GpuColorBucketsScatter::from_dir(&backend, &crate::SPIRV_DIR).unwrap();
     let storage = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
-    for n in [0u32, 1, 63, 64, 65, 193] {
+    for n in [0u32, 1, 63, 64, 65, 193, 517] {
+        let indirect_grid = Tensor::scalar(
+            &backend,
+            [n.div_ceil(64), 1, 1],
+            BufferUsages::INDIRECT | BufferUsages::STORAGE,
+        )
+        .unwrap();
+        let stale_browser_grid = ContactGrids::browser(Some(0), Some(0), false).flat_contacts;
         for nb in [1u32, 3] {
             for stride in [5u32, 67, 129, 133] {
                 for mixed in [false, true] {
@@ -78,9 +86,14 @@ async fn color_bucket_histograms_preserve_membership_and_bounds() {
                         total += size;
                         ends.push(total);
                     }
-                    let mut grids = vec![64u32, n.max(1).div_ceil(64) * 64];
-                    grids.dedup();
-                    for grid in grids {
+                    for direct in [false, true] {
+                        let grid = || {
+                            if direct {
+                                stale_browser_grid.resolve(&indirect_grid)
+                            } else {
+                                (&indirect_grid).into()
+                            }
+                        };
                         let mut counts =
                             Tensor::vector(&backend, vec![0u32; sizes.len()], storage).unwrap();
                         let mut cursors =
@@ -101,7 +114,7 @@ async fn color_bucket_histograms_preserve_membership_and_bounds() {
                         count
                             .call(
                                 &mut pass,
-                                grid,
+                                grid(),
                                 &colors,
                                 &links,
                                 &plan,
@@ -113,7 +126,7 @@ async fn color_bucket_histograms_preserve_membership_and_bounds() {
                         scatter
                             .call(
                                 &mut pass,
-                                grid,
+                                grid(),
                                 &colors,
                                 &links,
                                 &plan,
@@ -129,6 +142,9 @@ async fn color_bucket_histograms_preserve_membership_and_bounds() {
                         assert_eq!(backend.slow_read_vec(cursors.buffer()).await.unwrap(), ends);
                         let actual: Vec<ContactLink> =
                             backend.slow_read_vec(sorted_links.buffer()).await.unwrap();
+                        if n == 0 {
+                            assert_eq!(actual, [stale], "empty list must not touch storage");
+                        }
                         assert!(
                             actual[total as usize..n as usize]
                                 .iter()
@@ -150,7 +166,7 @@ async fn color_bucket_histograms_preserve_membership_and_bounds() {
                             members.sort_unstable();
                             assert_eq!(
                                 &members, expected,
-                                "n={n}, nb={nb}, stride={stride}, grid={grid}, bucket={bucket}"
+                                "n={n}, nb={nb}, stride={stride}, direct={direct}, bucket={bucket}"
                             );
                         }
                     }

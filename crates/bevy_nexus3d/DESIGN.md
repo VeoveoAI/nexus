@@ -463,6 +463,27 @@ order stay the same. The browser path uses one stable plan instead of two
 indirect grids, with no new submission, CPU readback or solver substep.
 Native dispatches and the eight-storage-buffer limit remain in place.
 
+### Browser grids for contact lists
+
+The browser can launch already-strided contact-list kernels directly.
+Analytic narrow phase uses the broad-pair hint. The deferred contact
+producer uses that same broad-pair hint, while the deferred consumer uses
+its separate PFM hint. Constraint adjacency count and scatter, Topo-GC
+finalization, and bucket count and scatter use the sum of both hints.
+The prior counters are clamped independently to their list capacities.
+They choose bounded positive workgroup counts. Each kernel still loops
+over its current GPU list, including after sudden contact growth or a
+missing feedback sample. The narrow-phase contact plan and the scratch
+indirect grids remain available to other consumers.
+
+Deterministic worlds retain indirect launches for the three atomic
+append stages that can change record order when the launch shape changes:
+deferred contact production, constraint adjacency scatter, and bucket
+scatter. The contact extent does not come back to the CPU on the same
+tick. Native and external low-level callers keep their existing dispatch
+paths. Single-slot-only kernels stay indirect until they support a
+safe strided launch. An empty GPU bound performs no physical writes.
+
 ### Articulated-contact capacity
 
 For reduced-coordinate multibodies, `multibody_contact_capacity` requests

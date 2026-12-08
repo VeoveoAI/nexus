@@ -246,6 +246,9 @@ pub(crate) struct ColoringDispatch {
     /// sizing only. ContactPlan's current GPU bound controls loop coverage.
     #[cfg(target_arch = "wasm32")]
     pub(crate) contact_slots_hint: Option<u32>,
+    /// Most recent clamped PFM count, used only to size a browser launch.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) deferred_pairs_hint: Option<u32>,
     /// Grid of the colored dispatches: sized to the largest color bucket.
     pub(crate) dispatch_indirect: Tensor<[u32; 3]>,
     /// CPU scheduling hints, in threads, for colors 0..64. Never used as loop bounds.
@@ -291,6 +294,8 @@ impl ColoringDispatch {
             coloring_indirect: Tensor::scalar(backend, [0u32, 1, 1], round_usage).unwrap(),
             #[cfg(target_arch = "wasm32")]
             contact_slots_hint: None,
+            #[cfg(target_arch = "wasm32")]
+            deferred_pairs_hint: None,
             dispatch_indirect: Tensor::scalar(backend, [0u32, 1, 1], indirect).unwrap(),
             dispatch_threads: [0; 64],
             fuse_tail_colors: false,
