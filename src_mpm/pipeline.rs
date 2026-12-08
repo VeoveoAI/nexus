@@ -883,10 +883,22 @@ mod submission_tests {
                 .translation(-0.2 * Vector::Y)
                 .linvel(0.6 * Vector::Y),
         );
+        // CPIC samples polyline and triangle surfaces. Analytic cuboids are
+        // handled by grid contact but do not register rigid sample particles.
         #[cfg(feature = "dim2")]
-        let floor_collider = ColliderBuilder::cuboid(1.0, 0.1);
+        let floor_collider = ColliderBuilder::polyline(vec![Vector::X, -Vector::X], None);
         #[cfg(feature = "dim3")]
-        let floor_collider = ColliderBuilder::cuboid(1.0, 0.1, 1.0);
+        let floor_collider = ColliderBuilder::trimesh_with_flags(
+            vec![
+                Vector::new(-1.0, 0.0, -1.0),
+                Vector::new(-1.0, 0.0, 1.0),
+                Vector::new(1.0, 0.0, 1.0),
+                Vector::new(1.0, 0.0, -1.0),
+            ],
+            vec![[0, 1, 2], [0, 2, 3]],
+            rapier::prelude::TriMeshFlags::ORIENTED,
+        )
+        .unwrap();
         colliders.insert_with_parent(floor_collider, floor, &mut bodies);
 
         let model = ParticleModel::water_for_depth(1000.0, 9.81, 1.0, 0.01);
