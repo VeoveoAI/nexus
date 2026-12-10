@@ -258,9 +258,6 @@ contacts, the hinge motor, render ordering and GPU-to-CPU observations. They
 record exact source and artifact identities. A tiny scene establishes
 interoperability, not throughput, physical accuracy for a new domain or capacity.
 
-Qualification evidence and status live in Veoveo's dated records and plan/checklist.
-This design does not claim a hosted Veoveo service, deployment, or accepted result.
-
 ## Next milestone for the Bevy API
 
 The first gallery milestone uses six examples from the fork's upstream base
