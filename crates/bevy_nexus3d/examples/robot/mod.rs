@@ -1,5 +1,5 @@
 use bevy::{
-    asset::{AssetEvent, AssetLoadFailedEvent, AssetMetaCheck},
+    asset::{AssetMetaCheck, AssetTrackingSystems, LoadState, RecursiveDependencyLoadState},
     ecs::system::SystemParam,
     prelude::*,
 };
@@ -21,7 +21,6 @@ pub(crate) struct RobotMotion {
 }
 
 struct Scene {
-    path: &'static str,
     subjects: &'static [&'static str],
     eye: Vec3,
     target: Vec3,
@@ -31,14 +30,14 @@ struct Scene {
 #[derive(Resource)]
 struct PendingRobot {
     scene: Scene,
-    handle: Handle<NexusRobot>,
+    path: String,
+    handle: Option<Handle<NexusRobot>>,
     interactive: bool,
 }
 
 #[derive(SystemParam)]
 struct RobotLoading<'w, 's> {
-    events: MessageReader<'w, 's, AssetEvent<NexusRobot>>,
-    failures: MessageReader<'w, 's, AssetLoadFailedEvent<NexusRobot>>,
+    server: Res<'w, AssetServer>,
     robots: Res<'w, Assets<NexusRobot>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
@@ -74,7 +73,6 @@ pub(crate) fn run(
     );
     app.add_plugins(NexusRobotPlugin);
     let path = option("robot").unwrap_or_else(|| path.to_owned());
-    let handle = app.world().resource::<AssetServer>().load(path);
     let world = app.world_mut();
     world.resource_mut::<Time<Virtual>>().pause();
     let mut playback = world.resource_mut::<GalleryPlayback>();
@@ -82,22 +80,38 @@ pub(crate) fn run(
     world.resource_mut::<Example>().asset_loading = true;
     world.insert_resource(PendingRobot {
         scene: Scene {
-            path: name,
             subjects,
             eye,
             target,
             configure_joint,
         },
-        handle,
+        path,
+        handle: None,
         interactive,
     });
-    app.add_systems(
+    app.add_systems(Startup, request_robot).add_systems(
         PreUpdate,
-        load_robot.run_if(bevy::ecs::schedule::common_conditions::resource_exists::<PendingRobot>),
+        load_robot
+            .after(AssetTrackingSystems)
+            .run_if(bevy::ecs::schedule::common_conditions::resource_exists::<PendingRobot>),
     );
     app.insert_resource(motion)
         .add_systems(FixedUpdate, drive_motors.in_set(NexusFixedInput));
     app.run()
+}
+
+fn request_robot(
+    mut commands: Commands,
+    server: Res<AssetServer>,
+    mut pending: ResMut<PendingRobot>,
+) {
+    pending.handle = Some(server.load(pending.path.clone()));
+    camera(
+        &mut commands,
+        pending.scene.eye,
+        pending.scene.target,
+        Vec3::Y,
+    );
 }
 
 fn drive_motors(
@@ -129,31 +143,29 @@ fn drive_motors(
 }
 
 fn load_robot(mut commands: Commands, pending: Res<PendingRobot>, mut loading: RobotLoading) {
-    let id = pending.handle.id();
-    let error = loading
-        .failures
-        .read()
-        .find(|event| event.id == id)
-        .map(|event| format!("{}: {}: {}", pending.scene.path, event.path, event.error));
-    if let Some(error) = error {
-        error!("{error}");
-        loading.example.error = Some(error);
-        loading.example.asset_loading = false;
-        commands.remove_resource::<PendingRobot>();
+    let Some(handle) = pending.handle.as_ref() else {
         return;
-    }
-    if !loading
-        .events
-        .read()
-        .any(|event| event.is_loaded_with_dependencies(id))
-    {
-        return;
-    }
-    let Some(robot) = loading.robots.get(&pending.handle) else {
-        loading.example.error = Some("loaded robot asset is missing".into());
-        loading.example.asset_loading = false;
-        commands.remove_resource::<PendingRobot>();
-        return;
+    };
+    let robot = match loading.server.get_load_states(handle.id()) {
+        Some((LoadState::Failed(error), _, _))
+        | Some((_, _, RecursiveDependencyLoadState::Failed(error))) => {
+            Err(format!("{}: {error}", pending.path))
+        }
+        Some((LoadState::Loaded, _, RecursiveDependencyLoadState::Loaded)) => loading
+            .robots
+            .get(handle)
+            .ok_or_else(|| format!("loaded robot asset {} is missing", pending.path)),
+        _ => return,
+    };
+    loading.example.asset_loading = false;
+    commands.remove_resource::<PendingRobot>();
+    let robot = match robot {
+        Ok(robot) => robot,
+        Err(error) => {
+            error!("{error}");
+            loading.example.error = Some(error);
+            return;
+        }
     };
 
     let material = loading.materials.add(StandardMaterial {
@@ -180,15 +192,6 @@ fn load_robot(mut commands: Commands, pending: Res<PendingRobot>, mut loading: R
         MeshMaterial3d(loading.materials.add(Color::srgb(0.22, 0.26, 0.31))),
         NexusVisual::default(),
     ));
-    camera(
-        &mut commands,
-        pending.scene.eye,
-        pending.scene.target,
-        Vec3::Y,
-    );
-
     loading.playback.interactive = pending.interactive;
     loading.time.unpause();
-    loading.example.asset_loading = false;
-    commands.remove_resource::<PendingRobot>();
 }

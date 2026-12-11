@@ -19,6 +19,12 @@ its scene's plane. Each link uses a body-local Bevy mesh rendered from the
 same GPU poses as the other gallery scenes. Load failures report a dependency
 or parse error before starting physics.
 
+The gallery requests the robot in Bevy's startup schedule and waits for the
+asset and its recursive dependencies after Bevy's asset tracking systems.
+It reads the retained load state so a completion or failure remains visible
+even if the corresponding message has expired. The camera and HUD are live
+during loading while the fixed clock stays paused.
+
 Robot applications send `NexusRobotMotorTarget` messages for existing motor
 axes on imported joint entities. Fixed input records each request with its
 tick. The render world validates the joint, axis and target against the
