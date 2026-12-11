@@ -50,7 +50,7 @@ struct MeshPresentation<'w> {
     queue: Res<'w, RenderQueue>,
 }
 
-#[derive(Clone, Copy, Pod, Zeroable)]
+#[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 struct Assignment {
     slots: [u32; 4],
@@ -292,7 +292,10 @@ fn assign(
     let Some(mesh_index) = mesh_index() else {
         return Ok(Assignment::zeroed());
     };
-    let local = visual.0;
+    assignment(body, mesh_index, visual.0)
+}
+
+fn assignment(body: &Slot, mesh_index: u32, local: Transform) -> Result<Assignment, ()> {
     let scale = local.scale * body.scale;
     if !local.translation.is_finite()
         || !local.rotation.is_normalized()
@@ -308,6 +311,11 @@ fn assign(
         scale: scale.extend(0.0).to_array(),
     })
 }
+
+#[cfg(feature = "robots")]
+mod robot;
+#[cfg(feature = "robots")]
+pub(crate) use robot::install_robot_presentation;
 
 #[cfg(test)]
 mod tests {

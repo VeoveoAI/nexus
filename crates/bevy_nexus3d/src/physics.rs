@@ -53,6 +53,9 @@ mod particle_draw;
 #[path = "physics/visual.rs"]
 mod visual;
 
+#[cfg(feature = "robots")]
+pub(crate) use visual::install_robot_presentation;
+
 /// Configuration for one Nexus simulation with independent RBD environments.
 /// Insert before the app starts, either before or after plugin registration.
 /// Friction mode is the only field sampled on every fixed tick.

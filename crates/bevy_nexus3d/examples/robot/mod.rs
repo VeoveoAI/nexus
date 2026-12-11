@@ -2,6 +2,7 @@ use bevy::{
     asset::{AssetMetaCheck, AssetTrackingSystems, LoadState, RecursiveDependencyLoadState},
     ecs::system::SystemParam,
     prelude::*,
+    world_serialization::WorldAsset,
 };
 use bevy_nexus_shared::navigation::GalleryPlayback;
 use bevy_nexus3d::{
@@ -39,6 +40,7 @@ struct PendingRobot {
 struct RobotLoading<'w> {
     server: Res<'w, AssetServer>,
     robots: Res<'w, Assets<NexusRobot>>,
+    scenes: Res<'w, Assets<WorldAsset>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
     inspect: ResMut<'w, Inspect>,
@@ -168,15 +170,17 @@ fn load_robot(mut commands: Commands, pending: Res<PendingRobot>, mut loading: R
         }
     };
 
-    let material = loading.materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.48,
-        metallic: 0.15,
-        ..Default::default()
-    });
     let entities = match pending.scene.configure_joint {
-        Some(configure) => robot.spawn_with_joints(&mut commands, material, configure),
-        None => robot.spawn(&mut commands, material),
+        Some(configure) => robot.spawn_with_joints(&mut commands, &loading.scenes, configure),
+        None => robot.spawn(&mut commands, &loading.scenes),
+    };
+    let entities = match entities {
+        Ok(entities) => entities,
+        Err(error) => {
+            error!("{error}");
+            loading.example.error = Some(error);
+            return;
+        }
     };
     for &name in pending.scene.subjects {
         if let Some((_, entity)) = entities.iter().find(|(actual, _)| actual == name) {

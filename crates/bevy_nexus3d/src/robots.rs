@@ -7,7 +7,15 @@ use std::{
     sync::Arc,
 };
 
-use bevy::{asset::VisitAssetDependencies, ecs::entity::EntityHashMap, prelude::*};
+use bevy::{
+    asset::VisitAssetDependencies,
+    camera::visibility::NoFrustumCulling,
+    ecs::{entity::EntityHashMap, world::EntityRef},
+    math::Affine3A,
+    mesh::skinning::SkinnedMesh,
+    prelude::*,
+    world_serialization::WorldAsset,
+};
 use nexus_rbd3d::rapier::{
     dynamics::{MultibodyJoint, MultibodyJointHandle, RigidBody, RigidBodyHandle},
     math::{Pose, Rotation, Vector},
@@ -16,7 +24,7 @@ use nexus3d::state::NexusState;
 
 use crate::{
     GenericJoint, JointAxis, NexusCollider, NexusInitialVelocity, NexusJoint, NexusJointKind,
-    NexusRigidBody, NexusVisual, fixed_input::BodyDescription,
+    NexusRigidBody, fixed_input::BodyDescription,
 };
 
 /// Retarget an enabled imported robot motor on the current fixed tick.
@@ -133,6 +141,7 @@ impl Plugin for NexusRobotPlugin {
     fn build(&self, app: &mut App) {
         app.init_asset::<NexusRobot>()
             .init_asset_loader::<loader::RobotLoader>();
+        crate::physics::install_robot_presentation(app);
     }
 }
 
@@ -150,7 +159,107 @@ struct Link {
     body: ImportedBody,
     colliders: Vec<NexusCollider>,
     #[dependency]
-    visual: Option<Handle<Mesh>>,
+    visuals: Vec<VisualRef>,
+}
+
+#[derive(VisitAssetDependencies)]
+struct VisualRef {
+    #[dependency]
+    scene: Handle<WorldAsset>,
+    local: Transform,
+}
+
+#[derive(Clone, Copy, Component)]
+#[component(immutable)]
+#[require(NoFrustumCulling)]
+pub(crate) struct RobotVisual {
+    pub body: Entity,
+    pub local: Transform,
+}
+
+struct RobotPrimitive {
+    mesh: Mesh3d,
+    material: MeshMaterial3d<StandardMaterial>,
+    local: Transform,
+}
+
+impl VisualRef {
+    fn primitives(&self, scenes: &Assets<WorldAsset>) -> Result<Vec<RobotPrimitive>, String> {
+        let path = self
+            .scene
+            .path()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        let scene = scenes
+            .get(&self.scene)
+            .ok_or_else(|| format!("robot visual scene {path} is not loaded"))?;
+        let mut primitives = Vec::new();
+        for entity in scene.world.iter_entities() {
+            let Some(mesh) = entity.get::<Mesh3d>() else {
+                continue;
+            };
+            if entity.contains::<SkinnedMesh>() {
+                return Err(format!("robot GLB primitive in {path} cannot be skinned"));
+            }
+            let material = entity
+                .get::<MeshMaterial3d<StandardMaterial>>()
+                .ok_or_else(|| {
+                    format!("robot GLB primitive in {path} lacks its Bevy PBR material")
+                })?;
+            let local = primitive_transform(&scene.world, entity, self.local)
+                .map_err(|error| format!("robot GLB primitive in {path}: {error}"))?;
+            primitives.push(RobotPrimitive {
+                mesh: mesh.clone(),
+                material: material.clone(),
+                local,
+            });
+        }
+        if primitives.is_empty() {
+            return Err(format!("robot visual scene {path} has no mesh primitives"));
+        }
+        Ok(primitives)
+    }
+}
+
+fn primitive_transform<'w>(
+    world: &'w World,
+    mut entity: EntityRef<'w>,
+    link_local: Transform,
+) -> Result<Transform, &'static str> {
+    let mut mesh_local = Affine3A::IDENTITY;
+    for _ in 0..world.entities().len() {
+        if let Some(transform) = entity.get::<Transform>() {
+            mesh_local = transform.compute_affine() * mesh_local;
+        }
+        let Some(parent) = entity.get::<ChildOf>() else {
+            let affine = link_local.compute_affine() * mesh_local;
+            let determinant = affine.matrix3.determinant();
+            if !determinant.is_finite() || determinant <= 0.0 || !affine.translation.is_finite() {
+                return Err("mesh transform is singular, nonfinite or mirrored");
+            }
+            let (scale, rotation, translation) = affine.to_scale_rotation_translation();
+            let local = Transform {
+                translation,
+                rotation,
+                scale,
+            };
+            if !scale.is_finite()
+                || scale.min_element() <= 0.0
+                || !rotation.is_normalized()
+                || !local
+                    .compute_affine()
+                    .matrix3
+                    .abs_diff_eq(affine.matrix3, 1.0e-5)
+            {
+                return Err("mesh transform cannot be represented without shear");
+            }
+            return Ok(local);
+        };
+        entity = world
+            .get_entity(parent.parent())
+            .map_err(|_| "mesh parent is missing")?;
+    }
+    Err("cyclic mesh hierarchy")
 }
 
 struct Joint {
@@ -162,50 +271,71 @@ struct Joint {
 
 impl NexusRobot {
     /// Spawn this asset's links, collider children and joints before the first
-    /// physics tick. Returns model link names paired with Bevy entity IDs.
+    /// physics tick, after its GLB scene dependencies are ready. Returns
+    /// model link names paired with Bevy entity IDs.
     pub fn spawn(
         &self,
         commands: &mut Commands,
-        material: Handle<StandardMaterial>,
-    ) -> Vec<(String, Entity)> {
-        self.spawn_with_joints(commands, material, |_, _| {})
+        scenes: &Assets<WorldAsset>,
+    ) -> Result<Vec<(String, Entity)>, String> {
+        self.spawn_with_joints(commands, scenes, |_, _| {})
     }
 
     /// Spawn with application-selected changes to each imported joint's motors.
     pub fn spawn_with_joints(
         &self,
         commands: &mut Commands,
-        material: Handle<StandardMaterial>,
+        scenes: &Assets<WorldAsset>,
         mut configure: impl FnMut(&str, &mut GenericJoint),
-    ) -> Vec<(String, Entity)> {
-        let entities: Vec<_> = self
+    ) -> Result<Vec<(String, Entity)>, String> {
+        let visuals = self
             .links
             .iter()
             .map(|link| {
+                link.visuals
+                    .iter()
+                    .try_fold(Vec::new(), |mut primitives, visual| {
+                        primitives.extend(visual.primitives(scenes)?);
+                        Ok::<_, String>(primitives)
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let entities: Vec<_> = self
+            .links
+            .iter()
+            .zip(visuals)
+            .map(|(link, primitives)| {
                 let body = &link.body.0;
                 let mode = if body.is_dynamic() {
                     NexusRigidBody::Dynamic
                 } else {
                     NexusRigidBody::Fixed
                 };
-                let mut entity = commands.spawn((
-                    Name::new(link.name.clone()),
-                    mode,
-                    bevy_transform(*body.position()),
-                    NexusInitialVelocity {
-                        linear: Vec3::from_array(body.linvel().to_array()),
-                        angular: Vec3::from_array(body.angvel().to_array()),
-                    },
-                    link.body.clone(),
-                ));
-                if let Some(mesh) = &link.visual {
-                    entity.insert((
-                        Mesh3d(mesh.clone()),
-                        MeshMaterial3d(material.clone()),
-                        NexusVisual::default(),
+                let id = commands
+                    .spawn((
+                        Name::new(link.name.clone()),
+                        mode,
+                        bevy_transform(*body.position()),
+                        Visibility::default(),
+                        NexusInitialVelocity {
+                            linear: Vec3::from_array(body.linvel().to_array()),
+                            angular: Vec3::from_array(body.angvel().to_array()),
+                        },
+                        link.body.clone(),
+                    ))
+                    .id();
+                for primitive in primitives {
+                    commands.spawn((
+                        primitive.mesh,
+                        primitive.material,
+                        primitive.local,
+                        ChildOf(id),
+                        RobotVisual {
+                            body: id,
+                            local: primitive.local,
+                        },
                     ));
                 }
-                let id = entity.id();
                 for collider in &link.colliders {
                     commands.spawn((collider.clone(), Transform::IDENTITY, ChildOf(id)));
                 }
@@ -227,7 +357,7 @@ impl NexusRobot {
                 imported,
             ));
         }
-        entities
+        Ok(entities)
     }
 }
 
@@ -341,4 +471,69 @@ pub(crate) fn restore_joint_state(
         body.update_rigid_bodies(&mut world.bodies, false);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod visual_tests {
+    use super::*;
+
+    #[test]
+    fn robot_scene_keeps_each_material_and_composes_the_primitive_pose() {
+        let mut scenes = Assets::<WorldAsset>::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let a = materials.add(Color::srgb(0.2, 0.4, 0.7));
+        let b = materials.add(Color::srgb(0.8, 0.5, 0.1));
+        let mut meshes = Assets::<Mesh>::default();
+        let mesh = Mesh3d(meshes.add(Cuboid::default()));
+        let mut scene = World::new();
+        let parent = scene
+            .spawn(
+                Transform::from_xyz(1.0, 0.0, 0.0)
+                    .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+            )
+            .id();
+        for material in [a.clone(), b.clone()] {
+            scene.spawn((
+                mesh.clone(),
+                MeshMaterial3d(material),
+                Transform::from_xyz(2.0, 0.0, 0.0),
+                ChildOf(parent),
+            ));
+        }
+        let visual = VisualRef {
+            scene: scenes.add(WorldAsset::new(scene)),
+            local: Transform::from_xyz(0.0, 0.0, 3.0).with_scale(Vec3::splat(2.0)),
+        };
+        let primitives = visual.primitives(&scenes).unwrap();
+        assert_eq!(primitives.len(), 2);
+        assert_ne!(primitives[0].material.0, primitives[1].material.0);
+        assert!(primitives.iter().all(|primitive| {
+            (primitive.material.0 == a || primitive.material.0 == b)
+                && primitive.mesh == mesh
+                && primitive
+                    .local
+                    .translation
+                    .abs_diff_eq(Vec3::new(2.0, 4.0, 3.0), 1.0e-5)
+                && primitive.local.scale.abs_diff_eq(Vec3::splat(2.0), 1.0e-5)
+        }));
+    }
+
+    #[test]
+    fn robot_scene_refuses_shear_and_mirrored_scale() {
+        let mut world = World::new();
+        let parent = world
+            .spawn(Transform::from_scale(Vec3::new(2.0, 1.0, 1.0)))
+            .id();
+        let child = world
+            .spawn((
+                ChildOf(parent),
+                Transform::from_rotation(Quat::from_rotation_z(0.35)),
+            ))
+            .id();
+        assert!(primitive_transform(&world, world.entity(child), Transform::IDENTITY).is_err());
+        let mirrored = world
+            .spawn(Transform::from_scale(Vec3::new(-1.0, 1.0, 1.0)))
+            .id();
+        assert!(primitive_transform(&world, world.entity(mirrored), Transform::IDENTITY).is_err());
+    }
 }

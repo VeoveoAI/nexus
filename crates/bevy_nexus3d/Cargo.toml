@@ -12,7 +12,7 @@ reference = ["bevy/bevy_winit", "bevy/x11", "dep:image", "dep:serde_json", "dep:
 mesh = ["bevy/bevy_pbr"]
 mpm = ["nexus3d/mpm", "bevy_nexus_shared/particle-measurement"]
 gallery = ["reference", "mesh", "mpm", "bevy_nexus_shared/orbit-input", "dep:web-sys"]
-robots = ["mesh", "dep:mesh-loader", "dep:mjcf-rs", "dep:rapier3d-mjcf", "dep:rapier3d-urdf", "dep:roxmltree", "dep:urdf-rs"]
+robots = ["mesh", "bevy/bevy_gltf", "bevy/png", "dep:mesh-loader", "dep:mjcf-rs", "dep:rapier3d-mjcf", "dep:rapier3d-urdf", "dep:roxmltree", "dep:urdf-rs"]
 
 [[example]]
 name = "urdf"
