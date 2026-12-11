@@ -4,7 +4,8 @@ Copyright 2025 Enactic, Inc. Distributed under the Apache License 2.0.
 The two-arm URDF comes from the XoQ example referenced by Dimforge's
 Nexus viewer. The visual meshes come from OpenArm's v1.0 distribution.
 We simplified the STL surfaces for the web gallery, preserving their units
-and link frames. We removed trailing whitespace from the URDF.
+and link frames. We removed empty collision placeholders and trailing
+whitespace from the URDF. No collision shapes were supplied.
 
 https://github.com/haixuanTao/XoQ/tree/b1fccc07ed395202ecaa0cfe338977c019a9492d/js/examples/assets
 https://openarm.dev/urdf/openarm_v1_0/meshes/
