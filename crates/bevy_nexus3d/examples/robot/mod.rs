@@ -36,7 +36,7 @@ struct PendingRobot {
 }
 
 #[derive(SystemParam)]
-struct RobotLoading<'w, 's> {
+struct RobotLoading<'w> {
     server: Res<'w, AssetServer>,
     robots: Res<'w, Assets<NexusRobot>>,
     meshes: ResMut<'w, Assets<Mesh>>,
