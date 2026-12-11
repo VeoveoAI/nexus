@@ -19,6 +19,13 @@ its scene's plane. Each link uses a body-local Bevy mesh rendered from the
 same GPU poses as the other gallery scenes. Load failures report a dependency
 or parse error before starting physics.
 
+Robot applications send `NexusRobotMotorTarget` messages for existing motor
+axes on imported joint entities. Fixed input records each request with its
+tick. The render world validates the joint, axis and target against the
+sealed articulation, then updates targets before stepping. Several changes
+to one environment share one upload, and unchanged targets do not upload.
+This updates motors without rebuilding the articulation or setting poses.
+
 ## Material point examples and application API
 
 The registered MPM scenes in the two upstream example catalogs define the

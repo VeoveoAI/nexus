@@ -2,7 +2,10 @@
 
 mod loader;
 
-use std::sync::Arc;
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use bevy::{asset::VisitAssetDependencies, ecs::entity::EntityHashMap, prelude::*};
 use nexus_rbd3d::rapier::{
@@ -12,9 +15,116 @@ use nexus_rbd3d::rapier::{
 use nexus3d::state::NexusState;
 
 use crate::{
-    GenericJoint, NexusCollider, NexusInitialVelocity, NexusJoint, NexusJointKind, NexusRigidBody,
-    NexusVisual, fixed_input::BodyDescription,
+    GenericJoint, JointAxis, NexusCollider, NexusInitialVelocity, NexusJoint, NexusJointKind,
+    NexusRigidBody, NexusVisual, fixed_input::BodyDescription,
 };
+
+/// Retarget an enabled imported robot motor on the current fixed tick.
+/// Emit from [`crate::NexusFixedInput`]. Angle targets are in radians and
+/// slider targets in world units, in the joint's authored frame.
+#[derive(Clone, Copy, Debug, Message)]
+pub struct NexusRobotMotorTarget {
+    pub joint: Entity,
+    pub axis: JointAxis,
+    pub position: f32,
+}
+
+#[derive(Default)]
+pub(crate) struct RobotMotors(EntityHashMap<(usize, MultibodyJointHandle)>);
+
+impl RobotMotors {
+    pub fn bind(&mut self, entity: Entity, env: usize, handle: MultibodyJointHandle) {
+        self.0.insert(entity, (env, handle));
+    }
+
+    pub fn apply(
+        &self,
+        backend: &khal::backend::GpuBackend,
+        scene: &mut NexusState,
+        targets: &[NexusRobotMotorTarget],
+    ) -> Result<(u64, u64), String> {
+        if targets.is_empty() {
+            return Ok((0, 0));
+        }
+        // Retain only the last write to each motor within the tick. Resolve
+        // and validate the whole packet before sending any GPU uploads.
+        let latest: HashMap<_, _> = targets
+            .iter()
+            .map(|target| ((target.joint, target.axis as usize), target))
+            .collect();
+        let mut by_env: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for target in latest.into_values() {
+            let &(env, handle) = self.0.get(&target.joint).ok_or_else(|| {
+                format!(
+                    "robot motor target references unknown joint {}",
+                    target.joint
+                )
+            })?;
+            let (body, link) = scene
+                .rbd_world(env)
+                .multibody_joints
+                .get(handle)
+                .ok_or_else(|| format!("robot joint {} has no live articulation", target.joint))?;
+            let joint = &body
+                .link(link)
+                .ok_or("robot joint has no live link")?
+                .joint
+                .data;
+            let current = validated_motor_position(joint, target)?;
+            if current != target.position {
+                by_env
+                    .entry(env)
+                    .or_default()
+                    .push((handle, target.axis, target.position));
+            }
+        }
+        let uploads = by_env.len() as u64;
+        let mut changes = 0;
+        for (env, targets) in by_env {
+            changes += targets.len() as u64;
+            scene
+                .control_multibody_motors_env(backend, env, |world| {
+                    for (handle, axis, target) in targets {
+                        let (body, index) = world
+                            .multibody_joints
+                            .get_mut(handle)
+                            .expect("validated robot motor handle");
+                        body.link_mut(index)
+                            .expect("validated robot link")
+                            .joint
+                            .data
+                            .motors[axis as usize]
+                            .target_pos = target;
+                    }
+                })
+                .map_err(|error| format!("robot motor upload: {error}"))?;
+        }
+        Ok((changes, uploads))
+    }
+}
+
+fn validated_motor_position(
+    joint: &GenericJoint,
+    target: &NexusRobotMotorTarget,
+) -> Result<f32, String> {
+    let motor = joint.motor(target.axis).ok_or_else(|| {
+        format!(
+            "robot joint {} has no enabled {:?} motor",
+            target.joint, target.axis
+        )
+    })?;
+    if !target.position.is_finite()
+        || joint
+            .limits(target.axis)
+            .is_some_and(|limits| !(limits.min..=limits.max).contains(&target.position))
+    {
+        return Err(format!(
+            "invalid robot motor target {:?} for {}",
+            target.position, target.joint
+        ));
+    }
+    Ok(motor.target_pos)
+}
 
 /// Registers the [`NexusRobot`] asset loader. Add with Bevy's asset plugins.
 pub struct NexusRobotPlugin;

@@ -21,7 +21,7 @@ use crate::NexusParticleTool;
 #[cfg(feature = "mpm")]
 use crate::particles::{NexusMpmBoundary, NexusParticleBatch, NexusParticleEmitter};
 #[cfg(feature = "robots")]
-use crate::robots::{ImportedBody, ImportedJoint, RobotStartup};
+use crate::robots::{ImportedBody, ImportedJoint, NexusRobotMotorTarget, RobotStartup};
 
 /// Rigid-body mode. Spawn with a [`NexusCollider`] and an initial world
 /// [`Transform`] on an unparented entity.
@@ -201,6 +201,8 @@ pub(crate) struct FixedPacket {
     pub joints: Vec<(Entity, Option<NexusJoint>)>,
     #[cfg(feature = "robots")]
     pub robot: RobotStartup,
+    #[cfg(feature = "robots")]
+    pub motor_targets: Vec<NexusRobotMotorTarget>,
     pub spring: Option<NexusPointSpring>,
     #[cfg(feature = "mpm")]
     pub tool: Option<(Entity, NexusParticleTool)>,
@@ -303,6 +305,8 @@ pub(crate) fn install(app: &mut App, shared: std::sync::Arc<Mutex<FixedQueue>>, 
         )
         .configure_sets(FixedUpdate, NexusFixedInput.run_if(can_author))
         .add_systems(FixedPostUpdate, seal_tick);
+    #[cfg(feature = "robots")]
+    app.add_message::<NexusRobotMotorTarget>();
     #[cfg(feature = "mpm")]
     app.add_message::<NexusParticleBatch>()
         .add_observer(on_insert::<NexusMpmBoundary>)
@@ -376,6 +380,8 @@ struct AuthoredInputs<'w, 's> {
     robot_bodies: Query<'w, 's, &'static ImportedBody>,
     #[cfg(feature = "robots")]
     robot_joints: Query<'w, 's, &'static ImportedJoint>,
+    #[cfg(feature = "robots")]
+    motor_targets: ResMut<'w, Messages<NexusRobotMotorTarget>>,
     interactions: Option<Res<'w, NexusInteractions>>,
     springs: Query<'w, 's, &'static NexusPointSpring>,
     #[cfg(feature = "mpm")]
@@ -404,6 +410,8 @@ fn seal_tick(
         robot_bodies,
         #[cfg(feature = "robots")]
         robot_joints,
+        #[cfg(feature = "robots")]
+        mut motor_targets,
         interactions,
         springs,
         #[cfg(feature = "mpm")]
@@ -611,6 +619,8 @@ fn seal_tick(
         joints,
         #[cfg(feature = "robots")]
         robot,
+        #[cfg(feature = "robots")]
+        motor_targets: motor_targets.drain().collect(),
         spring,
         #[cfg(feature = "mpm")]
         tool,
@@ -627,6 +637,40 @@ mod tests {
     use bevy::time::{TimePlugin, TimeUpdateStrategy};
 
     use super::*;
+
+    #[cfg(feature = "robots")]
+    #[test]
+    fn robot_motor_messages_are_consumed_on_their_fixed_tick() {
+        let (mut app, shared) = app(8);
+        app.add_systems(
+            FixedUpdate,
+            (|mut tick: Local<u64>, mut targets: MessageWriter<NexusRobotMotorTarget>| {
+                *tick += 1;
+                if *tick == 2 {
+                    targets.write(NexusRobotMotorTarget {
+                        joint: Entity::PLACEHOLDER,
+                        axis: crate::JointAxis::AngX,
+                        position: 0.25,
+                    });
+                }
+            })
+            .in_set(NexusFixedInput),
+        );
+        for _ in 0..3 {
+            app.update();
+        }
+        let queue = shared.lock().unwrap();
+        assert_eq!(queue.packets.len(), 3);
+        assert!(queue.packets[0].motor_targets.is_empty());
+        assert_eq!(queue.packets[1].tick, 2);
+        assert_eq!(queue.packets[1].motor_targets.len(), 1);
+        assert_eq!(queue.packets[1].motor_targets[0].position, 0.25);
+        assert_eq!(
+            queue.packets[1].motor_targets[0].axis,
+            crate::JointAxis::AngX
+        );
+        assert!(queue.packets[2].motor_targets.is_empty());
+    }
 
     fn app(capacity: usize) -> (App, Arc<Mutex<FixedQueue>>) {
         let mut app = App::new();

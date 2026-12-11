@@ -137,6 +137,12 @@ pub struct NexusPhysicsProgress {
     /// Rigid-only impulse joints. Nexus routes joints touching an articulation separately.
     pub gpu_rigid_impulse_joints: u32,
     pub gpu_multibody_dof_slots_per_batch: u32,
+    /// Number of changed robot joint motor targets submitted since startup.
+    #[cfg(feature = "robots")]
+    pub robot_motor_targets: u64,
+    /// Number of robot motor uploads, one per changed environment and tick.
+    #[cfg(feature = "robots")]
+    pub robot_motor_uploads: u64,
     pub particles: usize,
     pub encode_submit_cpu_ms: f64,
     /// Host elapsed time for the latest submitted tick, including topology work.
@@ -324,6 +330,8 @@ struct Runtime {
     scene: NexusState,
     capacities: NexusCapacities,
     sealed_topology: bool,
+    #[cfg(feature = "robots")]
+    robot_motors: crate::robots::RobotMotors,
     #[cfg(feature = "mpm")]
     chunks: EntityHashMap<NexusParticleChunk>,
     #[cfg(feature = "mpm")]
@@ -494,6 +502,8 @@ fn initialize(
         scene: NexusState::new(capacities),
         capacities,
         sealed_topology: false,
+        #[cfg(feature = "robots")]
+        robot_motors: Default::default(),
         #[cfg(feature = "mpm")]
         chunks: EntityHashMap::default(),
         #[cfg(feature = "mpm")]
@@ -887,6 +897,7 @@ impl Runtime {
                         #[cfg(feature = "robots")]
                         if let Some(imported) = packet.robot.joints.get(&entity) {
                             robot_joints.push((env, child, handle, *imported));
+                            self.robot_motors.bind(entity, env, handle);
                         }
                     }
                 }
@@ -1042,6 +1053,11 @@ impl Runtime {
             self.begin_world(settings, device, &plan.append, sealed, &packet, seconds)?;
         }
 
+        #[cfg(feature = "robots")]
+        let (motor_targets, motor_uploads) =
+            self.robot_motors
+                .apply(&self.backend, &mut self.scene, &packet.motor_targets)?;
+
         let mut moves = 0;
         if !plan.remove.is_empty() {
             #[cfg(feature = "mesh")]
@@ -1144,6 +1160,11 @@ impl Runtime {
             self.scene.run_stats.coloring_round_budget
         };
         progress.active_bodies = self.slots.in_slot.len();
+        #[cfg(feature = "robots")]
+        {
+            progress.robot_motor_targets += motor_targets;
+            progress.robot_motor_uploads += motor_uploads;
+        }
         let gpu = self.scene.rbd.as_ref().expect("active RBD");
         progress.environment_count = gpu.num_batches();
         progress.active_colliders = gpu.num_active_colliders() * gpu.num_batches();
@@ -1761,6 +1782,8 @@ mod tests {
                         joints: Vec::new(),
                         #[cfg(feature = "robots")]
                         robot: Default::default(),
+                        #[cfg(feature = "robots")]
+                        motor_targets: Vec::new(),
                         spring: None,
                         #[cfg(feature = "mpm")]
                         tool: None,

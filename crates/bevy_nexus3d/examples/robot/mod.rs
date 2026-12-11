@@ -5,13 +5,20 @@ use bevy::{
 };
 use bevy_nexus_shared::navigation::GalleryPlayback;
 use bevy_nexus3d::{
-    FrictionModel, GenericJoint, NexusCollider, NexusPhysicsSettings, NexusRigidBody, NexusVisual,
-    robots::{NexusRobot, NexusRobotPlugin},
+    FrictionModel, GenericJoint, JointAxis, NexusCollider, NexusFixedInput, NexusJoint,
+    NexusPhysicsSettings, NexusRigidBody, NexusVisual,
+    robots::{NexusRobot, NexusRobotMotorTarget, NexusRobotPlugin},
 };
 
-use super::{Example, Inspect, app_with_assets, camera, option};
+use crate::common::{Example, Inspect, app_with_assets, camera, option};
 
 type JointSetup = fn(&str, &mut GenericJoint);
+
+#[derive(Resource)]
+pub(crate) struct RobotMotion {
+    pub period_seconds: u64,
+    pub target: fn(&str, &GenericJoint, u64) -> Option<(JointAxis, f32)>,
+}
 
 struct Scene {
     path: &'static str,
@@ -48,6 +55,7 @@ pub(crate) fn run(
     eye: Vec3,
     target: Vec3,
     configure_joint: Option<JointSetup>,
+    motion: RobotMotion,
 ) -> AppExit {
     let mut app = app_with_assets(
         name,
@@ -87,7 +95,37 @@ pub(crate) fn run(
         PreUpdate,
         load_robot.run_if(bevy::ecs::schedule::common_conditions::resource_exists::<PendingRobot>),
     );
+    app.insert_resource(motion)
+        .add_systems(FixedUpdate, drive_motors.in_set(NexusFixedInput));
     app.run()
+}
+
+fn drive_motors(
+    time: Res<Time<Fixed>>,
+    motion: Res<RobotMotion>,
+    mut last_phase: Local<u64>,
+    joints: Query<(Entity, &Name, &NexusJoint)>,
+    mut targets: MessageWriter<NexusRobotMotorTarget>,
+) {
+    let phase = time.elapsed().as_secs() / motion.period_seconds;
+    if phase == *last_phase {
+        return;
+    }
+    *last_phase = phase;
+    for (joint, name, description) in &joints {
+        let Some((axis, mut position)) = (motion.target)(name.as_str(), &description.data, phase)
+        else {
+            continue;
+        };
+        if let Some(limits) = description.data.limits(axis) {
+            position = position.clamp(limits.min, limits.max);
+        }
+        targets.write(NexusRobotMotorTarget {
+            joint,
+            axis,
+            position,
+        });
+    }
 }
 
 fn load_robot(mut commands: Commands, pending: Res<PendingRobot>, mut loading: RobotLoading) {

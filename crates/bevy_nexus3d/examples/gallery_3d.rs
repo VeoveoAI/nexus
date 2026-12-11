@@ -6,6 +6,7 @@ mod mpm;
 mod rigid_bin;
 #[path = "rigid/shape.rs"]
 mod rigid_shape;
+mod robot;
 
 mod stress;
 

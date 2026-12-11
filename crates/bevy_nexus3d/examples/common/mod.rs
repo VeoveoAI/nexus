@@ -31,8 +31,6 @@ use bevy_nexus3d::{
 };
 
 mod grab;
-#[cfg(feature = "robots")]
-pub(crate) mod robot;
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
@@ -49,7 +47,7 @@ pub fn status_json() -> String {
 }
 
 #[derive(Resource)]
-struct Example {
+pub(super) struct Example {
     name: &'static str,
     checkpoints: Vec<u64>,
     receipts: Vec<serde_json::Value>,
@@ -58,9 +56,9 @@ struct Example {
     started: web_time::Instant,
     capture: Option<Result<serde_json::Value, String>>,
     capture_started: Option<web_time::Instant>,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     finished: bool,
-    asset_loading: bool,
+    pub(super) asset_loading: bool,
 }
 
 #[derive(Default, Resource)]
@@ -124,11 +122,12 @@ pub(super) fn spawn_in(
     }
 }
 
+#[allow(dead_code)] // Robot-only binaries configure their asset source explicitly.
 pub fn app(name: &'static str, settings: NexusPhysicsSettings) -> App {
     app_with_assets(name, settings, AssetPlugin::default())
 }
 
-fn app_with_assets(
+pub(super) fn app_with_assets(
     name: &'static str,
     mut settings: NexusPhysicsSettings,
     assets: AssetPlugin,
@@ -509,6 +508,10 @@ fn report(
     if !cfg!(target_arch = "wasm32") && !(probing && (complete || failed)) {
         return;
     }
+    #[cfg(feature = "robots")]
+    let robot_motors = Some([progress.robot_motor_targets, progress.robot_motor_uploads]);
+    #[cfg(not(feature = "robots"))]
+    let robot_motors = None::<[u64; 2]>;
     let report = serde_json::json!({
         "example": example.name, "target_tick": example.checkpoints.last(), "submitted_tick": progress.submitted_tick,
         "complete": complete, "authored_tick": example.authored_tick,
@@ -519,6 +522,8 @@ fn report(
         "multibodies": progress.multibodies, "multibody_dofs": progress.multibody_dofs,
         "gpu_rigid_impulse_joints": progress.gpu_rigid_impulse_joints,
         "gpu_multibody_dof_slots_per_batch": progress.gpu_multibody_dof_slots_per_batch,
+        "robot_motor_targets": robot_motors.map(|[targets, _]| targets),
+        "robot_motor_uploads": robot_motors.map(|[_, uploads]| uploads),
         "particles": progress.particles,
         "removals": progress.removals, "moved_slots": progress.moved_slots,
         "shared_device": progress.shared_device, "ready": progress.ready && !example.asset_loading,
