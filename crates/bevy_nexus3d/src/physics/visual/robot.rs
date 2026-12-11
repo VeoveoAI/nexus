@@ -136,7 +136,7 @@ fn present_robots(
     let bytes = count as u64 * size_of::<Assignment>() as u64;
     let groups = (count as u64).div_ceil(64);
     let limits = device.limits();
-    if bytes > u64::from(limits.max_storage_buffer_binding_size)
+    if bytes > limits.max_storage_buffer_binding_size
         || groups > u64::from(limits.max_compute_workgroups_per_dimension)
     {
         status.fail("Nexus robot mesh assignments exceed the render device limits");

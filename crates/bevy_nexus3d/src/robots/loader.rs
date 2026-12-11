@@ -6,7 +6,7 @@ use std::{
 
 use bevy::{
     asset::{AssetLoader, AssetPath, LoadContext, io::Reader},
-    gltf::{GltfAssetLabel, GltfConvertCoordinates, GltfLoaderSettings},
+    gltf::{GltfAssetLabel, GltfLoaderSettings, convert_coordinates::GltfConvertCoordinates},
     prelude::*,
     tasks::BoxedFuture,
     world_serialization::WorldAsset,

@@ -313,6 +313,7 @@ fn assignment(body: &Slot, mesh_index: u32, local: Transform) -> Result<Assignme
 }
 
 #[cfg(feature = "robots")]
+#[path = "visual/robot.rs"]
 mod robot;
 #[cfg(feature = "robots")]
 pub(crate) use robot::install_robot_presentation;
