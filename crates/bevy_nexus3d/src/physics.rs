@@ -1759,6 +1759,8 @@ mod tests {
                         captures: std::mem::take(&mut captures),
                         removals: Vec::new(),
                         joints: Vec::new(),
+                        #[cfg(feature = "robots")]
+                        robot: Default::default(),
                         spring: None,
                         #[cfg(feature = "mpm")]
                         tool: None,

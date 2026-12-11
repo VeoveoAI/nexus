@@ -15,8 +15,8 @@ use nexus_rbd3d::{
     math::{Pose, Rotation, Vector},
     parry::shape::TypedShape,
     rapier::prelude::{
-        Collider, ColliderSet, InteractionGroups, JointAxesMask, JointAxis, MultibodyJoint,
-        MultibodyJointSet, RigidBodySet,
+        Collider, ColliderSet, ImpulseJointSet, InteractionGroups, JointAxesMask, JointAxis,
+        MultibodyJoint, MultibodyJointSet, RigidBodySet,
     },
 };
 use rapier3d_mjcf::{MjcfLoaderOptions, MjcfMultibodyOptions, MjcfRobot};
@@ -26,7 +26,7 @@ use roxmltree::Document;
 use super::{ImportedBody, ImportedDof, ImportedJoint, Joint, Link, NexusRobot};
 use crate::{NexusCollider, NexusCollisionGeometry};
 
-#[derive(Default)]
+#[derive(Default, TypePath)]
 pub(super) struct RobotLoader;
 
 impl AssetLoader for RobotLoader {
@@ -516,6 +516,7 @@ async fn mjcf(
         &mut bodies,
         &mut colliders,
         &mut multibodies,
+        &mut ImpulseJointSet::new(),
         MjcfMultibodyOptions::DISABLE_SELF_CONTACTS,
     );
     if let Some(home) = robot.keyframe_by_name("home") {
