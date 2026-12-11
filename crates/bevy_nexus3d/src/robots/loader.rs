@@ -1,0 +1,594 @@
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+    path::{Component, Path},
+};
+
+use bevy::{
+    asset::{AssetLoader, AssetPath, LoadContext, RenderAssetUsages, io::Reader},
+    mesh::PrimitiveTopology,
+    prelude::*,
+    tasks::BoxedFuture,
+};
+use mjcf_rs::{body::GeomType, model::Model};
+use nexus_rbd3d::{
+    math::{Pose, Rotation, Vector},
+    parry::shape::TypedShape,
+    rapier::prelude::{
+        Collider, ColliderSet, InteractionGroups, JointAxesMask, JointAxis, MultibodyJoint,
+        MultibodyJointSet, RigidBodySet,
+    },
+};
+use rapier3d_mjcf::{MjcfLoaderOptions, MjcfMultibodyOptions, MjcfRobot};
+use rapier3d_urdf::{UrdfLoaderOptions, UrdfRobot};
+use roxmltree::Document;
+
+use super::{ImportedBody, ImportedDof, ImportedJoint, Joint, Link, NexusRobot};
+use crate::{NexusCollider, NexusCollisionGeometry};
+
+#[derive(Default)]
+pub(super) struct RobotLoader;
+
+impl AssetLoader for RobotLoader {
+    type Asset = NexusRobot;
+    type Settings = ();
+    type Error = io::Error;
+
+    async fn load(
+        &self,
+        reader: &mut dyn Reader,
+        _: &(),
+        context: &mut LoadContext<'_>,
+    ) -> Result<NexusRobot, io::Error> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        let xml = String::from_utf8(bytes).map_err(invalid)?;
+        let path = context.path().clone_owned();
+        let mut meshes = MeshFiles::default();
+        match path.path().extension().and_then(|ext| ext.to_str()) {
+            Some("urdf") => urdf(&xml, &path, context, &mut meshes).await,
+            Some("xml") => {
+                let xml = expand_mjcf(xml, &path, vec![path.clone()], context).await?;
+                mjcf(&xml, &path, context, &mut meshes).await
+            }
+            _ => Err(invalid("expected a .urdf or .xml robot document")),
+        }
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &["urdf"]
+    }
+}
+
+fn invalid(error: impl std::fmt::Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+}
+
+fn asset_reference(
+    origin: &AssetPath<'static>,
+    reference: &str,
+) -> Result<AssetPath<'static>, io::Error> {
+    if reference.is_empty()
+        || reference.contains([':', '#', '\\', '?', '%'])
+        || !Path::new(reference)
+            .components()
+            .all(|part| matches!(part, Component::CurDir | Component::Normal(_)))
+    {
+        return Err(invalid(format!(
+            "invalid package-relative robot dependency {reference:?}"
+        )));
+    }
+    origin.resolve_embed_str(reference).map_err(invalid)
+}
+
+fn expand_mjcf<'a>(
+    xml: String,
+    origin: &'a AssetPath<'static>,
+    chain: Vec<AssetPath<'static>>,
+    context: &'a mut LoadContext<'_>,
+) -> BoxedFuture<'a, Result<String, io::Error>> {
+    Box::pin(async move {
+        let replacements: Vec<_> = Document::parse(&xml)
+            .map_err(invalid)?
+            .descendants()
+            .filter(|node| node.has_tag_name("include"))
+            .map(|node| {
+                let file = node
+                    .attribute("file")
+                    .ok_or_else(|| invalid("MJCF include needs file"))?;
+                Ok((node.range(), asset_reference(origin, file)?))
+            })
+            .collect::<Result<_, io::Error>>()?;
+        let mut result = String::with_capacity(xml.len());
+        let mut cursor = 0;
+        for (range, dependency) in replacements {
+            if chain.len() >= 16 || chain.contains(&dependency) {
+                return Err(invalid(format!(
+                    "cyclic or too deeply nested MJCF include {dependency}"
+                )));
+            }
+            result.push_str(&xml[cursor..range.start]);
+            let bytes = context
+                .read_asset_bytes(dependency.clone())
+                .await
+                .map_err(|error| invalid(format!("{dependency}: {error}")))?;
+            let mut next_chain = chain.clone();
+            next_chain.push(dependency.clone());
+            let expanded = expand_mjcf(
+                String::from_utf8(bytes).map_err(invalid)?,
+                &dependency,
+                next_chain,
+                context,
+            )
+            .await?;
+            let fragment = Document::parse(&expanded).map_err(invalid)?;
+            let root = fragment.root_element();
+            if !root.has_tag_name("mujoco") && !root.has_tag_name("mujocoinclude") {
+                return Err(invalid(format!(
+                    "invalid MJCF include root in {dependency}"
+                )));
+            }
+            for child in root.children().filter(roxmltree::Node::is_element) {
+                result.push_str(&expanded[child.range()]);
+                result.push('\n');
+            }
+            cursor = range.end;
+        }
+        result.push_str(&xml[cursor..]);
+        Ok(result)
+    })
+}
+
+#[derive(Default)]
+struct MeshFiles(HashMap<AssetPath<'static>, mesh_loader::Scene>);
+
+impl MeshFiles {
+    async fn stl<'a>(
+        &'a mut self,
+        context: &mut LoadContext<'_>,
+        origin: &AssetPath<'static>,
+        reference: &str,
+    ) -> Result<&'a mesh_loader::Scene, io::Error> {
+        use std::collections::hash_map::Entry;
+        let path = asset_reference(origin, reference)?;
+        if !path
+            .path()
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("stl"))
+        {
+            return Err(invalid(format!(
+                "unsupported robot mesh format: {path} (expected STL)"
+            )));
+        }
+        Ok(match self.0.entry(path.clone()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let bytes = context
+                    .read_asset_bytes(path.clone())
+                    .await
+                    .map_err(|error| invalid(format!("{path}: {error}")))?;
+                let scene = mesh_loader::Loader::default()
+                    .load_stl_from_slice(&bytes, path.path())
+                    .map_err(|error| invalid(format!("{path}: {error}")))?;
+                entry.insert(scene)
+            }
+        })
+    }
+}
+
+#[derive(Default)]
+struct Visual {
+    positions: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
+}
+
+impl Visual {
+    fn append_stl(
+        &mut self,
+        scene: &mesh_loader::Scene,
+        scale: Vec3,
+        pose: Pose,
+        color: [f32; 4],
+    ) -> Result<Vec<Vec3>, io::Error> {
+        if !scale.is_finite() || scale.abs().min_element() == 0.0 {
+            return Err(invalid("robot mesh scale must be finite and nonzero"));
+        }
+        let transform = super::bevy_transform(pose);
+        let mirrored = scale.x * scale.y * scale.z < 0.0;
+        let mut points = Vec::new();
+        for mesh in &scene.meshes {
+            for face in &mesh.faces {
+                let [a, b, c] = *face;
+                let vertices = if mirrored { [a, c, b] } else { [a, b, c] };
+                for index in vertices {
+                    let raw = mesh
+                        .vertices
+                        .get(index as usize)
+                        .ok_or_else(|| invalid("invalid STL vertex index"))?;
+                    let point = Vec3::from_array(*raw) * scale;
+                    if !point.is_finite() {
+                        return Err(invalid("nonfinite robot mesh vertex"));
+                    }
+                    points.push(point);
+                    self.positions
+                        .push(transform.transform_point(point).to_array());
+                    self.colors.push(color);
+                }
+            }
+        }
+        if points.is_empty() {
+            return Err(invalid("robot mesh has no triangles"));
+        }
+        Ok(points)
+    }
+
+    fn finish(self) -> Option<Mesh> {
+        (!self.positions.is_empty()).then(|| {
+            Mesh::new(
+                PrimitiveTopology::TriangleList,
+                RenderAssetUsages::default(),
+            )
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+            .with_computed_flat_normals()
+        })
+    }
+}
+
+fn imported_collider(source: &Collider) -> Result<NexusCollider, io::Error> {
+    let mut local = *source.position();
+    let mut collider = match source.shape().as_typed_shape() {
+        TypedShape::Ball(shape) => NexusCollider::ball(shape.radius),
+        TypedShape::Cuboid(shape) => {
+            NexusCollider::cuboid(Vec3::from_array(shape.half_extents.to_array()))
+        }
+        TypedShape::Capsule(shape) => {
+            let axis = shape.segment.b - shape.segment.a;
+            let half_height = axis.length() * 0.5;
+            if half_height == 0.0 {
+                return Err(invalid("degenerate robot capsule"));
+            }
+            let center = (shape.segment.a + shape.segment.b) * 0.5;
+            let rotation =
+                Quat::from_rotation_arc(Vec3::Y, Vec3::from_array(axis.to_array()).normalize());
+            local *= Pose::from_parts(center, Rotation::from_array(rotation.to_array()));
+            NexusCollider::capsule_y(half_height, shape.radius)
+        }
+        _ => NexusCollider::shared(source.shared_shape().clone().try_into().map_err(invalid)?),
+    };
+    let transform = super::bevy_transform(local);
+    collider.density = source.density();
+    collider.friction = source.friction();
+    collider.friction_combine_rule = source.friction_combine_rule();
+    collider.restitution = source.restitution();
+    collider.collision_groups = source.collision_groups();
+    collider.local_translation = transform.translation;
+    collider.local_rotation = transform.rotation;
+    Ok(collider)
+}
+
+fn y_up() -> Pose {
+    Pose::from_parts(
+        Vector::ZERO,
+        Rotation::from_rotation_x(-std::f32::consts::FRAC_PI_2),
+    )
+}
+
+async fn urdf(
+    xml: &str,
+    path: &AssetPath<'static>,
+    context: &mut LoadContext<'_>,
+    meshes: &mut MeshFiles,
+) -> Result<NexusRobot, io::Error> {
+    let model = urdf_rs::read_from_string(xml).map_err(invalid)?;
+    validate_urdf_tree(&model)?;
+    if model
+        .links
+        .iter()
+        .flat_map(|link| &link.collision)
+        .any(|collision| matches!(collision.geometry, urdf_rs::Geometry::Mesh { .. }))
+    {
+        return Err(invalid(
+            "URDF mesh collision requires an analytic collision shape or visual hulls",
+        ));
+    }
+    let options = UrdfLoaderOptions {
+        enable_joint_collisions: true,
+        make_roots_fixed: true,
+        shift: y_up(),
+        ..Default::default()
+    };
+    // No filesystem branch is reached: collision meshes were rejected and
+    // visual geometry is resolved below through LoadContext.
+    let robot = UrdfRobot::from_robot(&model, options, Path::new(""));
+    let mut links = Vec::with_capacity(robot.links.len());
+    for link in robot.links {
+        let source = &model.links[link.urdf_link_index];
+        let mut colliders = link
+            .colliders
+            .iter()
+            .map(|c| imported_collider(&c.collider))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut visual = Visual::default();
+        for geometry in &source.visual {
+            let urdf_rs::Geometry::Mesh { filename, scale } = &geometry.geometry else {
+                continue;
+            };
+            let [roll, pitch, yaw] = geometry.origin.rpy.0.map(|a| a as f32);
+            let rotation = Quat::from_euler(EulerRot::ZYX, yaw, pitch, roll);
+            let local = Pose::from_parts(
+                Vector::from_array(geometry.origin.xyz.0.map(|a| a as f32)),
+                Rotation::from_array(rotation.to_array()),
+            );
+            let scale =
+                Vec3::from_array(scale.as_ref().map_or([1.0; 3], |s| s.0).map(|x| x as f32));
+            let color = geometry
+                .material
+                .as_ref()
+                .and_then(|material| {
+                    material.color.as_ref().or_else(|| {
+                        model
+                            .materials
+                            .iter()
+                            .find(|entry| entry.name == material.name)
+                            .and_then(|entry| entry.color.as_ref())
+                    })
+                })
+                .map_or([0.65, 0.70, 0.77, 1.0], |color| {
+                    color.rgba.0.map(|x| x as f32)
+                });
+            let mesh = meshes.stl(context, path, filename).await?;
+            let points = visual.append_stl(mesh, scale, local, color)?;
+            if source.collision.is_empty() {
+                let mut collider = NexusCollider::shared(
+                    NexusCollisionGeometry::convex_hull(&points).map_err(invalid)?,
+                );
+                collider.density = 0.0;
+                collider.collision_groups = InteractionGroups::none();
+                let local = super::bevy_transform(local);
+                collider.local_translation = local.translation;
+                collider.local_rotation = local.rotation;
+                colliders.push(collider);
+            }
+        }
+        links.push(Link {
+            name: source.name.clone(),
+            body: ImportedBody(link.body.into()),
+            colliders,
+            visual: visual.finish().map(|mesh| {
+                context.add_labeled_asset(format!("link-{}", link.urdf_link_index), mesh)
+            }),
+        });
+    }
+    let joints = robot
+        .joints
+        .into_iter()
+        .map(|source| {
+            let mut data = source.joint;
+            let joint = &model.joints[source.urdf_joint_index];
+            if joint.joint_type == urdf_rs::JointType::Revolute {
+                let axis = JointAxis::AngX;
+                if joint.limit.effort > 0.0 {
+                    data.set_motor_max_force(axis, joint.limit.effort as f32);
+                }
+            }
+            Joint {
+                name: joint.name.clone(),
+                parent: source.link1,
+                child: source.link2,
+                state: ImportedJoint {
+                    joint: MultibodyJoint::new(data, false),
+                    dof: None,
+                    self_contacts: false,
+                },
+            }
+        })
+        .collect();
+    Ok(NexusRobot { links, joints })
+}
+
+fn validate_urdf_tree(model: &urdf_rs::Robot) -> Result<(), io::Error> {
+    let names: HashSet<_> = model.links.iter().map(|link| &link.name).collect();
+    if names.is_empty() || names.len() != model.links.len() {
+        return Err(invalid("URDF must have unique, nonempty links"));
+    }
+    let mut parents = HashMap::new();
+    for joint in &model.joints {
+        if !names.contains(&joint.parent.link)
+            || !names.contains(&joint.child.link)
+            || parents
+                .insert(&joint.child.link, &joint.parent.link)
+                .is_some()
+        {
+            return Err(invalid(format!(
+                "invalid URDF parent or child for {}",
+                joint.name
+            )));
+        }
+    }
+    for link in names {
+        let mut visited = HashSet::new();
+        let mut current = link;
+        while let Some(&parent) = parents.get(current) {
+            if !visited.insert(current) {
+                return Err(invalid("cyclic URDF joint graph"));
+            }
+            current = parent;
+        }
+    }
+    Ok(())
+}
+
+async fn mjcf(
+    xml: &str,
+    path: &AssetPath<'static>,
+    context: &mut LoadContext<'_>,
+    meshes: &mut MeshFiles,
+) -> Result<NexusRobot, io::Error> {
+    // Model::from_str may perform I/O for certain file assets. Only mesh
+    // filenames remain after Bevy resolves includes, and we handle those here.
+    if Document::parse(xml)
+        .map_err(invalid)?
+        .descendants()
+        .any(|node| node.attribute("file").is_some() && !node.has_tag_name("mesh"))
+    {
+        return Err(invalid(
+            "unsupported external MJCF asset (only STL visuals and XML includes are supported)",
+        ));
+    }
+    let mut model = Model::from_str(xml, Path::new("")).map_err(invalid)?;
+    let mut visuals = HashMap::new();
+    for (body_id, entry) in model.bodies.iter().enumerate() {
+        let mut visual = Visual::default();
+        for geom in entry
+            .body
+            .geoms
+            .iter()
+            .filter(|geom| geom.type_ == GeomType::Mesh)
+        {
+            if geom.contype != 0 || geom.conaffinity != 0 {
+                return Err(invalid(
+                    "MJCF mesh geoms must be visual-only; use analytic collision geoms",
+                ));
+            }
+            let name = geom
+                .mesh
+                .as_deref()
+                .ok_or_else(|| invalid("MJCF mesh geom has no asset name"))?;
+            let mesh = model
+                .assets
+                .mesh(name)
+                .ok_or_else(|| invalid(format!("missing MJCF mesh asset {name}")))?;
+            let reference = model
+                .resolve_mesh_file(mesh, Path::new(""))
+                .ok_or_else(|| invalid(format!("MJCF mesh {name} must reference an STL file")))?;
+            let reference = reference
+                .to_str()
+                .ok_or_else(|| invalid("non-UTF-8 MJCF mesh path"))?;
+            let data = meshes.stl(context, path, reference).await?;
+            let color = geom
+                .rgba
+                .or_else(|| {
+                    geom.material
+                        .as_deref()
+                        .and_then(|name| model.assets.material(name))
+                        .and_then(|material| material.rgba)
+                })
+                .map_or([0.28, 0.30, 0.34, 1.0], |color| {
+                    color.map(|value| value as f32)
+                });
+            visual.append_stl(
+                data,
+                Vec3::from_array(mesh.scale.map(|x| x as f32)),
+                Pose::from(geom.pose),
+                color,
+            )?;
+        }
+        if let Some(mesh) = visual.finish() {
+            visuals.insert(
+                body_id,
+                context.add_labeled_asset(format!("link-{body_id}"), mesh),
+            );
+        }
+    }
+    for entry in &mut model.bodies {
+        entry.body.geoms.retain(|geom| geom.type_ != GeomType::Mesh);
+    }
+    let robot = MjcfRobot::from_model(
+        &model,
+        MjcfLoaderOptions {
+            enable_joint_collisions: true,
+            shift: y_up(),
+            ..Default::default()
+        },
+        Path::new(""),
+    );
+    if robot.bodies.len() <= 1 || !robot.equality_joints.is_empty() {
+        return Err(invalid(
+            "MJCF asset must have a robot tree without loop closures",
+        ));
+    }
+    let mut bodies = RigidBodySet::new();
+    let mut colliders = ColliderSet::new();
+    let mut multibodies = MultibodyJointSet::new();
+    let handles = robot.clone().insert_using_multibody_joints(
+        &mut bodies,
+        &mut colliders,
+        &mut multibodies,
+        MjcfMultibodyOptions::DISABLE_SELF_CONTACTS,
+    );
+    if let Some(home) = robot.keyframe_by_name("home") {
+        handles.apply_keyframe(&mut bodies, &mut multibodies, &robot, home);
+        handles.apply_controls_multibody(
+            &mut bodies,
+            &mut multibodies,
+            &robot.keyframe_controls(home),
+        );
+    }
+    let mut body_indices = vec![None; robot.bodies.len()];
+    let mut links = Vec::new();
+    for (index, (data, handle)) in robot.bodies.iter().zip(&handles.bodies).enumerate() {
+        let Some(handle) = handle else { continue };
+        let mut body = data.body.clone();
+        let prepared = &bodies[handle.body];
+        body.set_position(*prepared.position(), false);
+        body.set_linvel(prepared.linvel(), false);
+        body.set_angvel(prepared.angvel(), false);
+        if !(body.is_dynamic() || body.is_fixed()) {
+            return Err(invalid("unsupported MJCF kinematic or mocap body"));
+        }
+        body_indices[index] = Some(links.len());
+        links.push(Link {
+            name: data.name.clone().unwrap_or_else(|| format!("link-{index}")),
+            body: ImportedBody(body.into()),
+            colliders: data
+                .colliders
+                .iter()
+                .map(imported_collider)
+                .collect::<Result<_, _>>()?,
+            visual: (!data.is_intermediate)
+                .then(|| visuals.remove(&data.mjcf_body_id))
+                .flatten(),
+        });
+    }
+    let mut joints = Vec::with_capacity(robot.joints.len());
+    for (spec, handle) in robot.joints.iter().zip(&handles.joints) {
+        let missing = || invalid(format!("MJCF joint {:?} was not assembled", spec.name));
+        let (mb, index) = multibodies
+            .get(handle.joint.ok_or_else(missing)?)
+            .ok_or_else(missing)?;
+        let link = mb.link(index).ok_or_else(missing)?;
+        let id = link.assembly_id();
+        let dof = match link.joint.ndofs() {
+            0 => None,
+            1 => Some(ImportedDof {
+                velocity: mb.generalized_velocity()[id],
+                damping: mb.damping()[id],
+                armature: mb.armature()[id],
+                friction: mb.frictions()[id],
+            }),
+            _ => return Err(invalid("MJCF demo supports fixed, hinge and slide joints")),
+        };
+        let mut joint = link.joint;
+        // The sealed articulation disables self contacts as a whole.
+        joint.data.set_contacts_enabled(true);
+        if joint.data.locked_axes == JointAxesMask::empty() {
+            return Err(invalid("unexpected free joint between MJCF bodies"));
+        }
+        joints.push(Joint {
+            name: spec
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("fixed-{index}")),
+            parent: body_indices[spec.link1].ok_or_else(missing)?,
+            child: body_indices[spec.link2].ok_or_else(missing)?,
+            state: ImportedJoint {
+                joint,
+                dof,
+                self_contacts: false,
+            },
+        });
+    }
+    Ok(NexusRobot { links, joints })
+}

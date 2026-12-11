@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use bevy::{
+    asset::AssetPlugin,
     ecs::entity::EntityHashMap,
     ecs::system::SystemParam,
     prelude::*,
@@ -30,6 +31,8 @@ use bevy_nexus3d::{
 };
 
 mod grab;
+#[cfg(feature = "robots")]
+pub(crate) mod robot;
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
@@ -57,6 +60,7 @@ struct Example {
     capture_started: Option<web_time::Instant>,
     error: Option<String>,
     finished: bool,
+    asset_loading: bool,
 }
 
 #[derive(Default, Resource)]
@@ -120,13 +124,22 @@ pub(super) fn spawn_in(
     }
 }
 
-pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
+pub fn app(name: &'static str, settings: NexusPhysicsSettings) -> App {
+    app_with_assets(name, settings, AssetPlugin::default())
+}
+
+fn app_with_assets(
+    name: &'static str,
+    mut settings: NexusPhysicsSettings,
+    assets: AssetPlugin,
+) -> App {
     if let Some(mode) = option("deterministic") {
         settings.deterministic = mode.parse().expect("deterministic expects true or false");
     }
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
+            .set(assets)
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: format!("Nexus · {name}"),
@@ -189,6 +202,7 @@ pub fn app(name: &'static str, mut settings: NexusPhysicsSettings) -> App {
         capture_started: None,
         error: None,
         finished: false,
+        asset_loading: false,
     });
     app
 }
@@ -372,7 +386,7 @@ fn report(
         submitted_tick: progress.submitted_tick,
         fixed_hz,
         paused: time.is_paused(),
-        shared_device: progress.shared_device,
+        shared_device: progress.shared_device && !example.asset_loading,
         error: failure.clone(),
         bodies: progress.active_bodies,
         environments: ui.batch.as_ref().map(|batch| EnvironmentStats {
@@ -507,7 +521,8 @@ fn report(
         "gpu_multibody_dof_slots_per_batch": progress.gpu_multibody_dof_slots_per_batch,
         "particles": progress.particles,
         "removals": progress.removals, "moved_slots": progress.moved_slots,
-        "shared_device": progress.shared_device, "ready": progress.ready, "error": failure,
+        "shared_device": progress.shared_device, "ready": progress.ready && !example.asset_loading,
+        "asset_loading": example.asset_loading, "error": failure,
         "deterministic": progress.deterministic, "friction_model": friction_model,
         "mapped_readback_bytes": progress.mapped_readback_bytes,
         "encode_submit_cpu_ms": progress.encode_submit_cpu_ms,

@@ -1,5 +1,24 @@
 # Bevy Nexus 3D adapter
 
+## Robot assets
+
+The optional robot loader reads URDF and MJCF through Bevy's AssetServer.
+The loader resolves package-relative STL meshes and MJCF includes through
+the same asset source as the entry document, including on WebAssembly.
+Rapier converts parsed links, inertials, joint frames, limits and MJCF
+position actuators. The robot spawns as a sealed set of ordinary Nexus body,
+collider and multibody joint entities before the first fixed tick. Robot
+metadata supplies explicitly imported mass properties and initial scalar
+joint state instead of estimating either from the visual mesh.
+
+OpenArm uses its STL visuals and convex hulls from those meshes for picking
+because the source URDF contains no collision geometry. Its self-collisions
+are disabled. Unitree A1 uses its authored primitive collision geoms, STL
+visuals, home keyframe and position actuators. A bounded floor represents
+its scene's plane. Each link uses a body-local Bevy mesh rendered from the
+same GPU poses as the other gallery scenes. Load failures report a dependency
+or parse error before starting physics.
+
 ## Material point examples and application API
 
 The registered MPM scenes in the two upstream example catalogs define the

@@ -22,11 +22,13 @@ mod scenes {
     pub(crate) mod jointed_drop;
     pub(crate) mod keva_tower;
     pub(crate) mod many_pyramids;
+    pub(crate) mod mujoco_menagerie;
     pub(crate) mod primitives;
     pub(crate) mod pyramids_500k;
     pub(crate) mod ragdolls_on_cloth;
     pub(crate) mod revolute_joints;
     pub(crate) mod spherical_joints;
+    pub(crate) mod urdf;
 
     pub(crate) mod box_pile;
     pub(crate) mod cantilever_beam;
@@ -49,6 +51,8 @@ mod scenes {
 fn main() -> bevy::prelude::AppExit {
     let scene = selected_scene().expect("a 3D gallery scene name");
     match scene.as_str() {
+        "mujoco-menagerie" => scenes::mujoco_menagerie::run(),
+        "urdf" => scenes::urdf::run(),
         "box-columns-100k" => scenes::box_columns_100k::run(),
         "jointed-drop" => scenes::jointed_drop::run(),
         "box-pile-32k" => scenes::box_pile_32k::run(),

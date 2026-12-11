@@ -20,6 +20,8 @@ use nexus_rbd3d::rapier::{dynamics::CoefficientCombineRule, geometry::Interactio
 use crate::NexusParticleTool;
 #[cfg(feature = "mpm")]
 use crate::particles::{NexusMpmBoundary, NexusParticleBatch, NexusParticleEmitter};
+#[cfg(feature = "robots")]
+use crate::robots::{ImportedBody, ImportedJoint, RobotStartup};
 
 /// Rigid-body mode. Spawn with a [`NexusCollider`] and an initial world
 /// [`Transform`] on an unparented entity.
@@ -197,6 +199,8 @@ pub(crate) struct FixedPacket {
     pub captures: Vec<BodyDescription>,
     pub removals: Vec<Entity>,
     pub joints: Vec<(Entity, Option<NexusJoint>)>,
+    #[cfg(feature = "robots")]
+    pub robot: RobotStartup,
     pub spring: Option<NexusPointSpring>,
     #[cfg(feature = "mpm")]
     pub tool: Option<(Entity, NexusParticleTool)>,
@@ -368,6 +372,10 @@ struct AuthoredInputs<'w, 's> {
     bodies: AuthoredBodyQuery<'w, 's>,
     collider_children: ColliderChildQuery<'w, 's>,
     joints: Query<'w, 's, (Entity, &'static NexusJoint)>,
+    #[cfg(feature = "robots")]
+    robot_bodies: Query<'w, 's, &'static ImportedBody>,
+    #[cfg(feature = "robots")]
+    robot_joints: Query<'w, 's, &'static ImportedJoint>,
     interactions: Option<Res<'w, NexusInteractions>>,
     springs: Query<'w, 's, &'static NexusPointSpring>,
     #[cfg(feature = "mpm")]
@@ -392,6 +400,10 @@ fn seal_tick(
         bodies,
         collider_children,
         joints,
+        #[cfg(feature = "robots")]
+        robot_bodies,
+        #[cfg(feature = "robots")]
+        robot_joints,
         interactions,
         springs,
         #[cfg(feature = "mpm")]
@@ -409,6 +421,10 @@ fn seal_tick(
     }
 
     let initial = !dirty.initial;
+    #[cfg(feature = "robots")]
+    let mut robot = RobotStartup::default();
+    #[cfg(feature = "robots")]
+    let has_robot_bodies = !robot_bodies.is_empty();
     if initial {
         for (entity, ..) in &bodies {
             dirty.mark(entity);
@@ -495,7 +511,18 @@ fn seal_tick(
                 Some(description)
             })
             .collect();
-        if collider.is_none() && child_colliders.is_empty() {
+        #[cfg(feature = "robots")]
+        let imported = if has_robot_bodies && let Ok(body) = robot_bodies.get(entity) {
+            if initial {
+                robot.bodies.insert(entity, body.clone());
+            }
+            true
+        } else {
+            false
+        };
+        #[cfg(not(feature = "robots"))]
+        let imported = false;
+        if !imported && collider.is_none() && child_colliders.is_empty() {
             removals.push(entity);
             continue;
         }
@@ -525,6 +552,10 @@ fn seal_tick(
             }
             if initial && let Some(joint) = current {
                 sealed.insert(entity, joint);
+                #[cfg(feature = "robots")]
+                if let Ok(joint) = robot_joints.get(entity) {
+                    robot.joints.insert(entity, *joint);
+                }
             }
             Some((entity, current))
         })
@@ -578,6 +609,8 @@ fn seal_tick(
         captures,
         removals,
         joints,
+        #[cfg(feature = "robots")]
+        robot,
         spring,
         #[cfg(feature = "mpm")]
         tool,

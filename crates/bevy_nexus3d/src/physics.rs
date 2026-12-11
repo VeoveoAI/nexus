@@ -834,15 +834,21 @@ impl Runtime {
         device: &wgpu::Device,
         bodies: &[BodyDescription],
         sealed: bool,
-        joints: &[(Entity, Option<NexusJoint>)],
+        packet: &FixedPacket,
         seconds: f32,
     ) -> Result<(), String> {
-        validate_environment_topology(bodies, joints, settings.environment_count)?;
+        validate_environment_topology(bodies, &packet.joints, settings.environment_count)?;
         self.sealed_topology = sealed;
         if self.sealed_topology {
             let prepared = bodies
                 .iter()
-                .map(prepare_sealed_body)
+                .map(|desc| {
+                    #[cfg(feature = "robots")]
+                    if let Some(imported) = packet.robot.bodies.get(&desc.entity) {
+                        return prepare_body_colliders(desc, imported.build_body(desc)?);
+                    }
+                    prepare_sealed_body(desc)
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             for _ in 1..settings.environment_count {
                 self.scene.add_environment();
@@ -859,7 +865,9 @@ impl Runtime {
                 }
                 handles.insert(description.entity, (env, handle));
             }
-            for &(entity, joint) in joints {
+            #[cfg(feature = "robots")]
+            let mut robot_joints = Vec::with_capacity(packet.robot.joints.len());
+            for &(entity, joint) in &packet.joints {
                 let Some(joint) = joint else { continue };
                 let (env, parent) = handles[&joint.parent];
                 let (_, child) = handles[&joint.child];
@@ -869,14 +877,22 @@ impl Runtime {
                             .insert_impulse_joint_in(env, parent, child, joint.data);
                     }
                     NexusJointKind::Multibody => {
-                        self.scene
+                        #[cfg_attr(not(feature = "robots"), allow(unused_variables))]
+                        let handle = self
+                            .scene
                             .insert_multibody_joint_in(env, parent, child, joint.data)
                             .ok_or_else(|| {
                                 format!("joint {entity} cannot be added to the multibody topology")
                             })?;
+                        #[cfg(feature = "robots")]
+                        if let Some(imported) = packet.robot.joints.get(&entity) {
+                            robot_joints.push((env, child, handle, *imported));
+                        }
                     }
                 }
             }
+            #[cfg(feature = "robots")]
+            crate::robots::restore_joint_state(&mut self.scene, &robot_joints)?;
             self.scene
                 .finalize_now(&self.backend)
                 .map_err(|error| error.to_string())?;
@@ -944,7 +960,7 @@ impl Runtime {
 
     fn apply(
         &mut self,
-        packet: FixedPacket,
+        mut packet: FixedPacket,
         settings: &NexusPhysicsSettings,
         status: &NexusPhysicsStatus,
         device: &wgpu::Device,
@@ -954,9 +970,11 @@ impl Runtime {
         if packet.tick != self.next_tick {
             return Err(format!("expected input for tick {}", self.next_tick));
         }
-        let plan = self
-            .slots
-            .plan(packet.captures, &packet.removals, settings.body_capacity)?;
+        let plan = self.slots.plan(
+            std::mem::take(&mut packet.captures),
+            &packet.removals,
+            settings.body_capacity,
+        )?;
         for body in &plan.append {
             if body.environment().0 >= settings.environment_count {
                 return Err(format!(
@@ -973,6 +991,8 @@ impl Runtime {
                     || body.has_collider_children()
                     || body.has_shared_geometry()
             });
+        #[cfg(feature = "robots")]
+        let wants_sealed_layout = wants_sealed_layout || !packet.robot.bodies.is_empty();
         if packet.tick != 1
             && (wants_sealed_layout
                 || (self.sealed_topology && (!plan.append.is_empty() || !plan.remove.is_empty())))
@@ -1019,14 +1039,7 @@ impl Runtime {
         let seconds = packet.duration.as_secs_f32();
         if packet.tick == 1 {
             self.scene.set_rbd_friction_model(packet.friction_model);
-            self.begin_world(
-                settings,
-                device,
-                &plan.append,
-                sealed,
-                &packet.joints,
-                seconds,
-            )?;
+            self.begin_world(settings, device, &plan.append, sealed, &packet, seconds)?;
         }
 
         let mut moves = 0;
@@ -1490,7 +1503,13 @@ struct PreparedSealedBody {
 }
 
 fn prepare_sealed_body(desc: &BodyDescription) -> Result<PreparedSealedBody, String> {
-    let body = build_rigid_body(desc)?;
+    prepare_body_colliders(desc, build_rigid_body(desc)?)
+}
+
+fn prepare_body_colliders(
+    desc: &BodyDescription,
+    body: RigidBody,
+) -> Result<PreparedSealedBody, String> {
     let mut colliders = Vec::with_capacity(desc.collider_count());
     if let Some(material) = &desc.collider {
         let (mut collider, pose) = build_collider(desc.entity, material, desc.body)?;

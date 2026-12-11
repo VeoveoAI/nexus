@@ -10,6 +10,8 @@ mod interaction;
 #[cfg(feature = "mpm")]
 mod particles;
 mod physics;
+#[cfg(feature = "robots")]
+pub mod robots;
 mod timing;
 mod world;
 
