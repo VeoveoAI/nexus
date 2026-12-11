@@ -3,21 +3,29 @@
 ## Robot assets
 
 The optional robot loader reads URDF and MJCF through Bevy's AssetServer.
-The loader resolves package-relative STL meshes and MJCF includes through
-the same asset source as the entry document, including on WebAssembly.
+URDF and MJCF describe articulation, collisions, and link-local visual
+references. The loader resolves includes and references relative to the
+document's Bevy asset source on native and WebAssembly. Bevy's glTF loader
+owns GLB decoding, mesh and StandardMaterial handles, and texture dependencies.
+Visuals use Bevy's mesh and material components. All primitives on a rigid
+link follow one Nexus body through the existing GPU pose path. Separate
+material regions do not require extra bodies or per-frame CPU pose readback.
+
+The gallery packages one static GLB per reusable link visual, in the link's
+coordinate system. Offline conversion preserves the manufacturer's OpenArm
+material regions and the Menagerie A1 trunk UVs and image. The gallery's
+GLB references are for Bevy consumption. Original robot packages remain
+the interchange sources for other robotics tools.
+
 Rapier converts parsed links, inertials, joint frames, limits and MJCF
 position actuators. The robot spawns as a sealed set of ordinary Nexus body,
 collider and multibody joint entities before the first fixed tick. Robot
 metadata supplies explicitly imported mass properties and initial scalar
-joint state instead of estimating either from the visual mesh.
-
-OpenArm uses its STL visuals and convex hulls from those meshes for picking
-because the source URDF contains no collision geometry. Its self-collisions
-are disabled. Unitree A1 uses its authored primitive collision geoms, STL
-visuals, home keyframe and position actuators. A bounded floor represents
-its scene's plane. Each link uses a body-local Bevy mesh rendered from the
-same GPU poses as the other gallery scenes. Load failures report a dependency
-or parse error before starting physics.
+joint state. OpenArm uses separate convex collision meshes for picking
+with self-collisions disabled. Unitree A1 uses its authored primitive
+collision geoms, home keyframe and position actuators. A bounded floor
+represents its scene's plane. Visual detail cannot change physical inertia,
+picking shapes or joint topology.
 
 The gallery requests the robot in Bevy's startup schedule and waits for the
 asset and its recursive dependencies after Bevy's asset tracking systems.
