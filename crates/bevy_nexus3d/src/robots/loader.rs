@@ -592,3 +592,168 @@ async fn mjcf(
     }
     Ok(NexusRobot { links, joints })
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use bevy::{
+        app::TaskPoolPlugin,
+        asset::{
+            AssetMetaCheck, AssetPlugin, LoadState,
+            io::{
+                AssetSourceBuilder, AssetSourceId,
+                memory::{Dir, MemoryAssetReader},
+            },
+        },
+    };
+
+    const TRIANGLE: &str = "solid fixture\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid fixture\n";
+    const URDF: &str = r#"<robot name="urdf-fixture">
+      <link name="base"><collision><geometry><box size="1 1 1"/></geometry></collision></link>
+      <link name="tip">
+        <inertial><mass value="1"/><inertia ixx="0.1" ixy="0" ixz="0" iyy="0.1" iyz="0" izz="0.1"/></inertial>
+        <visual><geometry><mesh filename="links/tip.stl" scale="-1 1 1"/></geometry></visual>
+        <collision><geometry><sphere radius="0.2"/></geometry></collision>
+      </link>
+      <joint name="hinge" type="revolute">
+        <parent link="base"/><child link="tip"/><origin xyz="0 0 0.6"/><axis xyz="1 0 0"/>
+        <limit lower="-1" upper="1" effort="10" velocity="8"/>
+      </joint>
+    </robot>"#;
+
+    const MJCF: &str = r#"<mujoco model="mjcf-fixture"><include file="parts/model.xml"/></mujoco>"#;
+    const MJCF_FRAGMENT: &str = r#"<mujocoinclude>
+      <compiler angle="radian" meshdir="links"/>
+      <asset><mesh name="tip_visual" file="tip.stl"/></asset>
+      <worldbody>
+        <body name="base">
+          <freejoint/>
+          <inertial mass="2" pos="0 0 0" diaginertia="0.3 0.3 0.3"/>
+          <geom type="sphere" size="0.2"/>
+          <body name="tip" pos="0 0 0.5">
+            <inertial mass="1" pos="0 0 0" diaginertia="0.1 0.1 0.1"/>
+            <joint name="hinge" axis="1 0 0" range="-1 1" damping="2" armature="0.02" frictionloss="0.1"/>
+            <geom type="sphere" size="0.1"/>
+            <geom type="mesh" mesh="tip_visual" contype="0" conaffinity="0"/>
+          </body>
+        </body>
+      </worldbody>
+      <actuator><position joint="hinge" kp="10" forcerange="-5 5"/></actuator>
+      <keyframe><key name="home" qpos="0 0 1 1 0 0 0 0.3" ctrl="0.3"/></keyframe>
+    </mujocoinclude>"#;
+
+    #[test]
+    fn asset_server_resolves_robot_dependencies_and_reports_missing_file() {
+        let directory = Dir::default();
+        for (path, text) in [
+            ("robots/arm/model.urdf", URDF),
+            ("robots/arm/links/tip.stl", TRIANGLE),
+            ("robots/dog/scene.xml", MJCF),
+            ("robots/dog/parts/model.xml", MJCF_FRAGMENT),
+            ("robots/dog/links/tip.stl", TRIANGLE),
+            ("robots/missing/model.urdf", URDF),
+            (
+                "robots/cycle/scene.xml",
+                r#"<mujoco><include file="scene.xml"/></mujoco>"#,
+            ),
+        ] {
+            directory.insert_asset_text(Path::new(path), text);
+        }
+        let mut app = App::new();
+        app.register_asset_source(
+            AssetSourceId::Default,
+            AssetSourceBuilder::new(move || {
+                Box::new(MemoryAssetReader {
+                    root: directory.clone(),
+                })
+            }),
+        )
+        .add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin {
+                meta_check: AssetMetaCheck::Never,
+                ..Default::default()
+            },
+        ))
+        .init_asset::<Mesh>()
+        .add_plugins(crate::robots::NexusRobotPlugin);
+        let [urdf, mjcf, missing, cycle] = [
+            "robots/arm/model.urdf",
+            "robots/dog/scene.xml",
+            "robots/missing/model.urdf",
+            "robots/cycle/scene.xml",
+        ]
+        .map(|path| {
+            app.world()
+                .resource::<AssetServer>()
+                .load::<NexusRobot>(path)
+        });
+        let started = std::time::Instant::now();
+        loop {
+            app.update();
+            let server = app.world().resource::<AssetServer>();
+            let loaded = |handle: &Handle<NexusRobot>| match server.load_state(handle.id()) {
+                LoadState::Failed(error) => panic!("robot failed to load: {error}"),
+                _ => server.is_loaded_with_dependencies(handle.id()),
+            };
+            if loaded(&urdf)
+                && loaded(&mjcf)
+                && matches!(server.load_state(missing.id()), LoadState::Failed(_))
+                && matches!(server.load_state(cycle.id()), LoadState::Failed(_))
+            {
+                break;
+            }
+            assert!(
+                started.elapsed().as_secs_f32() < 5.0,
+                "robot asset load timed out"
+            );
+            std::thread::yield_now();
+        }
+
+        let assets = app.world().resource::<Assets<NexusRobot>>();
+        let render_meshes = app.world().resource::<Assets<Mesh>>();
+        let arm = assets.get(&urdf).unwrap();
+        assert_eq!(arm.links.len(), 2);
+        assert_eq!(arm.joints.len(), 1);
+        assert!(
+            arm.joints[0]
+                .state
+                .joint
+                .data
+                .motor(JointAxis::AngX)
+                .is_none()
+        );
+        assert_eq!(
+            arm.joints[0]
+                .state
+                .joint
+                .data
+                .limits(JointAxis::AngX)
+                .unwrap()
+                .max,
+            1.0
+        );
+        let dog = assets.get(&mjcf).unwrap();
+        assert_eq!(dog.links.len(), 2);
+        assert_eq!(dog.joints.len(), 1);
+        assert_eq!(dog.joints[0].state.joint.coords()[3], 0.3);
+        let motor = dog.joints[0]
+            .state
+            .joint
+            .data
+            .motor(JointAxis::AngX)
+            .unwrap();
+        assert_eq!(motor.target_pos, 0.3);
+        assert_eq!(motor.max_force, 5.0);
+        let dof = dog.joints[0].state.dof.unwrap();
+        assert_eq!(dof.damping, 2.0);
+        assert_eq!(dof.armature, 0.02);
+        assert_eq!(dof.friction, 0.1);
+        for robot in [arm, dog] {
+            let tip = robot.links.iter().find(|link| link.name == "tip").unwrap();
+            assert_eq!(tip.colliders.len(), 1);
+            let mesh = render_meshes.get(tip.visual.as_ref().unwrap()).unwrap();
+            assert_eq!(mesh.count_vertices(), 3);
+        }
+    }
+}

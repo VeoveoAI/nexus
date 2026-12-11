@@ -1,0 +1,8 @@
+Unitree A1 from MuJoCo Menagerie
+Distributed under the BSD 3-Clause license in LICENSE.txt.
+
+https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/unitree_a1
+
+We simplified the visual meshes, converted OBJ to binary STL and replaced
+the trunk texture with a solid color. The MJCF retains the original body
+frames, inertial properties, collision shapes, actuators and home keyframe.
