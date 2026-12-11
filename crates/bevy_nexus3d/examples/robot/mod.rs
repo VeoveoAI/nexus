@@ -149,9 +149,14 @@ fn load_robot(mut commands: Commands, pending: Res<PendingRobot>, mut loading: R
         return;
     };
     let robot = match loading.server.get_load_states(handle.id()) {
-        Some((LoadState::Failed(error), _, _))
-        | Some((_, _, RecursiveDependencyLoadState::Failed(error))) => {
-            Err(format!("{}: {error}", pending.path))
+        Some((LoadState::Failed(error), _, _)) => Err(format!("{}: {error}", pending.path)),
+        Some((_, _, RecursiveDependencyLoadState::Failed(error))) => {
+            let detail = loading
+                .robots
+                .get(handle)
+                .and_then(|robot| robot.visual_load_error(&loading.server))
+                .unwrap_or_else(|| error.to_string());
+            Err(format!("{}: {detail}", pending.path))
         }
         Some((LoadState::Loaded, _, RecursiveDependencyLoadState::Loaded)) => loading
             .robots

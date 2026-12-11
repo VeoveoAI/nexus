@@ -8,7 +8,7 @@ use std::{
 };
 
 use bevy::{
-    asset::VisitAssetDependencies,
+    asset::{LoadState, RecursiveDependencyLoadState, VisitAssetDependencies},
     camera::visibility::NoFrustumCulling,
     ecs::{entity::EntityHashMap, world::EntityRef},
     math::Affine3A,
@@ -270,6 +270,23 @@ struct Joint {
 }
 
 impl NexusRobot {
+    /// Reports a failed GLB scene dependency by its asset path and loader error.
+    /// Consult this after the robot's recursive dependency state fails.
+    pub fn visual_load_error(&self, server: &AssetServer) -> Option<String> {
+        self.links
+            .iter()
+            .flat_map(|link| &link.visuals)
+            .find_map(|visual| {
+                let error = match server.get_load_states(visual.scene.id()) {
+                    Some((LoadState::Failed(error), _, _))
+                    | Some((_, _, RecursiveDependencyLoadState::Failed(error))) => error,
+                    _ => return None,
+                };
+                let path = visual.scene.path()?;
+                Some(format!("{path}: {error}"))
+            })
+    }
+
     /// Spawn this asset's links, collider children and joints before the first
     /// physics tick, after its GLB scene dependencies are ready. Returns
     /// model link names paired with Bevy entity IDs.

@@ -713,7 +713,18 @@ mod tests {
 
         let assets = app.world().resource::<Assets<NexusRobot>>();
         let scenes = app.world().resource::<Assets<WorldAsset>>();
+        let server = app.world().resource::<AssetServer>();
+        let broken = assets.get(&missing_glb).unwrap();
+        let detail = broken.visual_load_error(server).unwrap();
+        let expected = "robots/missing-glb/links/tip.glb#Scene0: ";
+        assert!(
+            detail
+                .strip_prefix(expected)
+                .is_some_and(|error| !error.is_empty()),
+            "{detail}"
+        );
         let arm = assets.get(&urdf).unwrap();
+        assert!(arm.visual_load_error(server).is_none());
         assert_eq!(arm.links.len(), 2);
         assert_eq!(arm.joints.len(), 1);
         let mut hinge = arm.joints[0].state.joint.data;
