@@ -321,6 +321,8 @@ img { max-width: 100%; display: block; }
 .player-info p { margin: 0; }
 .player-info .scene-description { color: #e4edf6; font-size: .94rem; font-weight: 620; margin-bottom: .37rem; }
 .controls { color: var(--muted); font-size: .82rem; line-height: 1.65; }
+.controls a { display: inline-block; padding-block: .28rem; text-decoration: underline; text-underline-offset: .22em; }
+.controls a:hover, .controls a:focus-visible { color: var(--accent); }
 kbd {
     padding: .04rem .24rem;
     border: 1px solid #3d4a60;

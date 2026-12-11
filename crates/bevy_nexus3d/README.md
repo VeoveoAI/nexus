@@ -162,6 +162,83 @@ cargo run --locked --release -p bevy_nexus3d --features gallery --example prisma
 The [joint frames and named positions](DESIGN.md#standalone-pendulum-and-prismatic-chains)
 describe how to check hinge motion, joint-anchor error, and signed slider travel.
 
+### Robot assets
+
+[OpenArm](https://veoveoai.github.io/nexus/urdf/) loads a two-arm URDF.
+[Unitree A1](https://veoveoai.github.io/nexus/mujoco-menagerie/) loads a
+MuJoCo Menagerie scene whose XML includes the quadruped model. Run either
+example from the workspace root with the optional `robots` feature.
+
+```sh
+cargo run --locked --release -p bevy_nexus3d --features gallery,robots --example urdf
+cargo run --locked --release -p bevy_nexus3d --features gallery,robots --example mujoco-menagerie
+```
+
+To try your own model, put its files under your app's `assets/` directory
+and pass an asset path such as `-- --robot robots/my_arm/arm.urdf`. On the
+web, serve the same files under the player's `assets/` directory and use
+`?robot=robots/my_arm/arm.urdf`. The examples keep the selected scene's
+camera, motor controls and capacity limits when you change the file.
+
+The [shared scene setup](examples/robot/mod.rs) shows the Bevy lifecycle.
+Add `bevy_nexus3d::robots::NexusRobotPlugin` after Bevy's asset plugins.
+Request a typed `Handle<NexusRobot>` in `Startup` and keep it in a resource.
+During loading, check `AssetServer::get_load_states` after
+`AssetTrackingSystems`. Wait for the model and its recursive dependencies,
+and report a failure on either before starting physics.
+The [loader](src/robots/loader.rs) resolves relative STL paths and MJCF
+includes through Bevy's `LoadContext`. Each link's render mesh is a labeled
+asset, so instances share handles. Call `NexusRobot::spawn` to create the
+links, colliders and multibody joints with Bevy `Commands` before Nexus
+takes its first fixed step. Use `spawn_with_joints` to set initial motors.
+During playback, write `NexusRobotMotorTarget` messages in
+`FixedUpdate` in the `NexusFixedInput` set. The target refers to the
+joint's Bevy entity. Nexus applies the changes for that fixed tick
+without rebuilding the multibody or reading poses back to the CPU.
+For example, a system can send a position setpoint when a control changes.
+
+```rust
+use bevy::prelude::*;
+use bevy_nexus3d::{JointAxis, NexusFixedInput, robots::NexusRobotMotorTarget};
+
+#[derive(Component)]
+struct ShoulderAngle(f32);
+
+fn drive_shoulder(
+    changed: Query<(Entity, &ShoulderAngle), Changed<ShoulderAngle>>,
+    mut targets: MessageWriter<NexusRobotMotorTarget>,
+) {
+    for (joint, angle) in &changed {
+        targets.write(NexusRobotMotorTarget {
+            joint,
+            axis: JointAxis::AngX,
+            position: angle.0,
+        });
+    }
+}
+
+fn add_controls(app: &mut App) {
+    app.add_systems(FixedUpdate, drive_shoulder.in_set(NexusFixedInput));
+}
+```
+
+Attach `ShoulderAngle` to the imported joint entity with an enabled motor.
+The importer expresses a hinge's rotation around the joint's local X axis.
+Use radians within the imported limits. The examples select joints using
+their Bevy `Name` components.
+
+The [OpenArm model](assets/robots/openarm/NOTICE.txt) supplies visuals without
+collision shapes, so the example builds convex hulls for picking.
+The [A1 model](assets/robots/unitree_a1/NOTICE.txt) supplies its own collision
+shapes, home keyframe and position actuators. The gallery ships this one
+Menagerie model. Both packages use simplified STL visuals. This loader
+targets relative STL visuals, primitive collision shapes and scalar joints.
+It does not implement URDF mimic coupling, mesh collision imports or
+external MJCF textures. Keep the model's relative directory structure
+when serving your own copy.
+
+### Compound colliders and shared geometry
+
 [Compound colliders](examples/scenes/compound_colliders.rs) gives each U-shaped
 body three collider children. Attach ordinary direct `ChildOf` entities
 with a `NexusCollider` and a unit-scale local `Transform`. A root may also
@@ -248,6 +325,9 @@ failure case. A failed interval reports an error with its audit sample,
 and returns a nonzero process exit in the finite native run.
 
 To run a gallery example in a browser, set `example` to its Cargo example name.
+For either robot, add `robots` to the feature list and copy
+`crates/bevy_nexus3d/assets` into the destination before serving the page.
+The [gallery packager](#package-the-gallery) handles this automatically.
 
 ```sh
 example=dynamic-insertion
@@ -352,8 +432,9 @@ sh crates/bevy_nexus3d/web/package-gallery.sh dist/nexus-gallery
 python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/nexus-gallery
 ```
 
-Open `http://127.0.0.1:8765/` for all 66 scenes, including the
-27 portable upstream rigid scenes, two batched scenes and the complete stress catalog. Search by name or description
+Open `http://127.0.0.1:8765/` for all 68 scenes, including the
+27 portable upstream rigid scenes, two robots, two batched scenes and the
+complete stress catalog. Search by name or description
 and filter by category or dimension. Each simulation links back to your
 catalog position and offers a keyboard-accessible scene switcher.
 Each card and player links to its Rust scene module at the packaged Git

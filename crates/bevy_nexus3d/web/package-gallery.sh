@@ -23,6 +23,7 @@ spherical-joints-2d prismatic-joints-2d fixed-joints-2d'
 scenes_3d='brick-ring-28k brick-ring-110k brick-walls-27k pyramids-500k
 box-pile-32k jointed-drop box-columns-100k
 ragdolls-on-cloth dynamic-insertion joints multibody-pendulum prismatic-joints sand-emitter box-pile
+urdf mujoco-menagerie
 compound-colliders pyramid trimesh cantilever-beam sand heightfield elastic-cut erosion snow jelly-drop
 balls boxes boxes-and-balls primitives many-pyramids many-pyramids-batched
 keva-tower spherical-joints fixed-joints revolute-joints revolute-joints-batched'
@@ -93,6 +94,17 @@ scene_source_link() {
         "$(scene_source_url "$1" "$2")" "$source_label" "$source_dimension"
 }
 
+robot_files() {
+    case "$1" in
+        urdf) model=openarm/openarm_v10.urdf; format=URDF ;;
+        mujoco-menagerie) model=unitree_a1/a1.xml; format=MJCF ;;
+        *) return ;;
+    esac
+    crate="$source_root/crates/bevy_nexus3d"
+    printf '<p class="controls"><a href="%s/assets/robots/%s" target="_blank" rel="noopener">%s model ↗</a> · <a href="%s/examples/robot/mod.rs" target="_blank" rel="noopener">Bevy setup ↗</a> · <a href="%s/src/robots/loader.rs" target="_blank" rel="noopener">Asset loader ↗</a></p>' \
+        "$crate" "$model" "$format" "$crate" "$crate"
+}
+
 write_source_slots() {
     slot_dimension=$1
     shift
@@ -138,8 +150,10 @@ stage_dimension() {
             -p "bevy_nexus$dimension" --features shared-gallery --example "gallery-$dimension"
         bind_gallery "gallery-$dimension" "$gallery_stage/_wasm/$dimension"
     else
+        features=gallery
+        if [ "$dimension" = 3d ]; then features=gallery,robots; fi
         cargo build --locked --release --target wasm32-unknown-unknown \
-            -p "bevy_nexus$dimension" --features gallery --examples
+            -p "bevy_nexus$dimension" --features "$features" --examples
     fi
     for example in "$@"; do
         page="$gallery_stage/$example"
@@ -156,10 +170,32 @@ stage_dimension() {
             -e 's|<!-- packaged-navigation -->|<link rel="stylesheet" href="../gallery.css"><script type="module" src="../gallery-nav.mjs"></script>|' \
             -e 's|id="player-navigation" hidden|id="player-navigation"|' \
             -e "s|<!-- scene-source -->|$source_link|" \
+            -e "s|<!-- robot-files -->|$(robot_files "$example")|" \
             -e "s|<!-- scene-preview -->|<img id=\"scene-poster\" class=\"scene-poster\" src=\"../previews/$example.webp\" alt=\"\" fetchpriority=\"high\">|" \
             "$gallery_web/gallery.html" >"$page/index.html"
     done
 }
+
+# Bevy resolves the default assets directory relative to the player URL.
+# Keep model dependencies beside their page in both packaging profiles.
+stage_robot_assets() {
+    mkdir -p "$gallery_stage/$1/assets/robots"
+    cp -R "crates/bevy_nexus3d/assets/robots/$2" "$gallery_stage/$1/assets/robots/"
+}
+
+check_robot_assets() (
+    cd "$gallery_stage"
+    find urdf/assets mujoco-menagerie/assets -print | while IFS= read -r path; do
+        if [ -L "$path" ]; then
+            printf 'Unexpected link in robot assets: %s\n' "$path" >&2
+            exit 1
+        elif [ -d "$path" ]; then
+            check_destination "$gallery_destination/$path" -d directory
+        else
+            check_files "$path"
+        fi
+    done
+)
 
 check_destination() {
     if [ -L "$1" ] || { [ -e "$1" ] && ! test "$2" "$1"; }; then
@@ -272,15 +308,22 @@ publish_dimension() {
 stage_navigation $scenes_2d $scenes_3d
 stage_dimension 2d $scenes_2d
 stage_dimension 3d $scenes_3d
+stage_robot_assets urdf openarm
+stage_robot_assets mujoco-menagerie unitree_a1
 
 lock_publication
 check_destination "$gallery_destination" -d directory
 check_navigation $scenes_2d $scenes_3d
 check_dimension 2d $scenes_2d
 check_dimension 3d $scenes_3d
+check_robot_assets
 
 mkdir -p "$gallery_destination"
 publish_navigation $scenes_2d $scenes_3d
+for example in urdf mujoco-menagerie; do
+    mkdir -p "$gallery_destination/$example"
+    cp -R "$gallery_stage/$example/assets" "$gallery_destination/$example/"
+done
 publish_dimension 2d $scenes_2d
 publish_dimension 3d $scenes_3d
 mv -f "$gallery_stage/index.html" "$gallery_destination/index.html"

@@ -65,6 +65,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
             <p class="controls">Focus the simulation. Left drag pans, <span id="orbit-control">right drag orbits in 3D, </span>and the wheel zooms.
             <kbd>Space</kbd> pauses or resumes, <kbd>N</kbd> steps while paused, <kbd>H</kbd> toggles the HUD, and <kbd>D</kbd> toggles details.
             <span id="grab-help" hidden><kbd>Shift</kbd> + left drag <span id="grab-action">grabs a body</span>. <kbd>Esc</kbd> releases it.</span></p>
+            <!-- robot-files -->
         </div>
         <details class="diagnostics-panel">
             <summary>Simulation diagnostics</summary>
@@ -130,6 +131,9 @@ try {
             if (text && diagnostics.textContent !== text) diagnostics.textContent = text;
             if (status.error) {
                 showError(status.error);
+            } else if (status.asset_loading) {
+                clearTimeout(slowStartup);
+                startupText.textContent = "Loading robot model and meshes…";
             } else if (status.submitted_tick > 0) {
                 progress.hidden = true;
                 startup.hidden = true;
