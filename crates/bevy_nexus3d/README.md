@@ -164,8 +164,8 @@ describe how to check hinge motion, joint-anchor error, and signed slider travel
 
 ### Robot assets
 
-[OpenArm](https://veoveoai.github.io/nexus/urdf/) loads a two-arm URDF.
-[Unitree A1](https://veoveoai.github.io/nexus/mujoco-menagerie/) loads a
+[OpenArm](examples/scenes/urdf.rs) loads a two-arm URDF.
+[Unitree A1](examples/scenes/mujoco_menagerie.rs) loads a
 MuJoCo Menagerie scene whose XML includes the quadruped model. Run either
 example from the workspace root with the optional `robots` feature.
 
@@ -173,6 +173,11 @@ example from the workspace root with the optional `robots` feature.
 cargo run --locked --release -p bevy_nexus3d --features gallery,robots --example urdf
 cargo run --locked --release -p bevy_nexus3d --features gallery,robots --example mujoco-menagerie
 ```
+
+To run the [68-scene WebGPU release](https://github.com/VeoveoAI/nexus/releases/tag/bevy-gallery-92f63ad)
+without building Rust, extract `bevy-gallery.tar.gz` into an empty directory.
+Run `python3 -m http.server 8765 --bind 127.0.0.1` there and open
+`http://127.0.0.1:8765/?category=robots#examples`.
 
 To try your own model, put its files under your app's `assets/` directory
 and pass an asset path such as `-- --robot robots/my_arm/arm.urdf`. On the
