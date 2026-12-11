@@ -1,4 +1,4 @@
-<!-- Adapted from MuJoCo Menagerie. Simplified STL visuals and a solid trunk material. -->
+<!-- Adapted from MuJoCo Menagerie. Bevy GLBs contain the visual materials and original trunk image. -->
 <mujoco model="a1">
   <compiler angle="radian" meshdir="assets" texturedir="assets" autolimits="true"/>
 
@@ -22,7 +22,7 @@
         <position ctrlrange="-2.69653 -0.916298"/>
       </default>
       <default class="visual">
-        <geom type="mesh" contype="0" conaffinity="0" group="2" material="dark"/>
+        <geom type="mesh" contype="0" conaffinity="0" group="2"/>
       </default>
       <default class="collision">
         <geom group="3" type="capsule"/>
@@ -56,14 +56,12 @@
   </default>
 
   <asset>
-    <material name="dark" specular="0" shininess="0.25" rgba="0.2 0.2 0.2 1"/>
-    <material name="carbonfibre" rgba="0.34 0.36 0.39 1" specular="0" shininess="0.25"/>
 
-    <mesh class="a1" file="calf.stl"/>
-    <mesh class="a1" file="hip.stl"/>
-    <mesh class="a1" file="thigh.stl"/>
-    <mesh class="a1" file="thigh_mirror.stl"/>
-    <mesh class="a1" file="trunk.stl"/>
+    <mesh class="a1" file="calf.glb"/>
+    <mesh class="a1" file="hip.glb"/>
+    <mesh class="a1" file="thigh.glb"/>
+    <mesh class="a1" file="thigh_mirror.glb"/>
+    <mesh class="a1" file="trunk.glb"/>
   </asset>
 
   <worldbody>
@@ -71,7 +69,7 @@
       <freejoint/>
       <inertial mass="4.713" pos="0 0.0041 -0.0005"
         fullinertia="0.0158533 0.0377999 0.0456542 -3.66e-05 -6.11e-05 -2.75e-05"/>
-      <geom class="visual" mesh="trunk" material="carbonfibre"/>
+      <geom class="visual" mesh="trunk"/>
       <geom class="collision" size="0.125 0.04 0.057" type="box"/>
       <geom class="collision" quat="1 0 1 0" pos="0 -0.04 0" size="0.058 0.125" type="cylinder"/>
       <geom class="collision" quat="1 0 1 0" pos="0 +0.04 0" size="0.058 0.125" type="cylinder"/>

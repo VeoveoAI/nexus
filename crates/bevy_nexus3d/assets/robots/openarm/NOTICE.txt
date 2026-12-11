@@ -2,13 +2,21 @@ OpenArm v1.0 by Enactic, Inc.
 Copyright 2025–2026 Enactic, Inc. Distributed under the Apache License 2.0.
 
 The two-arm URDF comes from the XoQ example referenced by Dimforge's
-Nexus viewer. The visual meshes come from OpenArm's v1.0 distribution.
-We simplified the STL surfaces for the web gallery, preserving their units
-and link frames. We removed empty collision placeholders and trailing
-whitespace from the URDF. No collision shapes were supplied.
-Both third joints use Enactic's v1.0 Z offset of 0.06625 m. The XoQ
-description's 0.11625 m offset left a 50 mm gap in each upper arm.
+Nexus viewer. We removed empty collision placeholders and trailing
+whitespace. Both third joints use Enactic's 66.25 mm Z offsets to close
+a gap in the XoQ description. Other joint and inertial frames are retained.
 
-https://github.com/haixuanTao/XoQ/tree/b1fccc07ed395202ecaa0cfe338977c019a9492d/js/examples/assets
+The visual GLBs come from Enactic's openarm_description v1.0 example.
+The source URDF lists the COLLADA file for each visual. We preserved
+the triangles, normals and diffuse material regions, scaling millimeters
+to meters and baking each mirrored mesh with corrected winding. The URDF
+uses the XoQ link offsets and Enactic finger rotations. The GLBs use
+estimated PBR roughness and metallic factors for the original Phong
+materials. These sources contain no image textures.
+
+The original OpenArm website STL surfaces are simplified for picking.
+They supply the collision hulls only. The GLBs supply all visible geometry.
+
+https://github.com/haixuanTao/XoQ/blob/b1fccc07ed395202ecaa0cfe338977c019a9492d/js/examples/assets/openarm_v10.urdf
+https://github.com/enactic/openarm_description/blob/1717c4fa8948cb8156fb1eea48307f5634a269e2/assets/robot/openarm_v1.0/urdf/example/v1.urdf
 https://openarm.dev/urdf/openarm_v1_0/meshes/
-https://github.com/enactic/openarm_description/blob/1717c4fa8948cb8156fb1eea48307f5634a269e2/assets/arm/openarm_v1.0/config/joint/joint_origins.yaml
