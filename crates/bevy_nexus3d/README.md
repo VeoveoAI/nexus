@@ -174,7 +174,7 @@ cargo run --locked --release -p bevy_nexus3d --features gallery,robots --example
 cargo run --locked --release -p bevy_nexus3d --features gallery,robots --example mujoco-menagerie
 ```
 
-To run the [68-scene WebGPU release](https://github.com/VeoveoAI/nexus/releases/tag/bevy-gallery-92f63ad)
+To run the [68-scene WebGPU release](https://github.com/VeoveoAI/nexus/releases/tag/bevy-gallery-5788d20)
 without building Rust, extract `bevy-gallery.tar.gz` into an empty directory.
 Run `python3 -m http.server 8765 --bind 127.0.0.1` there and open
 `http://127.0.0.1:8765/?category=robots#examples`.
