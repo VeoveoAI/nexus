@@ -716,24 +716,12 @@ mod tests {
         let arm = assets.get(&urdf).unwrap();
         assert_eq!(arm.links.len(), 2);
         assert_eq!(arm.joints.len(), 1);
-        assert!(
-            arm.joints[0]
-                .state
-                .joint
-                .data
-                .motor(JointAxis::AngX)
-                .is_none()
-        );
-        assert_eq!(
-            arm.joints[0]
-                .state
-                .joint
-                .data
-                .limits(JointAxis::AngX)
-                .unwrap()
-                .max,
-            1.0
-        );
+        let mut hinge = arm.joints[0].state.joint.data;
+        assert!(hinge.motor(JointAxis::AngX).is_none());
+        assert_eq!(hinge.limits(JointAxis::AngX).unwrap().max, 1.0);
+        hinge.set_motor_model(JointAxis::AngX, crate::MotorModel::ForceBased);
+        hinge.set_motor_position(JointAxis::AngX, 0.35, 90.0, 9.0);
+        assert_eq!(hinge.motor(JointAxis::AngX).unwrap().max_force, 10.0);
         let dog = assets.get(&mjcf).unwrap();
         assert_eq!(dog.links.len(), 2);
         assert_eq!(dog.joints.len(), 1);
