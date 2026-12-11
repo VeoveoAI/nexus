@@ -191,11 +191,15 @@ Request a typed `Handle<NexusRobot>` in `Startup` and keep it in a resource.
 During loading, check `AssetServer::get_load_states` after
 `AssetTrackingSystems`. Wait for the model and its recursive dependencies,
 and report a failure on either before starting physics.
-The [loader](src/robots/loader.rs) resolves relative STL paths and MJCF
-includes through Bevy's `LoadContext`. Each link's render mesh is a labeled
-asset, so instances share handles. Call `NexusRobot::spawn` to create the
-links, colliders and multibody joints with Bevy `Commands` before Nexus
-takes its first fixed step. Use `spawn_with_joints` to set initial motors.
+The [robot loader](src/robots/loader.rs) resolves relative GLB paths, MJCF
+includes and collision files through Bevy's `LoadContext`. Bevy loads the
+first glTF scene as a `WorldAsset`, including its meshes, PBR materials and
+images. Pass `&Assets<WorldAsset>` to `robot.spawn(&mut commands, &scenes)`
+or use `spawn_with_joints` to configure motors. Check the result before
+starting the fixed clock. Each visual primitive shares Bevy asset handles
+and follows its link through GPU pose updates. Extra material regions
+do not add physics bodies.
+
 During playback, write `NexusRobotMotorTarget` messages in
 `FixedUpdate` in the `NexusFixedInput` set. The target refers to the
 joint's Bevy entity. Nexus applies the changes for that fixed tick
@@ -232,15 +236,35 @@ The importer expresses a hinge's rotation around the joint's local X axis.
 Use radians within the imported limits. The examples select joints using
 their Bevy `Name` components.
 
-The [OpenArm model](assets/robots/openarm/NOTICE.txt) supplies visuals without
-collision shapes, so the example builds convex hulls for picking.
-The [A1 model](assets/robots/unitree_a1/NOTICE.txt) supplies its own collision
-shapes, home keyframe and position actuators. The gallery ships this one
-Menagerie model. Both packages use simplified STL visuals. This loader
-targets relative STL visuals, primitive collision shapes and scalar joints.
-It does not implement URDF mimic coupling, mesh collision imports or
-external MJCF textures. Keep the model's relative directory structure
-when serving your own copy.
+#### Preparing robot visuals
+
+Use a static GLB for each reusable link visual. Store the geometry in meters
+relative to the link's visual origin. Put the materials and images in the
+GLB. Keep the link frames, inertias, joints and collision geometry in the
+robot description. For example, a URDF link can include the following.
+
+```xml
+<visual>
+  <origin xyz="0 0 0.06" rpy="0 0 0"/>
+  <geometry><mesh filename="visual/forearm.glb"/></geometry>
+</visual>
+<collision>
+  <origin xyz="0 0 0.06" rpy="0 0 0"/>
+  <geometry><box size="0.05 0.05 0.12"/></geometry>
+</collision>
+```
+
+[OpenArm](assets/robots/openarm/NOTICE.txt) uses the manufacturer's
+COLLADA material regions, converted to GLB offline. Its separate STL
+collision files supply convex hulls for picking. [Unitree A1](assets/robots/unitree_a1/NOTICE.txt)
+uses the original Menagerie trunk image and OBJ texture coordinates in
+[trunk.glb](assets/robots/unitree_a1/assets/trunk.glb). Its MJCF includes
+primitive collisions, a home keyframe and position actuators.
+
+These GLB references target the Bevy adapter. For use in other robotics
+tools, start with the original packages linked in the notices. The gallery
+covers rigid link visuals and scalar joints. URDF mimic coupling and
+standalone MJCF texture files are outside this import path.
 
 ### Compound colliders and shared geometry
 
